@@ -90,6 +90,18 @@ export function markSending(state: RoomState, id: string): RoomState {
   return setStatus(state, id, 'failed', 'sending');
 }
 
+/**
+ * The server stored my message (its `ack`): it is `sent` with the ack's seq and
+ * time right away, without waiting for the created event. A late ack after a
+ * timeout also counts. The cursor moves only with events.
+ */
+export function markAcked(state: RoomState, id: string, ack: { seq: number; createdAt: number }): RoomState {
+  const m = state.messages.get(id);
+  if (!m || m.status === 'sent') return state;
+  const messages = new Map(state.messages).set(id, { ...m, status: 'sent', seq: ack.seq, createdAt: ack.createdAt });
+  return { ...state, messages, order: place(messages, state.order, id) };
+}
+
 function tombstone(m: LocalMessage, deletedAt: number): LocalMessage {
   return { ...m, text: null, entities: [], attachmentIds: [], deletedAt };
 }

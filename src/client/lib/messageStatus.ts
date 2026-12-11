@@ -25,8 +25,12 @@ export function peerCursors(members: RoomState['members'], meId: string): PeerCu
   };
 }
 
-/** Status of one of my messages: local state first, then the peer's cursors against its seq. */
-export function messageStatus(m: Pick<LocalMessage, 'status' | 'seq'>, peer: PeerCursors): MsgStatus {
+/**
+ * Status of one of my messages: local state first, then the peer's cursors
+ * against its seq. An unsent (tombstoned) message shows none.
+ */
+export function messageStatus(m: Pick<LocalMessage, 'status' | 'seq' | 'deletedAt'>, peer: PeerCursors): MsgStatus | null {
+  if (m.deletedAt !== null) return null;
   if (m.status === 'sending') return 'sending';
   if (m.status === 'failed') return 'failed';
   if (m.seq <= peer.lastReadSeq) return 'read';

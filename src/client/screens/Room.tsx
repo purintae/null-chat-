@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
-import { NUDGE_TEXT } from '../copy';
+import { NUDGE_TEXT, peerDisplayName } from '../copy';
 import { Composer } from '../components/Composer';
 import { MessageItem } from '../components/MessageItem';
 import { messageStatus, peerCursors } from '../lib/messageStatus';
@@ -25,7 +25,7 @@ function short(text: string | null, n = 60): string {
 
 export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
   const { me } = useSession();
-  const { rooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline } =
+  const { rooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
     useRooms();
 
   const state = states[roomId];
@@ -33,7 +33,9 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
   const summary = rooms?.find((r) => r.id === roomId);
   const peer = summary?.peer ?? null;
   const ready = roomMeta?.status === 'ready' && state !== undefined;
-  const peerName = peer?.profileName ?? '';
+  const peerName = peer ? peerDisplayName(peer) : '';
+  // Edit/unsend stay disallowed once the room is closed (block/unfriend), so their actions hide.
+  const canChange = summary?.canSend === true;
 
   const [anchor, setAnchor] = useState<number | null | undefined>(undefined);
   const [replyId, setReplyId] = useState<string | null>(null);
@@ -142,6 +144,14 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
     );
   }
 
+  // An edit or unsend that got a nack, or no ack in time.
+  const failures = changeFailures[roomId] ?? 0;
+  const seenFailures = useRef(failures);
+  useEffect(() => {
+    if (failures > seenFailures.current) setNotice('ทำไม่สำเร็จ ลองอีกครั้ง');
+    seenFailures.current = failures;
+  }, [failures]);
+
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 3000);
@@ -249,6 +259,7 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
                   <MessageItem
                     message={m}
                     mine={mine}
+                    canChange={canChange}
                     status={mine ? messageStatus(m, cursors) : null}
                     reply={reply}
                     highlighted={highlight === m.id}

@@ -5,18 +5,22 @@ import { roomPreview } from '@/client/lib/roomPreview';
 import { addPending, applyEvents, emptyRoom } from '@/client/store';
 import type { RoomSummary } from '@/shared/protocol';
 import { createMaxBatcher, createThrottle, resendFrames } from '@/client/lib/rate';
+import { peerDisplayName } from '@/client/copy';
 
 describe('messageStatus', () => {
   const peer = { lastReadSeq: 5, lastDeliveredSeq: 8 };
   it('local state wins', () => {
-    expect(messageStatus({ status: 'sending', seq: 0 }, peer)).toBe('sending');
-    expect(messageStatus({ status: 'failed', seq: 0 }, peer)).toBe('failed');
+    expect(messageStatus({ status: 'sending', seq: 0, deletedAt: null }, peer)).toBe('sending');
+    expect(messageStatus({ status: 'failed', seq: 0, deletedAt: null }, peer)).toBe('failed');
   });
   it('compares seq with the peer cursors', () => {
-    expect(messageStatus({ status: 'sent', seq: 5 }, peer)).toBe('read');
-    expect(messageStatus({ status: 'sent', seq: 6 }, peer)).toBe('delivered');
-    expect(messageStatus({ status: 'sent', seq: 8 }, peer)).toBe('delivered');
-    expect(messageStatus({ status: 'sent', seq: 9 }, peer)).toBe('sent');
+    expect(messageStatus({ status: 'sent', seq: 5, deletedAt: null }, peer)).toBe('read');
+    expect(messageStatus({ status: 'sent', seq: 6, deletedAt: null }, peer)).toBe('delivered');
+    expect(messageStatus({ status: 'sent', seq: 8, deletedAt: null }, peer)).toBe('delivered');
+    expect(messageStatus({ status: 'sent', seq: 9, deletedAt: null }, peer)).toBe('sent');
+  });
+  it('an unsent (tombstoned) message shows no status', () => {
+    expect(messageStatus({ status: 'sent', seq: 5, deletedAt: 123 }, peer)).toBeNull();
   });
   it('uses the exact Thai strings', () => {
     expect([statusText.sending, statusText.sent, statusText.delivered, statusText.read]).toEqual([
@@ -157,5 +161,13 @@ describe('resendFrames', () => {
   });
   it('sends nothing when empty', () => {
     expect(resendFrames({}, {})).toEqual([]);
+  });
+});
+
+describe('peerDisplayName', () => {
+  it('shows the profile name, or "บัญชีที่ถูกลบ" for a deleted account (no user row)', () => {
+    const peer = { userId: 'u2', username: 'bob-abcdef', profileName: 'Bob', online: false, roomId: 'r1' };
+    expect(peerDisplayName(peer)).toBe('Bob');
+    expect(peerDisplayName({ ...peer, username: '', profileName: '' })).toBe('บัญชีที่ถูกลบ');
   });
 });

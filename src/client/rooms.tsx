@@ -2,14 +2,17 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
+import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { useSession } from './session';
+import { ACK_TIMEOUT_MS } from './socket';
 import {
   addPending,
   applyEvents,
   emptyRoom,
   loadInitial,
+  markAcked,
   markFailed,
   markSending,
   mergeMessages,
@@ -54,6 +57,8 @@ export interface Rooms {
   setViewing(roomId: string | null): void;
   markRead(roomId: string, seq: number): void;
   isOnline(peer: Peer): boolean;
+  /** Per room, how many edits/unsends got a nack or no ack in time; grows by one per failure. */
+  changeFailures: Record<string, number>;
 }
 
 const RoomsContext = createContext<Rooms | null>(null);
@@ -100,6 +105,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const [meta, setMetaState] = useState<Record<string, RoomMeta>>({});
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, true>>>({});
+  const [changeFailures, setChangeFailures] = useState<Record<string, number>>({});
 
   const roomsRef = useRef<RoomSummary[] | null>(null);
   const statesRef = useRef<Record<string, RoomState>>({});
@@ -114,6 +120,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const refreshing = useRef<Promise<void> | null>(null);
   const refreshAgain = useRef(false);
   const unloadedRefreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Edits/unsends waiting for their ack, by message id. */
+  const changeWaits = useRef(new Map<string, { roomId: string; timer: ReturnType<typeof setTimeout> }>());
   const meId = me.id;
 
   // ---- state plumbing -------------------------------------------------------
@@ -269,7 +277,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     (roomId: string, text: string, replyToId?: string): boolean => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return false;
-      const id = crypto.randomUUID();
+      const id = uuidv7(); // time-ordered ids (spec 6.1)
       update(roomId, (s) => addPending(s, { id, roomId, senderId: meId, text: t, ...(replyToId ? { replyToId } : {}) }));
       socket.sendChat({ t: 'send', roomId, id, text: t, ...(replyToId ? { replyToId } : {}) });
       return true;
@@ -287,23 +295,43 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     [socket, update],
   );
 
+  // ---- edit / unsend: no ack within the ack timeout, or a nack, shows a notice ----
+
+  const settleChange = useCallback((id: string, ok: boolean) => {
+    const wait = changeWaits.current.get(id);
+    if (!wait) return;
+    clearTimeout(wait.timer);
+    changeWaits.current.delete(id);
+    if (!ok) setChangeFailures((f) => ({ ...f, [wait.roomId]: (f[wait.roomId] ?? 0) + 1 }));
+  }, []);
+
+  const awaitChange = useCallback(
+    (roomId: string, id: string) => {
+      clearTimeout(changeWaits.current.get(id)?.timer);
+      changeWaits.current.set(id, { roomId, timer: setTimeout(() => settleChange(id, false), ACK_TIMEOUT_MS) });
+    },
+    [settleChange],
+  );
+
   const edit = useCallback(
     (roomId: string, id: string, text: string): boolean => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX || status !== 'open') return false;
+      awaitChange(roomId, id);
       socket.send({ t: 'edit', roomId, id, text: t });
       return true;
     },
-    [socket, status],
+    [awaitChange, socket, status],
   );
 
   const unsend = useCallback(
     (roomId: string, id: string): boolean => {
       if (status !== 'open') return false;
+      awaitChange(roomId, id);
       socket.send({ t: 'unsend', roomId, id });
       return true;
     },
-    [socket, status],
+    [awaitChange, socket, status],
   );
 
   const typing = useCallback(
@@ -406,7 +434,16 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           // blocking or unblocking changes whether I may send
           void refreshRooms();
           break;
+        case 'ack':
+          settleChange(m.id, true);
+          // My message is stored: show it as sent now, not only when its created event arrives.
+          for (const [roomId, s] of Object.entries(statesRef.current)) {
+            const local = s.messages.get(m.id);
+            if (local && local.status !== 'sent') update(roomId, (st) => markAcked(st, m.id, m));
+          }
+          break;
         case 'nack':
+          settleChange(m.id, false);
           if (m.reason === 'not_allowed') void refreshRooms();
           break;
         default:
@@ -414,7 +451,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       }
     };
     return subscribe(handler);
-  }, [handleEvents, load, meId, refreshRooms, showTyping, subscribe, update]);
+  }, [handleEvents, load, meId, refreshRooms, settleChange, showTyping, subscribe, update]);
 
   useEffect(
     () =>
@@ -460,6 +497,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       clearTimeout(unloadedRefreshTimer.current);
       for (const t of typingTimers.current.values()) clearTimeout(t);
       for (const b of readBatchers.current.values()) b.cancel();
+      for (const w of changeWaits.current.values()) clearTimeout(w.timer);
     },
     [],
   );
@@ -487,8 +525,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       setViewing,
       markRead,
       isOnline,
+      changeFailures,
     }),
-    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline],
+    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures],
   );
   return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;
 }

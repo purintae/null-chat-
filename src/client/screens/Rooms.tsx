@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { peerDisplayName } from '../copy';
 import { roomPreview } from '../lib/roomPreview';
 import { useRooms } from '../rooms';
 import { useSession } from '../session';
@@ -49,7 +50,7 @@ export function Rooms({ onOpen }: { onOpen(roomId: string): void }) {
                 className={`size-2.5 shrink-0 rounded-full ${online ? 'bg-green-500' : 'bg-neutral-300'}`}
               />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{room.peer?.profileName ?? 'แชท'}</span>
+                <span className="block truncate font-medium">{room.peer ? peerDisplayName(room.peer) : 'แชท'}</span>
                 <span className="block truncate text-sm text-neutral-500">{preview}</span>
               </span>
               {unread > 0 && (

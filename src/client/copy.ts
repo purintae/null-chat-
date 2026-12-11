@@ -1,5 +1,6 @@
 import type { NameError } from '@/shared/names';
 import { PROFILE_NAME_MAX } from '@/shared/limits';
+import type { Peer } from '@/shared/types';
 import { ApiError } from './api';
 
 export const nameErrorText: Record<NameError, string> = {
@@ -31,3 +32,8 @@ export function parseAddPath(pathname: string): string | null {
 
 /** Shown once after the first received message, and in Settings, while there is no password. */
 export const NUDGE_TEXT = 'ตั้งรหัสผ่านไว้ แชทนี้จะได้ไม่หายถ้าเปลี่ยนเครื่อง';
+
+/** The peer's name; a deleted account has no user row, so the server sends empty names. */
+export function peerDisplayName(peer: Peer): string {
+  return peer.username === '' ? 'บัญชีที่ถูกลบ' : peer.profileName;
+}

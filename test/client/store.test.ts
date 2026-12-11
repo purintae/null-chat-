@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, RoomEvent } from '@/shared/protocol';
-import { addPending, applyEvents, emptyRoom, loadInitial, markFailed, mergeMessages, resetRoom } from '@/client/store';
+import { addPending, applyEvents, emptyRoom, loadInitial, markAcked, markFailed, mergeMessages, resetRoom } from '@/client/store';
 
 function msg(id: string, seq: number, over: Partial<Message> = {}): Message {
   return {
@@ -200,5 +200,32 @@ describe('store', () => {
       s = loadInitial(s, { cursor: 5, messages: [] });
       expect(s).toMatchObject({ cursor: 5, seen: 9, stale: true });
     });
+  });
+});
+
+describe('markAcked', () => {
+  it('turns my sending message into sent with the ack seq and time, before its created event', () => {
+    let s = applyEvents(emptyRoom(), [created(1, msg('a', 1)), created(2, msg('b', 2))]);
+    s = addPending(s, { id: 'p1', roomId: 'r1', senderId: 'u1', text: 'hi' });
+    s = addPending(s, { id: 'p2', roomId: 'r1', senderId: 'u1', text: 'next' });
+    s = markAcked(s, 'p1', { seq: 3, createdAt: 777 });
+    const m = s.messages.get('p1')!;
+    expect([m.status, m.seq, m.createdAt]).toEqual(['sent', 3, 777]);
+    expect(s.order).toEqual(['a', 'b', 'p1', 'p2']); // still before the unsent one
+    expect(s.cursor).toBe(2); // the cursor moves only with events
+    // The created event later merges into the same message.
+    const after = applyEvents(s, [created(3, msg('p1', 3, { text: 'hi', createdAt: 777 }))]);
+    expect(after.messages.size).toBe(4);
+    expect(after.messages.get('p1')).toMatchObject({ status: 'sent', seq: 3 });
+    expect(after.order).toEqual(['a', 'b', 'p1', 'p2']);
+  });
+
+  it('a failed message that is acked late becomes sent; unknown or already sent ids are untouched', () => {
+    let s = addPending(emptyRoom(), { id: 'p1', roomId: 'r1', senderId: 'u1', text: 'hi' });
+    s = markFailed(s, 'p1');
+    s = markAcked(s, 'p1', { seq: 1, createdAt: 5 });
+    expect(s.messages.get('p1')?.status).toBe('sent');
+    expect(markAcked(s, 'p1', { seq: 9, createdAt: 9 })).toBe(s);
+    expect(markAcked(s, 'nope', { seq: 9, createdAt: 9 })).toBe(s);
   });
 });

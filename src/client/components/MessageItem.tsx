@@ -15,6 +15,8 @@ export interface ReplyPreview {
 interface Props {
   message: LocalMessage;
   mine: boolean;
+  /** False once the room is closed (block/unfriend): edit and unsend are hidden. */
+  canChange: boolean;
   /** Only for my own messages. */
   status: MsgStatus | null;
   reply: ReplyPreview | null;
@@ -32,7 +34,7 @@ function clock(ts: number): string {
   return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 }
 
-export function MessageItem({ message, mine, status, reply, highlighted, onReply, onEdit, onUnsend, onRetry, onJumpToReply }: Props) {
+export function MessageItem({ message, mine, canChange, status, reply, highlighted, onReply, onEdit, onUnsend, onRetry, onJumpToReply }: Props) {
   const [menu, setMenu] = useState(false);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const deleted = message.deletedAt !== null;
@@ -124,7 +126,7 @@ export function MessageItem({ message, mine, status, reply, highlighted, onReply
                 </button>
               </li>
             )}
-            {mine && confirmed && !deleted && (
+            {mine && canChange && confirmed && !deleted && (
               <>
                 <li role="none">
                   <button role="menuitem" type="button" className="w-full px-3 py-2 text-left" onClick={act(onEdit)}>
