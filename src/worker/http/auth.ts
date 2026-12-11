@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { SIGNUP_PER_IP } from '../../shared/limits';
+import { PASSWORD_MIN_LENGTH, SIGNUP_PER_IP } from '../../shared/limits';
 import { validateProfileName } from '../../shared/names';
 import type { Me } from '../../shared/types';
 import { hit } from '../auth/ratelimit';
@@ -91,4 +91,32 @@ authRoutes.post('/logout', requireSession, async (c) => {
     .run();
   c.header('Set-Cookie', clearSessionCookie(), { append: true });
   return c.json({ ok: true });
+});
+
+authRoutes.post('/me/password', requireSession, async (c) => {
+  let password = '';
+  let logoutOthers = false;
+  try {
+    const b = (await c.req.json()) as { password?: unknown; logoutOthers?: unknown };
+    if (typeof b.password !== 'string') return c.json({ error: 'invalid_body' }, 400);
+    password = b.password;
+    logoutOthers = b.logoutOthers === true;
+  } catch {
+    return c.json({ error: 'invalid_body' }, 400);
+  }
+  if (password.length < PASSWORD_MIN_LENGTH) return c.json({ error: 'too_short' }, 400);
+
+  const user = c.get('user');
+  const hub = c.env.USER_HUB.get(c.env.USER_HUB.idFromName(user.id));
+  const hash = await hub.hashPassword(password);
+  await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(hash, user.id).run();
+  if (logoutOthers) {
+    // Open sockets of these sessions are closed by the UserHub (Task 6).
+    await c.env.DB.prepare(
+      'UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL',
+    )
+      .bind(Date.now(), user.id, c.get('sessionId'))
+      .run();
+  }
+  return c.body(null, 204);
 });

@@ -35,3 +35,20 @@ iteration count Workers' WebCrypto accepts for PBKDF2, so no higher level could 
 - The first requests after the deploy failed with TLS handshake errors for a few minutes (new workers.dev
   subdomain propagation); those were not CPU failures and were excluded: measurement started after `/api/health` returned 200.
 - The spike route was removed and dev was redeployed afterwards.
+
+## Measured CPU (controller, 2026-12-11)
+
+Cloudflare GraphQL analytics for `null-chat-dev`, hour 2026-12-11T03Z: 86 requests (spike levels mixed
+with `/api/health`), 0 errors.
+
+| cpuTime | ms |
+|---|---|
+| P50 | 5.1 |
+| P90 | 19.1 |
+| P99 | 30.5 |
+
+Limits: Workers Free allows 10 ms CPU per HTTP request (occasional overruns are tolerated, consistent ones
+are terminated); Durable Objects get 30 s CPU per incoming request/RPC.
+
+Conclusion: 100k iterations exceeds the Worker budget, so password hashing and verification run inside the
+`UserHub` Durable Object (`hashPassword` / `verifyPassword` RPC methods), not in the Worker request handler.

@@ -10,3 +10,10 @@ export const USERNAME_SUFFIX_LENGTH = 6;
 
 /** Signup attempts allowed per client IP per window. */
 export const SIGNUP_PER_IP = { limit: 5, windowSec: 3600 } as const;
+
+/** Password login attempts allowed per normalized username per window. */
+export const PASSWORD_PER_USERNAME = { limit: 10, windowSec: 900 } as const;
+/** Password login attempts allowed per client IP per window. */
+export const PASSWORD_PER_IP = { limit: 30, windowSec: 900 } as const;
+/** Minimum password length. */
+export const PASSWORD_MIN_LENGTH = 8;
