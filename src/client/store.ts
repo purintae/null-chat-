@@ -2,23 +2,34 @@ import type { Message, RoomEvent } from '@/shared/protocol';
 
 export type LocalMessage = Message & { status: 'sending' | 'sent' | 'failed' };
 
+export interface PendingOp {
+  edit?: { text: string; entities: Message['entities']; editedAt: number };
+  deletedAt?: number;
+}
+
 export interface RoomState {
   messages: Map<string, LocalMessage>;
   /** Message ids: server messages by seq, then local unsent ones in send order. */
   order: string[];
   cursor: number;
+  /** Highest cursor ever observed, including events dropped because of a gap. */
+  seen: number;
+  /** Edits/deletes that arrived before their message was in memory. */
+  pendingOps: Record<string, PendingOp>;
   /** A gap was seen: the app should `resync` this room (or reset it on a `reset` frame). */
   stale: boolean;
   members: Record<string, { lastReadSeq: number; lastDeliveredSeq: number }>;
 }
 
 export function emptyRoom(): RoomState {
-  return { messages: new Map(), order: [], cursor: 0, stale: false, members: {} };
+  return { messages: new Map(), order: [], cursor: 0, seen: 0, pendingOps: {}, stale: false, members: {} };
 }
 
 /** Drop everything so history can be reloaded (after a server `reset`). */
-export function resetRoom(_state: RoomState): RoomState {
-  return emptyRoom();
+export function resetRoom(state: RoomState): RoomState {
+  const messages = new Map<string, LocalMessage>();
+  for (const [id, m] of state.messages) if (m.status !== 'sent') messages.set(id, m);
+  return { ...emptyRoom(), messages, order: state.order.filter((id) => messages.has(id)) };
 }
 
 /** Local (unconfirmed) messages sort after every server message. */
@@ -79,34 +90,98 @@ export function markSending(state: RoomState, id: string): RoomState {
   return setStatus(state, id, 'failed', 'sending');
 }
 
+function tombstone(m: LocalMessage, deletedAt: number): LocalMessage {
+  return { ...m, text: null, entities: [], attachmentIds: [], deletedAt };
+}
+
+/**
+ * The one way a server copy enters memory. Never regresses: a known delete wins,
+ * and a newer known edit wins over an older server copy. A local sending/failed
+ * copy is replaced (status becomes sent). Buffered edits/deletes are applied.
+ */
+function mergeServerCopy(
+  existing: LocalMessage | undefined,
+  incoming: Message,
+  ops: Record<string, PendingOp>,
+): { message: LocalMessage; ops: Record<string, PendingOp> } {
+  let m: LocalMessage;
+  if (existing && existing.deletedAt !== null) {
+    m = existing;
+  } else {
+    m = { ...incoming, status: 'sent' };
+    if (existing && (existing.editedAt ?? 0) > (incoming.editedAt ?? 0)) {
+      m = { ...m, text: existing.text, entities: existing.entities, editedAt: existing.editedAt };
+    }
+  }
+  const op = ops[incoming.id];
+  if (!op) return { message: m, ops };
+  if (m.deletedAt === null) {
+    if (op.edit && op.edit.editedAt > (m.editedAt ?? 0)) m = { ...m, ...op.edit };
+    if (op.deletedAt !== undefined) m = tombstone(m, op.deletedAt);
+  }
+  const rest = { ...ops };
+  delete rest[incoming.id];
+  return { message: m, ops: rest };
+}
+
 /** Merge a page of history; does not touch the cursor. */
 export function mergeMessages(state: RoomState, list: Message[]): RoomState {
   const messages = new Map(state.messages);
   let order = state.order;
-  for (const m of list) {
-    messages.set(m.id, { ...m, status: 'sent' });
-    order = place(messages, order, m.id);
+  let pendingOps = state.pendingOps;
+  for (const incoming of list) {
+    const r = mergeServerCopy(messages.get(incoming.id), incoming, pendingOps);
+    messages.set(incoming.id, r.message);
+    pendingOps = r.ops;
+    order = place(messages, order, incoming.id);
   }
-  return { ...state, messages, order };
+  return { ...state, messages, order, pendingOps };
 }
 
-type Draft = { messages: Map<string, LocalMessage>; order: string[]; members: RoomState['members'] };
+/**
+ * First load / after `reset`. The app MUST read `RoomSummary.lastCursor` BEFORE
+ * fetching the history page and pass it as `cursor`: anything newer arrives via
+ * `hello` or live events and is applied idempotently.
+ */
+export function loadInitial(state: RoomState, init: { cursor: number; messages: Message[] }): RoomState {
+  const merged = mergeMessages(state, init.messages);
+  const cursor = Math.max(state.cursor, init.cursor);
+  const seen = Math.max(state.seen, init.cursor);
+  return { ...merged, cursor, seen, stale: cursor < seen };
+}
+
+type Draft = {
+  messages: Map<string, LocalMessage>;
+  order: string[];
+  members: RoomState['members'];
+  pendingOps: Record<string, PendingOp>;
+};
 
 function applyOne(d: Draft, e: RoomEvent): void {
   switch (e.kind) {
     case 'message.created': {
-      d.messages.set(e.message.id, { ...e.message, status: 'sent' });
+      const r = mergeServerCopy(d.messages.get(e.message.id), e.message, d.pendingOps);
+      d.messages.set(e.message.id, r.message);
+      d.pendingOps = r.ops;
       d.order = place(d.messages, d.order, e.message.id);
       return;
     }
     case 'message.edited': {
       const m = d.messages.get(e.id);
-      if (m && m.deletedAt === null) d.messages.set(e.id, { ...m, text: e.text, entities: e.entities, editedAt: e.editedAt });
+      if (!m) {
+        const op = d.pendingOps[e.id] ?? {};
+        if (!op.edit || e.editedAt > op.edit.editedAt) {
+          d.pendingOps = { ...d.pendingOps, [e.id]: { ...op, edit: { text: e.text, entities: e.entities, editedAt: e.editedAt } } };
+        }
+      } else if (m.deletedAt === null && e.editedAt >= (m.editedAt ?? 0)) {
+        d.messages.set(e.id, { ...m, text: e.text, entities: e.entities, editedAt: e.editedAt });
+      }
       return;
     }
     case 'message.deleted': {
       const m = d.messages.get(e.id);
-      if (m) d.messages.set(e.id, { ...m, text: null, entities: [], attachmentIds: [], deletedAt: e.deletedAt });
+      if (m) d.messages.set(e.id, tombstone(m, e.deletedAt));
+      else d.pendingOps = { ...d.pendingOps, [e.id]: { ...d.pendingOps[e.id], deletedAt: e.deletedAt } };
       return;
     }
     case 'member.read':
@@ -125,18 +200,21 @@ function applyOne(d: Draft, e: RoomEvent): void {
  */
 export function applyEvents(state: RoomState, events: RoomEvent[]): RoomState {
   const sorted = [...events].sort((a, b) => a.cursor - b.cursor);
-  const d: Draft = { messages: new Map(state.messages), order: state.order, members: state.members };
+  const d: Draft = { messages: new Map(state.messages), order: state.order, members: state.members, pendingOps: state.pendingOps };
   let cursor = state.cursor;
-  let stale = false;
+  let seen = state.seen;
+  let gap = false;
   for (const e of sorted) {
-    if (e.cursor <= cursor) continue;
+    seen = Math.max(seen, e.cursor);
+    if (gap || e.cursor <= cursor) continue;
     if (e.cursor > cursor + 1) {
-      stale = true;
-      break;
+      gap = true;
+      continue;
     }
     applyOne(d, e);
     cursor = e.cursor;
   }
-  if (cursor === state.cursor && stale === state.stale) return state;
-  return { messages: d.messages, order: d.order, members: d.members, cursor, stale };
+  const stale = cursor < seen;
+  if (cursor === state.cursor && seen === state.seen && stale === state.stale) return state;
+  return { ...state, messages: d.messages, order: d.order, members: d.members, pendingOps: d.pendingOps, cursor, seen, stale };
 }

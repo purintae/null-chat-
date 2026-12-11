@@ -132,6 +132,27 @@ describe('ChatSocket', () => {
     expect((last().frames() as ClientMsg[]).some((f) => f.t === 'send' && (f as Send).id === 'm2')).toBe(true);
   });
 
+  it('ack clock restarts when the head is resent after a reconnect', () => {
+    const { sock, failed } = setup();
+    last().open();
+    sock.sendChat(chat('m1'));
+    vi.advanceTimersByTime(9_000);
+    last().drop();
+    vi.advanceTimersByTime(500);
+    last().open(); // resent at t=9.5s
+    vi.advanceTimersByTime(9_999);
+    expect(failed).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(failed).toEqual(['m1']);
+  });
+
+  it('a head that stays offline for 10 s fails', () => {
+    const { sock, failed } = setup();
+    sock.sendChat(chat('m1'));
+    vi.advanceTimersByTime(10_000);
+    expect(failed).toEqual(['m1']);
+  });
+
   it('an ack arriving late, or for an edit, is passed through and does not break the queue', () => {
     const { sock, received } = setup();
     last().open();

@@ -120,6 +120,9 @@ export class ChatSocket {
       this.ws = null;
       this.stopPing();
       this.headOnWire = false;
+      // Offline rule: a head that cannot be sent for 10 s from now fails.
+      this.clearAck();
+      this.pump();
       this.handlers.onStatus('closed');
       if (this.stopped || ev.code === CLOSE_SESSION_REVOKED || ev.code === CLOSE_POLICY) return;
       const delay = this.backoff[Math.min(this.attempt, this.backoff.length - 1)]!;
@@ -148,10 +151,13 @@ export class ChatSocket {
   private pump(): void {
     const head = this.queue[0];
     if (!head) return;
-    // The ack clock runs from the moment a message becomes the head, wire or not.
+    // Offline, the clock runs from when a message becomes head.
     if (!this.ackTimer) this.ackTimer = setTimeout(() => this.onAckTimeout(head.id), ACK_TIMEOUT_MS);
     if (this.headOnWire || !this.ws || this.ws.readyState !== 1) return;
     this.headOnWire = true;
+    // On the wire: the 10 s clock restarts and governs from here.
+    this.clearAck();
+    this.ackTimer = setTimeout(() => this.onAckTimeout(head.id), ACK_TIMEOUT_MS);
     this.send(head);
   }
 
