@@ -4,22 +4,8 @@
   Ekkamai Vibe — SIL Open Font License 1.1 (public/fonts/ekkamai-vibe/LICENSE.txt).
   The TTF files are served unmodified (no conversion/subsetting), so the OFL
   Reserved Font Name rules for modified versions don't come into play.
-  Browsers download only the weights the UI actually uses.
+  Only Regular (400) and Bold (700) are declared; Thin, Light and Heavy stay in public/ (OFL) but are not loaded.
 */
-@font-face {
-  font-family: "Ekkamai Vibe";
-  src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Thin.ttf") format("truetype");
-  font-weight: 100;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Ekkamai Vibe";
-  src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Light.ttf") format("truetype");
-  font-weight: 300;
-  font-style: normal;
-  font-display: swap;
-}
 @font-face {
   font-family: "Ekkamai Vibe";
   src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Regular.ttf") format("truetype");
@@ -34,16 +20,83 @@
   font-style: normal;
   font-display: swap;
 }
-@font-face {
-  font-family: "Ekkamai Vibe";
-  src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Heavy.ttf") format("truetype");
-  font-weight: 850;
-  font-style: normal;
-  font-display: swap;
-}
 
 @theme {
   --font-sans: "Ekkamai Vibe", ui-sans-serif, system-ui, sans-serif;
+
+  /* Colour tokens, light. Dark overrides follow in the media block below. */
+  --color-bg: #faf8f5;
+  --color-surface: #f1ede7;
+  --color-chip: #e8e3db;
+  --color-bubble-peer: #eeeae4;
+  --color-bubble-mine: #2b2723;
+  --color-on-mine: #faf8f5;
+  --color-mine-meta: #b9b2a8;
+  --color-peer-meta: #5f5951;
+  --color-line: #e3ded6;
+  --color-ink: #1f1c18;
+  --color-sub: #69635b;
+  --color-primary: #2b2723;
+  --color-on-primary: #faf8f5;
+  --color-field: #ffffff;
+  --color-field-stroke: #cfc9c0;
+  --color-placeholder: #6e685f;
+  --color-avatar: #e6e1d9;
+  --color-attention: #f2eadb;
+  --color-online: #2e8b57;
+  --color-danger: #b3261e;
+
+  /* Type scale: px / 17 in rem (1rem = the user's body size on iOS). */
+  --text-title-xl: 2rem;
+  --text-title-xl--line-height: 1.294; /* 44/34 */
+  --text-title-lg: 1.647rem;
+  --text-title-lg--line-height: 1.286; /* 36/28 */
+  --text-title: 1.176rem;
+  --text-title--line-height: 1.4; /* 28/20 */
+  --text-body: 1rem;
+  --text-body--line-height: 1.412; /* 24/17 */
+  --text-secondary: 0.882rem;
+  --text-secondary--line-height: 1.467; /* 22/15 */
+  --text-caption: 0.765rem;
+  --text-caption--line-height: 1.385; /* 18/13 */
+  --text-meta: 0.706rem;
+  --text-meta--line-height: 1.333; /* 16/12 */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #161412;
+    --color-surface: #221f1c;
+    --color-chip: #2e2a26;
+    --color-bubble-peer: #262320;
+    --color-bubble-mine: #46413b;
+    --color-on-mine: #f5f2ed;
+    --color-mine-meta: #bfb8ae;
+    --color-peer-meta: #a69f95;
+    --color-line: #302c28;
+    --color-ink: #eeeae4;
+    --color-sub: #a69f95;
+    --color-primary: #eeeae4;
+    --color-on-primary: #161412;
+    --color-field: #201d1a;
+    --color-field-stroke: #4a453f;
+    --color-placeholder: #9c958b;
+    --color-avatar: #2e2a26;
+    --color-attention: #2a251e;
+    --color-online: #4cc27f;
+    --color-danger: #f2b8b5;
+  }
+}
+
+html {
+  font-size: 17px;
+}
+/* iOS: 1rem follows the user's Dynamic Type body size (default 17px). */
+@supports (font: -apple-system-body) {
+  html {
+    font: -apple-system-body;
+    font-family: var(--font-sans);
+  }
 }
 
 /*
@@ -57,6 +110,7 @@ body,
   height: 100%;
 }
 body {
+  @apply bg-bg text-ink;
   overflow: hidden;
   overscroll-behavior: none;
 }
