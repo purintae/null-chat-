@@ -34,6 +34,7 @@ export function Chats() {
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle ? rows.filter((r) => r.name.toLocaleLowerCase().includes(needle)) : rows;
   const now = Date.now();
+  const notice = useConnectionNotice();
 
   let body;
   if (rooms === null) {
@@ -58,7 +59,7 @@ export function Chats() {
           title="ยังไม่มีแชท"
           body="ส่งลิงก์ของคุณให้เพื่อน พอเพื่อนรับคำขอ ห้องแชทจะขึ้นที่นี่"
           actions={
-            <div className="flex flex-col items-center gap-1">
+            <div className="flex flex-col items-center gap-[12px]">
               <Button
                 icon={Share}
                 label="แชร์ลิงก์ของฉัน"
@@ -96,13 +97,17 @@ export function Chats() {
   }
 
   return (
-    <Screen tabBar bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} />}>
+    <Screen
+      tabBar
+      // The connection notice sits in the sticky bar, under the title: a list scrolled far down
+      // still shows it (spec 12), and the bar's scroll edge covers it.
+      bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice} />}
+    >
       {rows.length > 0 && (
         <div className="px-4 py-2">
           <SearchField value={query} onChange={setQuery} label="ค้นหาแชท" />
         </div>
       )}
-      <ConnectionNotice />
       {body}
     </Screen>
   );
@@ -126,7 +131,7 @@ function ChatRow(row: { name: string; online: boolean; preview: string; time: st
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-body font-bold text-ink">{name}</span>
-          {muted && <BellOff aria-hidden className="size-3.5 shrink-0 text-sub" />}
+          {muted && <BellOff aria-hidden className="size-[14px] shrink-0 text-sub" />}
         </span>
         <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">{preview}</span>
       </span>
@@ -139,31 +144,24 @@ function ChatRow(row: { name: string; online: boolean; preview: string; time: st
 }
 
 /**
- * The connection line under the header (spec 12, Figma D16), one at a time: offline, then can't
- * connect (with retry), then "connecting" (after 1 s, so it doesn't flash). The wrapper stays in
- * the page so a notice that appears is announced.
+ * The connection notice under the title (spec 12, Figma D16), one at a time: offline, then can't
+ * connect (with retry), then "connecting" (after 1 s, so it doesn't flash). Each is its own status
+ * region (Banner is one already); null when the socket is fine, so the bar keeps its height.
  */
-function ConnectionNotice() {
+function useConnectionNotice() {
   const banner = useConnBanner();
   const { reconnect } = useSession();
-  return (
-    <div aria-live="polite">
-      {banner === 'connecting' && (
-        <p className="flex items-center justify-center gap-2 py-1.5 text-caption text-sub">
-          <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
-          กำลังเชื่อมต่อ…
-        </p>
-      )}
-      {banner === 'failed' && (
-        <div className="px-4 py-1">
-          <Banner action={<Button kind="secondary" size="sm" label="ลองใหม่" onClick={reconnect} />}>เชื่อมต่อกับเซิร์ฟเวอร์ไม่ได้ ข้อความใหม่อาจยังไม่ขึ้น</Banner>
-        </div>
-      )}
-      {banner === 'offline' && (
-        <div className="px-4 py-1">
-          <Banner icon={WifiOff}>ออฟไลน์อยู่</Banner>
-        </div>
-      )}
-    </div>
-  );
+  if (banner === 'connecting') {
+    return (
+      <p role="status" className="flex items-center justify-center gap-2 text-caption text-sub">
+        <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
+        กำลังเชื่อมต่อ…
+      </p>
+    );
+  }
+  if (banner === 'failed') {
+    return <Banner action={<Button kind="secondary" size="sm" label="ลองใหม่" onClick={reconnect} />}>เชื่อมต่อกับเซิร์ฟเวอร์ไม่ได้ ข้อความใหม่อาจยังไม่ขึ้น</Banner>;
+  }
+  if (banner === 'offline') return <Banner icon={WifiOff}>ออฟไลน์อยู่</Banner>;
+  return null;
 }
