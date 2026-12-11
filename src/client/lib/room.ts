@@ -1,0 +1,95 @@
+import { MESSAGE_MAX } from '@/shared/limits';
+import type { LocalMessage } from '../store';
+
+/** How close to the end still counts as "at the bottom": new messages keep the list pinned there. */
+export const NEAR_BOTTOM_PX = 120;
+
+export interface ScrollBox {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+export function distanceFromBottom(b: ScrollBox): number {
+  return Math.max(0, b.scrollHeight - b.scrollTop - b.clientHeight);
+}
+
+export function isNearBottom(b: ScrollBox): boolean {
+  return distanceFromBottom(b) < NEAR_BOTTOM_PX;
+}
+
+/** The jump-to-latest button shows once the reader is more than a screen above the end (spec 7.2). */
+export function showScrollDown(b: ScrollBox): boolean {
+  return distanceFromBottom(b) > b.clientHeight;
+}
+
+/**
+ * Messages from the peer after `sinceId` (the last message when the reader left the bottom):
+ * the count on the jump-to-latest button. Unsent ones don't count; an unknown id counts none.
+ */
+export function unseenCount(messages: Pick<LocalMessage, 'id' | 'senderId' | 'deletedAt'>[], sinceId: string | null, meId: string): number {
+  if (sinceId === null) return 0;
+  const from = messages.findIndex((m) => m.id === sinceId);
+  if (from < 0) return 0;
+  let n = 0;
+  for (let i = from + 1; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.senderId !== meId && m.deletedAt === null) n++;
+  }
+  return n;
+}
+
+/** Space above a message (spec 7.2): 12 px where a group starts, 4 px inside one. */
+export function messageGap(groupStart: boolean): 12 | 4 {
+  return groupStart ? 12 : 4;
+}
+
+/**
+ * Whether one of my messages shows a line under its bubble: the latest one (its status, spec 7.2)
+ * and every failed send (its retry). An unsent message never does.
+ */
+export function showsStatusLine(m: Pick<LocalMessage, 'id' | 'status' | 'deletedAt'>, lastStatusId: string | null): boolean {
+  if (m.deletedAt !== null) return false;
+  return m.status === 'failed' || m.id === lastStatusId;
+}
+
+/**
+ * Whether Enter sends (spec 7.2): only with a fine pointer (a computer), never with Shift (a new
+ * line) and never while an IME is composing (keyCode 229 is Safari's composing Enter).
+ * On a phone Return always makes a new line.
+ */
+export function enterSends(e: { key: string; shiftKey: boolean; isComposing: boolean; keyCode: number }, finePointer: boolean): boolean {
+  if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return false;
+  return finePointer && !e.shiftKey;
+}
+
+/** Whether the send button sends: some text, not too long, online, and the room known to be open. */
+export function canSubmit(i: { text: string; offline: boolean; waiting: boolean }): boolean {
+  return !i.offline && !i.waiting && i.text.trim().length > 0 && i.text.length <= MESSAGE_MAX;
+}
+
+/** The character counter shows once fewer than 200 characters are left (as before). */
+export function counterVisible(length: number): boolean {
+  return length > MESSAGE_MAX - 200;
+}
+
+/**
+ * The composer's height: its content, from one line up to `maxLines` lines, then it scrolls.
+ * `scrollHeight` holds content and padding; `border` is both borders together.
+ */
+export function fitTextarea(i: { scrollHeight: number; lineHeight: number; padding: number; border: number }, maxLines = 5): { height: number; scrolls: boolean } {
+  const max = i.lineHeight * maxLines + i.padding + i.border;
+  const want = i.scrollHeight + i.border;
+  return { height: Math.min(want, max), scrolls: want > max };
+}
+
+/** The loading room (Figma D18): seven bubble shapes, theirs on the left and mine on the right. */
+export const SKELETON_BUBBLES: readonly { mine: boolean; width: number; lines: 1 | 2 }[] = [
+  { mine: false, width: 220, lines: 1 },
+  { mine: false, width: 160, lines: 1 },
+  { mine: true, width: 200, lines: 1 },
+  { mine: false, width: 250, lines: 2 },
+  { mine: true, width: 140, lines: 1 },
+  { mine: true, width: 230, lines: 2 },
+  { mine: false, width: 180, lines: 1 },
+];

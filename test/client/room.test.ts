@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { KEYBOARD_MIN_PX, viewportInsets } from '@/client/lib/keyboard';
+import {
+  NEAR_BOTTOM_PX,
+  SKELETON_BUBBLES,
+  canSubmit,
+  counterVisible,
+  distanceFromBottom,
+  enterSends,
+  fitTextarea,
+  isNearBottom,
+  messageGap,
+  showScrollDown,
+  showsStatusLine,
+  unseenCount,
+} from '@/client/lib/room';
+import { MESSAGE_MAX } from '@/shared/limits';
+
+const box = (scrollTop: number, scrollHeight = 3000, clientHeight = 800) => ({ scrollTop, scrollHeight, clientHeight });
+
+describe('scroll position', () => {
+  it('measures the distance to the end, never below 0', () => {
+    expect(distanceFromBottom(box(2200))).toBe(0);
+    expect(distanceFromBottom(box(1000))).toBe(1200);
+    expect(distanceFromBottom(box(2300))).toBe(0); // iOS rubber band past the end
+  });
+  it(`counts as at the bottom within ${NEAR_BOTTOM_PX} px`, () => {
+    expect(isNearBottom(box(2200 - NEAR_BOTTOM_PX + 1))).toBe(true);
+    expect(isNearBottom(box(2200 - NEAR_BOTTOM_PX))).toBe(false);
+  });
+  it('shows the jump-to-latest button only past one screen from the end', () => {
+    expect(showScrollDown(box(2200 - 800))).toBe(false);
+    expect(showScrollDown(box(2200 - 801))).toBe(true);
+    expect(showScrollDown(box(0, 700, 800))).toBe(false); // a short room never scrolls
+  });
+});
+
+describe('unseenCount', () => {
+  const msgs = [
+    { id: 'a', senderId: 'peer', deletedAt: null },
+    { id: 'b', senderId: 'me', deletedAt: null },
+    { id: 'c', senderId: 'peer', deletedAt: null },
+    { id: 'd', senderId: 'peer', deletedAt: 9 },
+    { id: 'e', senderId: 'me', deletedAt: null },
+    { id: 'f', senderId: 'peer', deletedAt: null },
+  ];
+  it("counts the peer's messages after the one I left at, not mine and not unsent ones", () => expect(unseenCount(msgs, 'b', 'me')).toBe(2));
+  it('is 0 at the bottom (no mark) or when the mark is unknown', () => {
+    expect(unseenCount(msgs, null, 'me')).toBe(0);
+    expect(unseenCount(msgs, 'zz', 'me')).toBe(0);
+    expect(unseenCount(msgs, 'f', 'me')).toBe(0);
+  });
+});
+
+describe('bubbles', () => {
+  it('leaves 12 px above a group and 4 px inside one', () => {
+    expect(messageGap(true)).toBe(12);
+    expect(messageGap(false)).toBe(4);
+  });
+  it('shows a status line under my latest message only', () => {
+    expect(showsStatusLine({ id: 'm9', status: 'sent', deletedAt: null }, 'm9')).toBe(true);
+    expect(showsStatusLine({ id: 'm8', status: 'sent', deletedAt: null }, 'm9')).toBe(false);
+    expect(showsStatusLine({ id: 'm8', status: 'sending', deletedAt: null }, 'm9')).toBe(false);
+  });
+  it('shows the retry line under every failed send, latest or not', () => {
+    expect(showsStatusLine({ id: 'm8', status: 'failed', deletedAt: null }, 'm9')).toBe(true);
+    expect(showsStatusLine({ id: 'm8', status: 'failed', deletedAt: null }, null)).toBe(true);
+  });
+  it('never shows one under an unsent message', () => expect(showsStatusLine({ id: 'm9', status: 'sent', deletedAt: 5 }, 'm9')).toBe(false));
+  it('loads as seven bubble shapes on both sides', () => {
+    expect(SKELETON_BUBBLES).toHaveLength(7);
+    expect(SKELETON_BUBBLES.some((b) => b.mine)).toBe(true);
+    expect(SKELETON_BUBBLES.some((b) => !b.mine)).toBe(true);
+  });
+});
+
+describe('composer', () => {
+  const enter = (over: Partial<{ key: string; shiftKey: boolean; isComposing: boolean; keyCode: number }> = {}) => ({
+    key: 'Enter',
+    shiftKey: false,
+    isComposing: false,
+    keyCode: 13,
+    ...over,
+  });
+  it('sends on Enter with a mouse or trackpad', () => expect(enterSends(enter(), true)).toBe(true));
+  it('makes a new line on Shift+Enter', () => expect(enterSends(enter({ shiftKey: true }), true)).toBe(false));
+  it('makes a new line on a phone (coarse pointer)', () => expect(enterSends(enter(), false)).toBe(false));
+  it('never sends while an IME is composing', () => {
+    expect(enterSends(enter({ isComposing: true }), true)).toBe(false);
+    expect(enterSends(enter({ keyCode: 229 }), true)).toBe(false);
+  });
+  it('ignores other keys', () => expect(enterSends(enter({ key: 'a', keyCode: 65 }), true)).toBe(false));
+
+  it('can send text that is not blank and not too long, online, in a room known to be open', () => {
+    expect(canSubmit({ text: 'สวัสดี', offline: false, waiting: false })).toBe(true);
+    expect(canSubmit({ text: '   \n ', offline: false, waiting: false })).toBe(false);
+    expect(canSubmit({ text: 'x'.repeat(MESSAGE_MAX), offline: false, waiting: false })).toBe(true);
+    expect(canSubmit({ text: 'x'.repeat(MESSAGE_MAX + 1), offline: false, waiting: false })).toBe(false);
+  });
+  it('cannot send offline or before the room summary is known', () => {
+    expect(canSubmit({ text: 'สวัสดี', offline: true, waiting: false })).toBe(false);
+    expect(canSubmit({ text: 'สวัสดี', offline: false, waiting: true })).toBe(false);
+  });
+  it('shows the counter once fewer than 200 characters are left', () => {
+    expect(counterVisible(MESSAGE_MAX - 200)).toBe(false);
+    expect(counterVisible(MESSAGE_MAX - 199)).toBe(true);
+  });
+  it('grows with its text up to five lines, then scrolls', () => {
+    const one = { scrollHeight: 46, lineHeight: 24, padding: 22, border: 2 };
+    expect(fitTextarea(one)).toEqual({ height: 48, scrolls: false });
+    expect(fitTextarea({ ...one, scrollHeight: 24 * 5 + 22 })).toEqual({ height: 144, scrolls: false });
+    expect(fitTextarea({ ...one, scrollHeight: 24 * 9 + 22 })).toEqual({ height: 144, scrolls: true });
+  });
+});
+
+describe('viewportInsets', () => {
+  it('is all zero without a visual viewport', () => expect(viewportInsets(844, null)).toEqual({ top: 0, bottom: 0, keyboard: false }));
+  it('lifts the composer by the keyboard when the page did not pan', () =>
+    expect(viewportInsets(844, { height: 508, offsetTop: 0, scale: 1 })).toEqual({ top: 0, bottom: 336, keyboard: true }));
+  it('moves the header down and lifts the composer less when iOS panned the view', () =>
+    expect(viewportInsets(844, { height: 508, offsetTop: 200, scale: 1 })).toEqual({ top: 200, bottom: 136, keyboard: true }));
+  it('a fully panned view needs no lift, but the keyboard is still up', () =>
+    expect(viewportInsets(844, { height: 508, offsetTop: 336, scale: 1 })).toEqual({ top: 336, bottom: 0, keyboard: true }));
+  it(`a toolbar-sized difference (under ${KEYBOARD_MIN_PX} px) is not a keyboard`, () =>
+    expect(viewportInsets(844, { height: 790, offsetTop: 0 }).keyboard).toBe(false));
+  it('ignores offsets while pinch-zoomed', () => expect(viewportInsets(844, { height: 300, offsetTop: 120, scale: 2 })).toEqual({ top: 0, bottom: 0, keyboard: false }));
+});

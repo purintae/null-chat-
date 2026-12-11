@@ -153,12 +153,7 @@ function Page({ route }: { route: Route }) {
   const nav = useNav();
   switch (route.name) {
     case 'room':
-      // TEMPORARY: the old room until Task 9 rewrites it; only its back is the navigator's.
-      return (
-        <div className="flex h-full flex-col px-4 pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[calc(env(safe-area-inset-bottom)_+_8px)]">
-          <Room key={route.roomId} roomId={route.roomId} onBack={nav.back} />
-        </div>
-      );
+      return <Room key={route.roomId} roomId={route.roomId} />;
     case 'newChat':
       return <FriendPicker />;
     // TEMPORARY (R4): the old friends screen, which holds the add form, until Task 11.

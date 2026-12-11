@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Send, X } from 'lucide-react';
+import { ArrowUp, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
+import { canSubmit, counterVisible, enterSends, fitTextarea } from '../lib/room';
+import { Button, FOCUS_RING } from '../ui/Button';
 
 interface Props {
-  canSend: boolean;
+  /** 'offline': the field still takes text but the send button is off until the device is back (spec 12). */
+  disabledReason: 'offline' | null;
+  /** The room's summary is not known yet (so neither is canSend): the field and send wait. */
+  waiting: boolean;
   /** Set while replying: name and short text of the original. */
   replyTo: { name: string; text: string } | null;
   /** Set while editing one of my messages. */
@@ -14,7 +19,17 @@ interface Props {
   onTyping(): void;
 }
 
-export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, onTyping }: Props) {
+/** Enter sends only where there is a mouse or trackpad (spec 7.2); asked at each key, as a laptop can gain a touch screen. */
+function finePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+}
+
+/**
+ * The composer (spec 7.2, Figma 02): a plain textarea (the kit has none) on `field` with a
+ * `field-stroke` border, 48 px and growing to about five lines, and the tinted glass send button.
+ * Its text is at least 16 px, or iOS zooms the page when it takes focus.
+ */
+export function Composer({ disabledReason, waiting, replyTo, editing, onSend, onEdit, onCancel, onTyping }: Props) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -32,21 +47,28 @@ export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, 
     if (replyKey !== undefined) area.current?.focus();
   }, [replyKey]);
 
-  if (!canSend) {
-    return (
-      <p role="status" className="border-t border-neutral-200 p-4 text-center text-neutral-500">
-        ส่งข้อความไม่ได้
-      </p>
-    );
-  }
+  // Grow with the text, up to five lines; then it scrolls inside.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const s = getComputedStyle(el);
+    const fit = fitTextarea({
+      scrollHeight: el.scrollHeight,
+      lineHeight: parseFloat(s.lineHeight) || 24,
+      padding: parseFloat(s.paddingTop) + parseFloat(s.paddingBottom),
+      border: parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth),
+    });
+    el.style.height = `${fit.height}px`;
+    el.style.overflowY = fit.scrolls ? 'auto' : 'hidden';
+  }, [text]);
 
-  const trimmed = text.trim();
+  const sendable = canSubmit({ text, offline: disabledReason === 'offline', waiting });
   const tooLong = text.length > MESSAGE_MAX;
-  const ready = trimmed.length > 0 && !tooLong;
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!ready) return;
+    if (!sendable) return;
     setError(null);
     const ok = editing ? onEdit(editing.id, text) : onSend(text);
     if (ok) setText('');
@@ -54,7 +76,7 @@ export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, 
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, finePointer())) {
       e.preventDefault();
       submit();
     }
@@ -67,16 +89,17 @@ export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, 
   }
 
   return (
-    <form onSubmit={submit} className="border-t border-neutral-200 p-2">
+    <form onSubmit={submit} className="flex flex-col gap-2">
       {(replyTo || editing) && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm">
-          <p className="min-w-0 truncate">
-            {editing ? 'กำลังแก้ไขข้อความ' : `ตอบกลับ ${replyTo!.name}: ${replyTo!.text}`}
-          </p>
-          <button type="button" onClick={cancel} aria-label="ยกเลิก" className="shrink-0 rounded p-1">
-            <X size={16} aria-hidden="true" />
-          </button>
+        <div className="flex items-center gap-2 rounded-2xl bg-surface py-1 pr-1 pl-[14px] text-caption text-ink">
+          <p className="min-w-0 flex-1 truncate">{editing ? 'กำลังแก้ไขข้อความ' : `ตอบกลับ ${replyTo!.name}: ${replyTo!.text}`}</p>
+          <Button kind="ghost" size="sm" iconOnly icon={X} label={editing ? 'ยกเลิกการแก้ไข' : 'ยกเลิกการตอบกลับ'} onClick={cancel} />
         </div>
+      )}
+      {counterVisible(text.length) && (
+        <p className={`self-end px-2 text-meta ${tooLong ? 'text-danger' : 'text-sub'}`}>
+          {text.length}/{MESSAGE_MAX}
+        </p>
       )}
       <div className="flex items-end gap-2">
         <label htmlFor="composer" className="sr-only">
@@ -87,31 +110,32 @@ export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, 
           ref={area}
           value={text}
           rows={1}
+          disabled={waiting}
           placeholder="พิมพ์ข้อความ"
           onChange={(e) => {
             setText(e.target.value);
             if (e.target.value.trim() && !editing) onTyping();
           }}
           onKeyDown={onKeyDown}
-          className="max-h-40 min-h-10 flex-1 resize-none rounded-md border border-neutral-300 px-3 py-2 text-base"
+          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-3xl border border-field-stroke bg-field px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
         />
-        <button
+        <Button
           type="submit"
-          disabled={!ready}
-          aria-label="ส่ง"
-          className="rounded-md bg-black p-3 text-white disabled:opacity-40"
-        >
-          <Send size={18} aria-hidden="true" />
-        </button>
+          kind="primary"
+          size="lg"
+          iconOnly
+          icon={ArrowUp}
+          label="ส่ง"
+          disabled={!sendable}
+          // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.
+          onMouseDown={(e) => e.preventDefault()}
+        />
       </div>
-      {(tooLong || text.length > MESSAGE_MAX - 200) && (
-        <p className={`mt-1 text-xs ${tooLong ? 'text-red-600' : 'text-neutral-500'}`}>
-          {text.length}/{MESSAGE_MAX}
+      {error && (
+        <p role="alert" className="px-2 text-caption text-danger">
+          {error}
         </p>
       )}
-      <p role="alert" className="min-h-4 text-xs text-red-600">
-        {error}
-      </p>
     </form>
   );
 }

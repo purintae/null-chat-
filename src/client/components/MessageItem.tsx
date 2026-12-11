@@ -1,10 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { MoreHorizontal } from 'lucide-react';
-import { copyText } from '../lib/clipboard';
-import { menuPlacement } from '../lib/menuPlacement';
+import { RefreshCw } from 'lucide-react';
 import type { MsgStatus } from '../lib/messageStatus';
 import { statusText } from '../lib/messageStatus';
+import { messageGap } from '../lib/room';
 import type { LocalMessage } from '../store';
+import { FOCUS_RING } from '../ui/Button';
 
 export interface ReplyPreview {
   senderName: string;
@@ -16,168 +15,96 @@ export interface ReplyPreview {
 interface Props {
   message: LocalMessage;
   mine: boolean;
-  /** False once the room is closed (block/unfriend): edit and unsend are hidden. */
-  canChange: boolean;
+  /** Starts a group (another sender, or more than 5 min since the last): 12 px above it, else 4 (spec 7.2). */
+  groupStart: boolean;
+  /** The line under the bubble: my latest message's status, or a failed send's retry (`showsStatusLine`). */
+  showStatus: boolean;
   /** Only for my own messages. */
   status: MsgStatus | null;
   reply: ReplyPreview | null;
   highlighted: boolean;
-  onReply(): void;
-  onEdit(): void;
-  onUnsend(): void;
   onRetry(): void;
   onJumpToReply(): void;
+  /** Opens the message menu anchored at the bubble (Task 10: long press, right click, keyboard). */
+  onOpenMenu(anchor: HTMLElement): void;
 }
-
-const LONG_PRESS_MS = 500;
 
 function clock(ts: number): string {
   return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 }
 
-export function MessageItem({ message, mine, canChange, status, reply, highlighted, onReply, onEdit, onUnsend, onRetry, onJumpToReply }: Props) {
-  const [menu, setMenu] = useState(false);
-  const [menuUp, setMenuUp] = useState(false);
-  const itemRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLUListElement>(null);
-
-  // Keep the menu inside the visible message list: open it above the message
-  // when there's no room below (e.g. the last message), else scroll it in.
-  useLayoutEffect(() => {
-    if (!menu) {
-      setMenuUp(false);
-      return;
-    }
-    const el = menuRef.current;
-    const item = itemRef.current;
-    if (!el || !item) return;
-    const list = item.closest('[data-chat-scroller]');
-    const box = list ? list.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-    const r = el.getBoundingClientRect();
-    const where = menuPlacement({ menuTop: r.top, menuHeight: r.height, anchorTop: item.getBoundingClientRect().top }, box);
-    if (where === 'up') setMenuUp(true);
-    else if (where === 'scroll') el.scrollIntoView({ block: 'nearest' });
-  }, [menu]);
-  const pressTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+/**
+ * One message (spec 7.2, Figma 02 / D11): a bubble, radius 20, padding 14/9, at most 75% wide.
+ * Long Thai with no spaces and long URLs wrap inside it (`overflow-wrap: anywhere`), never past
+ * the screen. The time sits at its bottom right, after "แก้ไขแล้ว" once edited. Under my latest
+ * message, its status (a polite live region, so sending → sent → read is read out); under a failed
+ * send, a danger line that sends it again with the same id.
+ */
+export function MessageItem({ message, mine, groupStart, showStatus, status, reply, highlighted, onRetry, onJumpToReply }: Props) {
   const deleted = message.deletedAt !== null;
-  const confirmed = message.status === 'sent';
-
-  function startPress(e: React.PointerEvent) {
-    if (e.pointerType === 'mouse') return;
-    pressTimer.current = setTimeout(() => setMenu(true), LONG_PRESS_MS);
-  }
-  const endPress = () => clearTimeout(pressTimer.current);
-  const close = () => setMenu(false);
-  const act = (fn: () => void) => () => {
-    close();
-    fn();
-  };
+  const failed = message.status === 'failed';
+  const bubble = mine ? 'bg-bubble-mine text-on-mine' : 'bg-bubble-peer text-ink';
+  const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
 
   return (
-    <div ref={itemRef} id={`msg-${message.id}`} className={`group relative flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+    <div id={`msg-${message.id}`} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`} style={{ marginTop: messageGap(groupStart) }}>
       <div
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenu(true);
-        }}
-        onPointerDown={startPress}
-        onPointerUp={endPress}
-        onPointerLeave={endPress}
-        onPointerCancel={endPress}
-        className={`max-w-[85%] select-text rounded-2xl px-3 py-2 ${
-          mine ? 'bg-neutral-900 text-white' : 'bg-neutral-100 text-neutral-900'
-        } ${highlighted ? 'ring-2 ring-amber-400' : ''}`}
+        className={`flex max-w-[75%] min-w-0 flex-col gap-[4px] rounded-[20px] px-[14px] py-[9px] transition-shadow ${bubble} ${failed ? 'opacity-55' : ''} ${
+          highlighted ? 'ring-2 ring-ink ring-offset-2 ring-offset-bg' : ''
+        }`}
       >
-        {reply && !deleted && (
-          <button
-            type="button"
-            onClick={onJumpToReply}
-            className={`mb-1 block w-full rounded-md border-l-4 px-2 py-1 text-left text-xs ${
-              mine ? 'border-white/60 bg-white/10' : 'border-neutral-400 bg-black/5'
-            }`}
-          >
-            <span className="block font-medium">{reply.senderName}</span>
-            <span className="line-clamp-2 block break-words">
-              {reply.deleted ? 'ยกเลิกข้อความแล้ว' : (reply.text ?? 'ข้อความต้นทาง')}
-            </span>
-          </button>
-        )}
+        {reply && !deleted && <ReplyQuote reply={reply} mine={mine} onJump={onJumpToReply} />}
         {deleted ? (
-          <p className="italic opacity-70">ยกเลิกข้อความแล้ว</p>
+          <p className={`text-body ${meta}`}>ยกเลิกข้อความแล้ว</p>
         ) : (
-          <p className="whitespace-pre-wrap break-words">{message.text}</p>
+          <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
         )}
-        <p className="mt-1 flex items-center justify-end gap-2 text-[11px] opacity-70">
-          {!deleted && message.editedAt !== null && <span>(แก้ไขแล้ว)</span>}
-          {confirmed && <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>}
-        </p>
+        {/* A failed send has no time: it never reached the server (Figma D11). */}
+        {!failed && (
+          <p className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta}`}>
+            {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
+            <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>
+          </p>
+        )}
       </div>
 
-      <div className="flex items-center gap-2 text-[11px] text-neutral-500">
-        {mine && status && <span>{statusText[status]}</span>}
-        {mine && message.status === 'failed' && (
-          <button type="button" onClick={onRetry} className="underline">
-            ส่งอีกครั้ง
-          </button>
-        )}
+      {mine && showStatus && failed && (
         <button
           type="button"
-          aria-label="ตัวเลือกข้อความ"
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu((v) => !v)}
-          className="rounded p-1 opacity-60 hover:opacity-100 focus:opacity-100"
+          onClick={onRetry}
+          className={`mt-[2px] flex cursor-pointer items-center gap-[6px] rounded-full py-[4px] text-meta text-danger ${FOCUS_RING}`}
         >
-          <MoreHorizontal size={14} aria-hidden="true" />
+          <RefreshCw aria-hidden className="size-[14px] shrink-0" />
+          ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง
         </button>
-      </div>
-
-      {menu && (
-        <>
-          <button type="button" aria-label="ปิดเมนู" className="fixed inset-0 z-10 cursor-default" onClick={close} />
-          <ul
-            ref={menuRef}
-            role="menu"
-            className={`absolute z-20 min-w-36 rounded-md border border-neutral-200 bg-white py-1 text-sm text-neutral-900 shadow-lg ${
-              menuUp ? 'bottom-full mb-1' : 'top-full'
-            } ${mine ? 'right-0' : 'left-0'}`}
-          >
-            {confirmed && !deleted && (
-              <li role="none">
-                <button role="menuitem" type="button" className="w-full px-3 py-2 text-left" onClick={act(onReply)}>
-                  ตอบกลับ
-                </button>
-              </li>
-            )}
-            {mine && canChange && confirmed && !deleted && (
-              <>
-                <li role="none">
-                  <button role="menuitem" type="button" className="w-full px-3 py-2 text-left" onClick={act(onEdit)}>
-                    แก้ไข
-                  </button>
-                </li>
-                <li role="none">
-                  <button role="menuitem" type="button" className="w-full px-3 py-2 text-left" onClick={act(onUnsend)}>
-                    ยกเลิกส่ง
-                  </button>
-                </li>
-              </>
-            )}
-            {!deleted && message.text !== null && (
-              <li role="none">
-                <button
-                  role="menuitem"
-                  type="button"
-                  className="w-full px-3 py-2 text-left"
-                  onClick={act(() => void copyText(message.text ?? ''))}
-                >
-                  คัดลอก
-                </button>
-              </li>
-            )}
-          </ul>
-        </>
+      )}
+      {mine && showStatus && !failed && status && (
+        <p aria-live="polite" className="mt-[4px] text-meta text-sub">
+          {statusText[status]}
+        </p>
       )}
     </div>
+  );
+}
+
+/**
+ * The replied-to message inside the bubble (Figma "Reply quote"): a bar, the name in bold and one
+ * or two lines of its text. Tapping it jumps there.
+ */
+function ReplyQuote({ reply, mine, onJump }: { reply: ReplyPreview; mine: boolean; onJump(): void }) {
+  const tone = mine ? 'bg-on-mine/10 focus-visible:outline-on-mine' : 'bg-chip focus-visible:outline-ink';
+  const bar = mine ? 'bg-on-mine/70' : 'bg-peer-meta';
+  return (
+    <button
+      type="button"
+      onClick={onJump}
+      className={`flex max-w-full cursor-pointer gap-2 self-start overflow-clip rounded-[10px] py-[6px] pr-[10px] text-left text-caption focus-visible:outline-2 focus-visible:outline-offset-2 ${tone}`}
+    >
+      <span aria-hidden className={`w-[3px] shrink-0 self-stretch rounded-[2px] ${bar}`} />
+      <span className="flex min-w-0 flex-col">
+        <span className="font-bold">{reply.senderName}</span>
+        <span className="line-clamp-2 opacity-90 [overflow-wrap:anywhere]">{reply.deleted ? 'ยกเลิกข้อความแล้ว' : (reply.text ?? 'ข้อความต้นทาง')}</span>
+      </span>
+    </button>
   );
 }
