@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import type { ActivityActor, ActivityItem, ActivityPage } from '../../shared/activity';
 import { requireSession } from '../auth/session';
 import type { AppEnv } from '../env';
-import { logActivity } from '../friends/service';
 
 export const activityRoutes = new Hono<AppEnv>();
 
@@ -48,7 +47,7 @@ async function loadActors(env: AppEnv['Bindings'], me: string, ids: string[]): P
   return out;
 }
 
-/** Requests that arrived before the log existed: add them once (the hub dedupes by requester). */
+/** Requests that arrived before the log existed: one hub call; the hub skips what it already holds. */
 async function backfillRequests(env: AppEnv['Bindings'], me: string): Promise<void> {
   const { results } = await env.DB.prepare(
     `SELECT requested_by, created_at FROM relationships
@@ -57,13 +56,13 @@ async function backfillRequests(env: AppEnv['Bindings'], me: string): Promise<vo
   )
     .bind(me)
     .all<{ requested_by: string; created_at: number }>();
-  for (const r of results) {
-    await logActivity(env, me, {
-      kind: 'friend.request',
-      actorUserId: r.requested_by,
-      refId: r.requested_by,
-      createdAt: r.created_at,
-    });
+  if (results.length === 0) return;
+  try {
+    await hubOf({ env }, me).activityBackfill(
+      results.map((r) => ({ requesterId: r.requested_by, createdAt: r.created_at })),
+    );
+  } catch {
+    // the list still loads without the backfill
   }
 }
 
@@ -74,11 +73,16 @@ activityRoutes.get('/activity', async (c) => {
   const rawBefore = c.req.query('before');
   const before = rawBefore === undefined ? null : Number(rawBefore);
   if (before !== null && !Number.isSafeInteger(before)) return c.json({ error: 'invalid' }, 400);
+  const rawBeforeId = c.req.query('beforeId');
+  if (rawBeforeId !== undefined && (before === null || rawBeforeId === '' || rawBeforeId.length > 64)) {
+    return c.json({ error: 'invalid' }, 400);
+  }
+  const beforeId = rawBeforeId ?? null;
 
   // Only the first page can hold requests the log has not seen yet.
   if (before === null) await backfillRequests(c.env, me);
 
-  const page = await hubOf(c, me).activityPage(before, limit);
+  const page = await hubOf(c, me).activityPage(before, limit, beforeId);
   const actors = await loadActors(
     c.env,
     me,

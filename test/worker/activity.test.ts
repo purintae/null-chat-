@@ -228,4 +228,61 @@ describe('activity log', () => {
     expect(all[0]!.refId).toBe('s204');
     expect(all[199]!.refId).toBe('s5');
   });
+
+  it('an old pending request beyond the 200 kept rows adds nothing and never broadcasts', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    for (let i = 0; i < 200; i++) {
+      await hub(b).activityAdd({ kind: 'login.new', actorUserId: null, refId: `s${i}`, createdAt: Date.now() + i });
+    }
+    const [x, y] = a.user.id < b.user.id ? [a.user.id, b.user.id] : [b.user.id, a.user.id];
+    const old = Date.now() - 86_400_000;
+    await env.DB.prepare(
+      `INSERT INTO relationships (user_a, user_b, status, requested_by, created_at, updated_at)
+       VALUES (?, ?, 'pending', ?, ?, ?)`,
+    )
+      .bind(x, y, a.user.id, old, old)
+      .run();
+    const sock = await openSocket(b.cookie);
+    for (let i = 0; i < 3; i++) {
+      const page = await activity(b, '?limit=50');
+      expect(page.items.some((it) => it.kind === 'friend.request')).toBe(false);
+    }
+    // Nothing was broadcast: the next frame is the one this explicit ping produces.
+    await hub(b).activityMarkSeen(1);
+    expect((await sock.next()).t).toBe('activity.seen');
+    expect((await hub(b).activityPage(null, 1000)).rows).toHaveLength(200);
+  });
+
+  it('backfill does not re-add a request that was already resolved', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(a, b);
+    await accept(b, a);
+    const rel = await env.DB.prepare('SELECT created_at FROM relationships').first<{ created_at: number }>();
+    const added = await hub(b).activityBackfill([{ requesterId: a.user.id, createdAt: rel!.created_at }]);
+    expect(added).toBe(0);
+    const items = (await activity(b)).items.filter((i) => i.kind === 'friend.request');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.resolution).toBe('accepted');
+  });
+
+  it('pages rows that share a created_at exactly once with the compound cursor', async () => {
+    const a = await signup('Alice');
+    for (let i = 0; i < 5; i++) {
+      await hub(a).activityAdd({ kind: 'login.new', actorUserId: null, refId: `t${i}`, createdAt: 5000 });
+    }
+    const seen: string[] = [];
+    let q = '?limit=2';
+    for (let guard = 0; guard < 6; guard++) {
+      const p = await activity(a, q);
+      seen.push(...p.items.map((i) => i.refId!));
+      if (!p.hasMore) break;
+      const last = p.items[p.items.length - 1]!;
+      q = `?limit=2&before=${last.createdAt}&beforeId=${last.id}`;
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
+    expect((await get('/api/activity?beforeId=x', a.cookie)).status).toBe(400);
+  });
 });

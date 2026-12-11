@@ -145,6 +145,16 @@ export class UserHub extends DurableObject<Env> {
         .toArray();
       if (dup.length > 0) return null;
     }
+    const id = this.insertActivity(i);
+    // A row the prune dropped at once (older than the 200 newest) was never kept.
+    if (id === null) return null;
+    await this.deliver({ t: 'activity.changed' });
+    return id;
+  }
+
+  /** Inserts, prunes to the newest 200, and returns the id only if the row survived. */
+  private insertActivity(i: ActivityAddInput): string | null {
+    const sql = this.ctx.storage.sql;
     const id = uuidv7();
     sql.exec(
       'INSERT INTO activity (id, kind, actor_user_id, ref_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -159,8 +169,42 @@ export class UserHub extends DurableObject<Env> {
       `DELETE FROM activity WHERE id NOT IN
          (SELECT id FROM activity ORDER BY created_at DESC, id DESC LIMIT ${ACTIVITY_KEEP})`,
     );
-    await this.deliver({ t: 'activity.changed' });
-    return id;
+    return sql.exec('SELECT 1 AS x FROM activity WHERE id = ?', id).toArray().length > 0 ? id : null;
+  }
+
+  /**
+   * Adds the requests D1 still holds as pending, in one call. A requester is skipped when any
+   * `friend.request` row for them (resolved or not) is at least as new as the relationship —
+   * that covers an accept or block that landed between the caller's D1 read and now — and when
+   * the log is full and the request is older than everything kept. Broadcasts only if a row stayed.
+   */
+  async activityBackfill(reqs: { requesterId: string; createdAt: number }[]): Promise<number> {
+    const sql = this.ctx.storage.sql;
+    let added = 0;
+    for (const r of reqs) {
+      const seen = sql
+        .exec(
+          'SELECT 1 AS x FROM activity WHERE kind = ? AND ref_id = ? AND created_at >= ? LIMIT 1',
+          'friend.request',
+          r.requesterId,
+          r.createdAt,
+        )
+        .toArray();
+      if (seen.length > 0) continue;
+      const { n, oldest } = sql
+        .exec<{ n: number; oldest: number | null }>('SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM activity')
+        .one();
+      if (n >= ACTIVITY_KEEP && oldest !== null && r.createdAt < oldest) continue;
+      const id = this.insertActivity({
+        kind: 'friend.request',
+        actorUserId: r.requesterId,
+        refId: r.requesterId,
+        createdAt: r.createdAt,
+      });
+      if (id !== null) added++;
+    }
+    if (added > 0) await this.deliver({ t: 'activity.changed' });
+    return added;
   }
 
   /** Resolves every unresolved row of (kind, refId). Returns whether any changed. */
@@ -181,14 +225,18 @@ export class UserHub extends DurableObject<Env> {
   async activityPage(
     before: number | null,
     limit: number,
+    beforeId: string | null = null,
   ): Promise<{ rows: ActivityRow[]; seenAt: number; unseen: number; hasMore: boolean }> {
     const sql = this.ctx.storage.sql;
     const seenAt = this.ctx.storage.kv.get<number>(ACTIVITY_SEEN) ?? 0;
     const raw = sql
       .exec<RawActivity>(
-        `SELECT * FROM activity WHERE created_at < ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+        `SELECT * FROM activity
+          WHERE created_at < ?1 OR (?3 IS NOT NULL AND created_at = ?1 AND id < ?3)
+          ORDER BY created_at DESC, id DESC LIMIT ?2`,
         before ?? Number.MAX_SAFE_INTEGER,
         limit + 1,
+        beforeId,
       )
       .toArray();
     const unseen = sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM activity WHERE created_at > ?', seenAt).one().n;
