@@ -1,167 +1,243 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { LogOut } from 'lucide-react';
+import { Bell } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
+import { FriendPicker } from './components/FriendPicker';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
-import { RoomsProvider } from './rooms';
+import { useNav } from './nav/NavProvider';
+import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
+import { RoomsProvider, useRooms } from './rooms';
+import { Chats } from './screens/Chats';
 import { Friends } from './screens/Friends';
 import { Room } from './screens/Room';
-import { Rooms } from './screens/Rooms';
 import { Settings } from './screens/Settings';
-import { useSession } from './session';
+import { useSession, type PendingAdd } from './session';
+import { ConfirmProvider, useConfirm } from './ui/confirm';
+import { EmptyState } from './ui/EmptyState';
+import { Screen } from './ui/Screen';
+import { TabBar } from './ui/TabBar';
+import { AppToaster, toast } from './ui/toast';
+import { LargeTitleBar, NavBar } from './ui/TopBar';
 
-type Tab = 'friends' | 'rooms' | 'settings';
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'friends', label: 'เพื่อน' },
-  { id: 'rooms', label: 'แชท' },
-  { id: 'settings', label: 'ตั้งค่า' },
-];
-
-/** Signed-in frame: header, the three tabs and the chat room that opens over "แชท". */
+/** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
 export function AppShell() {
   return (
     <RoomsProvider>
-      <Shell />
+      <ConfirmProvider>
+        <Shell />
+        <AppToaster />
+      </ConfirmProvider>
     </RoomsProvider>
   );
 }
 
+/** Spec 5.1 order; the DOM order of the roots does not matter (one shows at a time). */
+const TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
+
+/**
+ * Every tab root stays mounted once opened (hidden, never unmounted), so its scroll position
+ * survives tab switches and pages. The top page renders over the current root, which is hidden
+ * too: the glass kit works from the DOM, so a root left under the page (even invisible) showed its
+ * sticky title through the page's clear back button and melted its own glass buttons into the
+ * page's. The page transition keeps the root's old picture on screen while a page slides over it.
+ * The tab bar shows only on a root. On a wide screen it is one centred column.
+ */
 function Shell() {
-  const { me, status, logout, logoutFailed, pendingAdd, clearPendingAdd, connectionFailed, reconnect } = useSession();
-  const [tab, setTab] = useState<Tab>('rooms');
-  const [roomId, setRoomId] = useState<string | null>(null);
-  const [addedNotice, setAddedNotice] = useState(false);
-  const [addBusy, setAddBusy] = useState(false);
-  const addInFlight = useRef(false);
+  const nav = useNav();
+  const { totalUnread } = useRooms();
+  usePendingAdd();
+  useLogoutFailedToast();
 
-  const finishAdd = useCallback(() => {
-    clearPendingAdd();
-    if (location.pathname.startsWith('/add/')) history.replaceState(null, '', '/');
-  }, [clearPendingAdd]);
+  // A root mounts the first time its tab opens (as the old tabs did), then stays.
+  const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([nav.tab]));
+  if (!opened.has(nav.tab)) setOpened(new Set(opened).add(nav.tab));
 
-  const sendAdd = useCallback(
-    (username: string) => {
-      if (addInFlight.current) return;
-      addInFlight.current = true;
-      setAddBusy(true);
-      api
-        .requestFriend(username)
-        .catch(() => {
-          /* "ส่งคำขอแล้ว" is shown either way, so nobody can probe which usernames exist */
-        })
-        .finally(() => {
-          setAddedNotice(true);
-          finishAdd();
-          addInFlight.current = false;
-          setAddBusy(false);
-        });
-    },
-    [finishAdd],
-  );
+  const page = nav.depth > 0 ? <Page route={nav.route} /> : null;
+  const pageKey = nav.depth > 0 ? toPath(nav.route) : null;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const lastFocus = useRef<Partial<Record<Tab, HTMLElement>>>({});
+  const covered = useRef(false);
 
-  // A `/add/:username` link shows Friends. It is sent at once only right after
-  // signing up from the link; a user who was already signed in confirms first.
   useEffect(() => {
-    if (!pendingAdd) return;
-    setTab('friends');
-    setRoomId(null);
-    if (!pendingAdd.confirm) sendAdd(pendingAdd.username);
-  }, [pendingAdd, sendAdd]);
-
-  function openRoom(id: string) {
-    setTab('rooms');
-    setRoomId(id);
-  }
+    if (pageKey !== null) {
+      // A new page: focus its title (or the page), so keyboard and screen reader users start there.
+      covered.current = true;
+      const el = pageRef.current;
+      const target = el?.querySelector<HTMLElement>('h1') ?? el;
+      if (target && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+      target?.focus({ preventScroll: true });
+    } else if (covered.current) {
+      // Back on the root: focus goes back to what had it there (the row that opened the page).
+      covered.current = false;
+      const el = lastFocus.current[nav.tab];
+      if (el?.isConnected) el.focus({ preventScroll: true });
+    }
+  }, [pageKey, nav.tab]);
 
   return (
-    <div className="app-shell mx-auto flex max-w-2xl flex-col">
-      <header className="flex items-center justify-between border-b border-neutral-200 p-3">
-        <div>
-          <p className="font-medium">{me.profileName}</p>
-          <p className="text-xs text-neutral-500">
-            {me.username}
-            {status !== 'open' && !connectionFailed && ' · กำลังเชื่อมต่อ…'}
-          </p>
+    // overflow-clip, not hidden: the tab bar's glass lens canvas reaches past the bottom edge, and a
+    // hidden-overflow box is still a scroll container that focus can scroll (the whole app shifted up).
+    <div className="app-shell relative mx-auto w-full max-w-[560px] overflow-clip min-[600px]:border-x min-[600px]:border-line">
+      {TABS.map((t) => (
+        <div
+          key={t}
+          hidden={t !== nav.tab || page !== null}
+          onFocus={(event) => {
+            if (event.target instanceof HTMLElement) lastFocus.current[t] = event.target;
+          }}
+          className="absolute inset-0"
+        >
+          {opened.has(t) && <TabRoot tab={t} />}
         </div>
-        <button type="button" onClick={() => void logout()} aria-label="ออกจากระบบ" className="rounded-md p-2">
-          <LogOut size={20} aria-hidden="true" />
-        </button>
-      </header>
-      {logoutFailed && (
-        <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-3 py-2 text-sm">
-          <p>ออกจากระบบไม่สำเร็จ</p>
-          <button type="button" onClick={() => void logout()} className="rounded-md border border-red-300 px-3 py-1">
-            ลองอีกครั้ง
-          </button>
-        </div>
-      )}
-      {connectionFailed && (
-        <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-3 py-2 text-sm">
-          <p>เชื่อมต่อกับเซิร์ฟเวอร์ไม่ได้</p>
-          <button type="button" onClick={reconnect} className="rounded-md border border-red-300 px-3 py-1">
-            เชื่อมต่อใหม่
-          </button>
+      ))}
+      {page && pageKey !== null && (
+        <div key={pageKey} ref={pageRef} className="nav-page absolute inset-0 z-30 bg-bg outline-none">
+          {page}
         </div>
       )}
-      <main
-        className={
-          // An open chat scrolls only its message list, so <main> must not be a
-          // scroll container there (iOS would chain the scroll to the whole page).
-          tab === 'rooms' && roomId
-            ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-4'
-            : 'min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-4'
-        }
-      >
-        {tab === 'friends' && <Friends onOpenRoom={openRoom} addedNotice={addedNotice} />}
-        {tab === 'rooms' &&
-          (roomId ? <Room key={roomId} roomId={roomId} onBack={() => setRoomId(null)} /> : <Rooms onOpen={setRoomId} />)}
-        {tab === 'settings' && <Settings />}
-      </main>
-      <nav className="flex border-t border-neutral-200" aria-label="เมนูหลัก">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            aria-current={tab === t.id ? 'page' : undefined}
-            className={`flex-1 p-3 ${tab === t.id ? 'font-semibold' : 'text-neutral-500'}`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-      {pendingAdd?.confirm && (
-        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center">
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="add-confirm-text"
-            className="w-full max-w-sm rounded-lg bg-white p-5 shadow-lg"
-          >
-            <p id="add-confirm-text" className="mb-4 break-words">
-              ส่งคำขอเป็นเพื่อนถึง <span className="font-mono">{pendingAdd.username}</span>?
-            </p>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                disabled={addBusy}
-                onClick={() => sendAdd(pendingAdd.username)}
-                className="flex-1 rounded-md bg-black px-4 py-2 text-white disabled:opacity-40"
-              >
-                ส่งคำขอ
-              </button>
-              <button
-                type="button"
-                disabled={addBusy}
-                onClick={finishAdd}
-                className="flex-1 rounded-md border border-neutral-300 px-4 py-2 disabled:opacity-40"
-              >
-                ยกเลิก
-              </button>
-            </div>
-          </div>
+      {nav.depth === 0 && (
+        <div className="absolute inset-x-0 bottom-0 z-20">
+          {/* The activity count arrives with the activity tab (Task 12). */}
+          <TabBar tab={nav.tab} onChange={nav.switchTab} badges={{ chats: totalUnread, activity: 0 }} />
         </div>
       )}
       <LoginApprovalDialog />
     </div>
   );
+}
+
+function TabRoot({ tab }: { tab: Tab }) {
+  const nav = useNav();
+  switch (tab) {
+    case 'chats':
+      return <Chats />;
+    // TEMPORARY (R4): the old friends screen until Task 11.
+    case 'friends':
+      return (
+        <Screen tabBar bar={<LargeTitleBar title="เพื่อน" />}>
+          <div className="px-4 pt-2">
+            <Friends onOpenRoom={(roomId) => nav.push({ name: 'room', roomId })} addedNotice={false} />
+          </div>
+        </Screen>
+      );
+    // TEMPORARY (R4): the activity list comes in Task 12.
+    case 'activity':
+      return (
+        <Screen tabBar bar={<LargeTitleBar title="การแจ้งเตือน" />}>
+          <div className="pt-[12dvh]">
+            <EmptyState icon={Bell} title="ยังไม่มีการแจ้งเตือน" body="คำขอเป็นเพื่อน และการเข้าบัญชีจากเครื่องอื่น จะขึ้นที่นี่" />
+          </div>
+        </Screen>
+      );
+    // TEMPORARY (R4): the old settings screen until Task 13.
+    case 'more':
+      return (
+        <Screen tabBar bar={<LargeTitleBar title="เพิ่มเติม" />}>
+          <div className="px-4 pt-2">
+            <Settings />
+          </div>
+        </Screen>
+      );
+  }
+}
+
+const MORE_TITLE: Record<MorePage, string> = {
+  profile: 'โปรไฟล์',
+  password: 'รหัสผ่าน',
+  devices: 'อุปกรณ์',
+  blocked: 'บัญชีที่บล็อก',
+  admin: 'admin',
+};
+
+/** The page on top of the stack. Signed-out routes (/add/, /signin) have none here: the shell leaves them. */
+function Page({ route }: { route: Route }) {
+  const nav = useNav();
+  switch (route.name) {
+    case 'room':
+      // TEMPORARY: the old room until Task 9 rewrites it; only its back is the navigator's.
+      return (
+        <div className="flex h-full flex-col px-4 pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[calc(env(safe-area-inset-bottom)_+_8px)]">
+          <Room key={route.roomId} roomId={route.roomId} onBack={nav.back} />
+        </div>
+      );
+    case 'newChat':
+      return <FriendPicker />;
+    // TEMPORARY (R4): the old friends screen, which holds the add form, until Task 11.
+    case 'addFriend':
+      return (
+        <Screen bar={<NavBar onBack={nav.back} title="เพิ่มเพื่อน" />}>
+          <div className="px-4 pt-2">
+            <Friends onOpenRoom={(roomId) => nav.push({ name: 'room', roomId })} addedNotice={false} />
+          </div>
+        </Screen>
+      );
+    // TEMPORARY (R4): these pages come in Tasks 11, 13 and 14.
+    case 'friend':
+      return <Placeholder title="หน้าของเพื่อน" />;
+    case 'more':
+      return <Placeholder title={MORE_TITLE[route.page]} />;
+    case 'install':
+      return <Placeholder title="ติดตั้งบนหน้าจอโฮม" />;
+    default:
+      return null;
+  }
+}
+
+function Placeholder({ title }: { title: ReactNode }) {
+  const nav = useNav();
+  return (
+    <Screen bar={<NavBar onBack={nav.back} title={title} />}>
+      <p className="px-8 py-12 text-center text-secondary text-sub">หน้านี้ยังไม่พร้อม</p>
+    </Screen>
+  );
+}
+
+/**
+ * A `/add/:username` link (spec 6.3): the friends tab replaces the link's page at once, so no
+ * stale /add/ URL is left behind. A user who was already signed in confirms first (false or a
+ * dismissed dialog sends nothing); one who signed up from the link sends at once. Either way the
+ * answer is the same "ส่งคำขอแล้ว", so nobody can probe which usernames exist.
+ * A signed-out screen's URL while signed in (/signin, a stale /add/) goes back to the chats list.
+ */
+function usePendingAdd() {
+  const { replace, back, route } = useNav();
+  const confirm = useConfirm();
+  const { pendingAdd, clearPendingAdd } = useSession();
+  const handled = useRef<PendingAdd | null>(null);
+
+  useEffect(() => {
+    if (!pendingAdd || handled.current === pendingAdd) return;
+    handled.current = pendingAdd;
+    const { username } = pendingAdd;
+    replace({ name: 'tab', tab: 'friends' });
+    void (async () => {
+      if (pendingAdd.confirm) {
+        const answer = await confirm({ title: `ส่งคำขอเป็นเพื่อนถึง ${username}?`, confirmLabel: 'ส่งคำขอ', cancelLabel: 'ยกเลิก' });
+        if (answer !== true) {
+          clearPendingAdd();
+          return;
+        }
+      }
+      try {
+        await api.requestFriend(username);
+      } catch {
+        /* the same answer either way */
+      }
+      toast('ส่งคำขอแล้ว');
+      clearPendingAdd();
+    })();
+  }, [pendingAdd, clearPendingAdd, confirm, replace]);
+
+  // By name: /signin/wait pops to /signin, which must go back once more.
+  const routeName = route.name;
+  useEffect(() => {
+    if ((routeName === 'addLink' || routeName === 'signin' || routeName === 'signinWait') && !pendingAdd) back();
+  }, [routeName, pendingAdd, back]);
+}
+
+/** Spec 12: a failed sign-out is a toast with a retry (it used to be a strip under the old header). */
+function useLogoutFailedToast() {
+  const { logoutFailed, logout } = useSession();
+  useEffect(() => {
+    if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { action: { label: 'ลองใหม่', onAction: () => void logout() } });
+  }, [logoutFailed, logout]);
 }

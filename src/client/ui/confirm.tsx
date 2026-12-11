@@ -68,8 +68,19 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     [queue],
   );
 
-  // Leaving the page answers whatever is still waiting.
-  useEffect(() => () => queue.dispose(), [queue]);
+  // Leaving the page answers whatever is still waiting. Checked a microtask later: StrictMode runs
+  // this cleanup and then the effect again at once, and a question asked as the provider mounts
+  // (the /add/ prompt) must survive that.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      queueMicrotask(() => {
+        if (!mounted.current) queue.dispose();
+      });
+    };
+  }, [queue]);
 
   const destructive = ask?.destructive;
   return (

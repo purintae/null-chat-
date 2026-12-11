@@ -17,3 +17,42 @@ export function roomPreview(
   }
   return { lastMessage: last ?? summary.lastMessage, unread };
 }
+
+type Preview = ReturnType<typeof roomPreview>['lastMessage'];
+
+/** The chat list's last-message line (spec 7.1), on one line: the row clamps it to two. */
+export function previewText(last: Preview, meId: string): string {
+  if (!last) return 'ยังไม่มีข้อความ ทักทายกันได้เลย';
+  if (last.deletedAt !== null) return 'ยกเลิกข้อความแล้ว';
+  const text = (last.text ?? '').replace(/\s+/g, ' ').trim();
+  return last.senderId === meId ? `คุณ: ${text}` : text;
+}
+
+/** The chats tab's count: unread across every room, muted ones too (spec 6.4, like LINE). */
+export function totalUnread(rooms: readonly RoomSummary[] | null, states: Readonly<Record<string, RoomState>>, meId: string): number {
+  let total = 0;
+  for (const r of rooms ?? []) total += roomPreview(r, states[r.id], meId).unread;
+  return total;
+}
+
+/** The list with one room's notification setting changed (the rest are the same objects). */
+export function withNotify(rooms: RoomSummary[], roomId: string, notify: RoomSummary['notify']): RoomSummary[] {
+  return rooms.map((r) => (r.id === roomId && r.notify !== notify ? { ...r, notify } : r));
+}
+
+/**
+ * What a screen reader says for a chat row (the row's aria-label replaces its contents): name,
+ * online, unread count, last message, time, muted. Comma-separated so each part gets a pause.
+ */
+export function chatRowLabel(row: { name: string; online: boolean; unread: number; preview: string; time: string; muted: boolean }): string {
+  return [
+    row.name,
+    row.online && 'ออนไลน์',
+    row.unread > 0 && `ยังไม่อ่าน ${row.unread} ข้อความ`,
+    row.preview,
+    row.time,
+    row.muted && 'ปิดแจ้งเตือนอยู่',
+  ]
+    .filter((part): part is string => typeof part === 'string' && part !== '')
+    .join(', ');
+}

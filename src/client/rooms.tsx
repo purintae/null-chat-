@@ -5,8 +5,10 @@ import type { Peer } from '@/shared/types';
 import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
+import { totalUnread as sumUnread, withNotify } from './lib/roomPreview';
 import { useSession } from './session';
 import { ACK_TIMEOUT_MS } from './socket';
+import { toast } from './ui/toast';
 import {
   addPending,
   applyEvents,
@@ -59,6 +61,10 @@ export interface Rooms {
   isOnline(peer: Peer): boolean;
   /** Per room, how many edits/unsends got a nack or no ack in time; grows by one per failure. */
   changeFailures: Record<string, number>;
+  /** My notifications for a room: shown at once, put back with a toast if the server says no. */
+  setNotify(roomId: string, notify: RoomSummary['notify']): Promise<void>;
+  /** Unread messages across all rooms (the chats tab's count). */
+  totalUnread: number;
 }
 
 const RoomsContext = createContext<Rooms | null>(null);
@@ -120,6 +126,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const refreshing = useRef<Promise<void> | null>(null);
   const refreshAgain = useRef(false);
   const unloadedRefreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** setNotify calls still in flight, by room: a list fetched meanwhile keeps showing the new value. */
+  const notifyPending = useRef(new Map<string, { notify: RoomSummary['notify']; call: number }>());
+  const notifyCalls = useRef(0);
   /** Edits/unsends waiting for their ack, by message id. */
   const changeWaits = useRef(new Map<string, { roomId: string; timer: ReturnType<typeof setTimeout> }>());
   const meId = me.id;
@@ -151,7 +160,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       do {
         refreshAgain.current = false;
         try {
-          const list = await api.rooms();
+          let list = await api.rooms();
+          for (const [roomId, p] of notifyPending.current) list = withNotify(list, roomId, p.notify);
           roomsRef.current = list;
           setRooms(list);
           setRoomsError(false);
@@ -166,6 +176,27 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     });
     refreshing.current = run;
     return run;
+  }, []);
+
+  const setNotify = useCallback(async (roomId: string, notify: RoomSummary['notify']): Promise<void> => {
+    const show = (value: RoomSummary['notify']) => {
+      if (!roomsRef.current) return;
+      roomsRef.current = withNotify(roomsRef.current, roomId, value);
+      setRooms(roomsRef.current);
+    };
+    const before = roomsRef.current?.find((r) => r.id === roomId)?.notify;
+    const call = ++notifyCalls.current;
+    notifyPending.current.set(roomId, { notify, call });
+    show(notify);
+    try {
+      await api.setRoomNotify(roomId, notify);
+    } catch {
+      // Only the latest call for the room decides what it shows.
+      if (notifyPending.current.get(roomId)?.call === call && before !== undefined) show(before);
+      toast('ทำไม่สำเร็จ ลองอีกครั้ง');
+    } finally {
+      if (notifyPending.current.get(roomId)?.call === call) notifyPending.current.delete(roomId);
+    }
   }, []);
 
   // ---- delivered / read -----------------------------------------------------
@@ -504,6 +535,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   const typingUsers = useCallback((roomId: string) => Object.keys(typingMap[roomId] ?? {}), [typingMap]);
   const isOnline = useCallback((peer: Peer) => online[peer.userId] ?? peer.online, [online]);
+  const totalUnread = useMemo(() => sumUnread(rooms, states, meId), [rooms, states, meId]);
 
   const value = useMemo<Rooms>(
     () => ({
@@ -526,8 +558,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       markRead,
       isOnline,
       changeFailures,
+      setNotify,
+      totalUnread,
     }),
-    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures],
+    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures, setNotify, totalUnread],
   );
   return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;
 }

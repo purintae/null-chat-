@@ -9,3 +9,12 @@ export function connBanner(i: { online: boolean; status: SocketStatus; failed: b
   if (i.status !== 'open' && i.notOpenForMs >= 1000) return 'connecting';
   return null;
 }
+
+/**
+ * Since when the socket has not been open (for `notOpenForMs`): the first moment it was seen down
+ * is kept while it stays down (connecting and closed alike), and cleared once it opens.
+ */
+export function downSince(prev: number | null, status: SocketStatus, now: number): number | null {
+  if (status === 'open') return null;
+  return prev ?? now;
+}

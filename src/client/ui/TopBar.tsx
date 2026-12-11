@@ -58,6 +58,7 @@ export function useBarChrome(edge: 'top' | 'bottom') {
     chrome === 'floating' ? (
       <span
         aria-hidden
+        data-scroll-edge={edge}
         className={`pointer-events-none absolute inset-x-0 bg-bg/80 backdrop-blur-xl backdrop-saturate-150 ${edge === 'top' ? 'top-0' : 'bottom-0'}`}
         style={{ [edge === 'top' ? 'bottom' : 'top']: -FADE, maskImage: MASK[edge], WebkitMaskImage: MASK[edge] }}
       />
