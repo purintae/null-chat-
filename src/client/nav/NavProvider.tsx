@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { parsePath, toPath, type Route, type Tab } from './routes';
 import * as model from './stack';
-import type { NavState } from './stack';
+import type { NavDir, NavState } from './stack';
 
 export interface Nav {
   /** The screen on top: the top stacked page, or the tab root when the stack is empty. */
@@ -14,6 +14,10 @@ export interface Nav {
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
   switchTab(t: Tab): void;
+  /**
+   * Swaps the top page for r without a new history entry; on a tab root it opens r like push.
+   * A tab route on a lone page over the chats root swaps that page for the tab's root.
+   */
   replace(r: Route): void;
 }
 
@@ -30,10 +34,26 @@ function entryIndex(state: unknown): number | null {
 /** Fallback that unblocks back() if a traversal's popstate never arrives (it always should). */
 const TRAVERSAL_TIMEOUT_MS = 1000;
 
-/** Applies a state change inside a view transition when the browser has one and motion is allowed. */
-function animate(update: () => void) {
-  if (typeof document.startViewTransition !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) update();
-  else document.startViewTransition(() => flushSync(update));
+/** Bumps per view transition, so only the latest one clears the direction it set. */
+let transitions = 0;
+
+/**
+ * Applies a state change inside a view transition when the browser has one and motion is allowed.
+ * `data-nav-dir` on <html> tells the CSS (styles.css) which way the page slides; it is set before
+ * the old view is captured and cleared when the transition ends.
+ */
+function animate(dir: NavDir, update: () => void) {
+  if (typeof document.startViewTransition !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    update();
+    return;
+  }
+  const root = document.documentElement;
+  const id = ++transitions;
+  root.dataset.navDir = dir;
+  const clear = () => {
+    if (id === transitions) delete root.dataset.navDir;
+  };
+  void document.startViewTransition(() => flushSync(update)).finished.then(clear, clear);
 }
 
 /**
@@ -52,8 +72,11 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
   const api = useMemo(() => {
     const commit = (next: NavState, withTransition = true) => {
       if (next === cur.current) return;
+      const dir = withTransition ? model.navDirection(cur.current, next) : null;
       cur.current = next;
-      if (withTransition) animate(() => setState(next));
+      // The transition calls back later (after the old view is captured), when another change may
+      // have landed: it shows whatever is current then, never the state it was started for.
+      if (dir) animate(dir, () => setState(cur.current));
       else setState(next);
     };
     const go = (next: NavState, how: 'push' | 'replace') => {
@@ -85,8 +108,13 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       else go(next, op);
     };
     const push = (r: Route) => (r.name === 'tab' ? switchTab(r.tab) : go(model.push(cur.current, r), 'push'));
-    const replace = (r: Route) =>
-      r.name === 'tab' || !cur.current.stack.length ? push(r) : go(model.replace(cur.current, r), 'replace');
+    const replace = (r: Route) => {
+      const s = cur.current;
+      // On a tab root a tab route is a tab switch (its own history rule) and a page opens like push.
+      if (!s.stack.length) return push(r);
+      // Over a stack the top entry is swapped in place: the new state has the same history index.
+      go(model.replace(s, r), 'replace');
+    };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);
       pending = undefined;
@@ -96,14 +124,21 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     return { push, replace, switchTab, back, onPop };
   }, []);
 
-  useEffect(() => {
-    // Seed once. StrictMode re-runs this effect, and a reload keeps the entries we wrote: in
-    // both cases the current entry is already ours and shows this screen.
-    const { seed } = boot;
-    const seeded = entryIndex(history.state) !== null && toPath(parsePath(location.pathname)) === seed.at(-1);
-    if (!seeded) {
-      history.replaceState(entry(0), '', seed[0]);
-      seed.slice(1).forEach((path, i) => history.pushState(entry(i + 1), '', path));
+  // A layout effect: it runs before any child's useEffect, so a child that navigates as it mounts
+  // (a deep link, the /add/ prompt) does so on seeded history instead of being overwritten by it.
+  const seeded = useRef(false);
+  useLayoutEffect(() => {
+    // Seed once. StrictMode re-runs this effect (the ref survives that, and by then a child may
+    // already have navigated), and a reload keeps the entries we wrote: then the current entry is
+    // already ours and shows this screen.
+    if (!seeded.current) {
+      seeded.current = true;
+      const { seed } = boot;
+      const reloaded = entryIndex(history.state) !== null && toPath(parsePath(location.pathname)) === seed.at(-1);
+      if (!reloaded) {
+        history.replaceState(entry(0), '', seed[0]);
+        seed.slice(1).forEach((path, i) => history.pushState(entry(i + 1), '', path));
+      }
     }
     addEventListener('popstate', api.onPop);
     return () => removeEventListener('popstate', api.onPop);

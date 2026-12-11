@@ -4,6 +4,8 @@ export type MorePage = 'profile' | 'password' | 'devices' | 'blocked' | 'admin';
 export type Route =
   | { name: 'tab'; tab: Tab }
   | { name: 'room'; roomId: string }
+  /** The friend picker behind the chats tab's + ("แชทใหม่"). */
+  | { name: 'newChat' }
   | { name: 'friend'; userId: string }
   | { name: 'addFriend' }
   | { name: 'more'; page: MorePage }
@@ -30,6 +32,7 @@ export function parsePath(pathname: string): Route {
   if (parts.length === 1) {
     if (a === 'friends' || a === 'activity' || a === 'more') return { name: 'tab', tab: a };
     if (a === 'install') return { name: 'install' };
+    if (a === 'new') return { name: 'newChat' };
     if (a === 'signin') return { name: 'signin' };
   } else if (parts.length === 2) {
     if (a === 'r') return { name: 'room', roomId: b };
@@ -50,6 +53,8 @@ export function toPath(r: Route): string {
       return TAB_PATH[r.tab];
     case 'room':
       return `/r/${seg(r.roomId)}`;
+    case 'newChat':
+      return '/new';
     case 'friend':
       return `/u/${seg(r.userId)}`;
     case 'addFriend':

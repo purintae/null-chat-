@@ -1,4 +1,4 @@
-import { act, createElement, StrictMode } from 'react';
+import { act, createElement, StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NavProvider, useNav } from '@/client/nav/NavProvider';
@@ -9,6 +9,7 @@ import {
   fromRoute,
   historyIndex,
   historyOp,
+  navDirection,
   pop,
   push,
   replace,
@@ -31,6 +32,7 @@ const ALL: Route[] = [
   room('x'),
   room('a/b'),
   room('ห้อง 1?#%'),
+  { name: 'newChat' },
   friend('u'),
   { name: 'addFriend' },
   { name: 'more', page: 'profile' },
@@ -85,6 +87,7 @@ describe('fromRoute (deep links)', () => {
     expect(fromRoute(friend('u'))).toEqual({ state: { tab: 'friends', stack: [friend('u')] }, seed: ['/', '/friends', '/u/u'] }));
 
   it.each<[Route, NavState['tab'], string[]]>([
+    [{ name: 'newChat' }, 'chats', ['/', '/new']],
     [{ name: 'addFriend' }, 'friends', ['/', '/friends', '/friends/add']],
     [{ name: 'more', page: 'devices' }, 'more', ['/', '/more', '/more/devices']],
     [{ name: 'install' }, 'more', ['/', '/more', '/install']],
@@ -150,6 +153,34 @@ describe('stack', () => {
     expect(replace(FRIENDS, tab('more'))).toEqual({ tab: 'more', stack: [] });
   });
 
+  it('replace with a tab route swaps a lone page over chats for that tab root (same history index)', () => {
+    const link: NavState = { tab: 'chats', stack: [{ name: 'addLink', username: 'jean-k3x9pq' }] };
+    expect(replace(link, tab('friends'))).toEqual(FRIENDS);
+    expect(historyIndex(replace(link, tab('friends')))).toBe(historyIndex(link));
+  });
+
+  it('replace with a tab route leaves any other stack alone', () => {
+    const link: NavState = { tab: 'chats', stack: [{ name: 'addLink', username: 'x' }] };
+    const deep: NavState = { tab: 'chats', stack: [room('x'), friend('u')] };
+    const onFriends: NavState = { tab: 'friends', stack: [friend('u')] };
+    expect(replace(link, tab('chats'))).toBe(link); // chats root is one entry lower: that is back()
+    expect(replace(deep, tab('friends'))).toBe(deep);
+    expect(replace(onFriends, tab('more'))).toBe(onFriends);
+  });
+
+  it('navDirection: deeper or swapped pages push, shallower go back, tab changes cut', () => {
+    const r = (stack: Route[], t: NavState['tab'] = 'chats'): NavState => ({ tab: t, stack });
+    expect(navDirection(CHATS, r([room('x')]))).toBe('push');
+    expect(navDirection(r([room('x')]), r([room('x'), friend('u')]))).toBe('push');
+    expect(navDirection(r([{ name: 'newChat' }]), r([room('x')]))).toBe('push');
+    expect(navDirection(r([room('x')]), CHATS)).toBe('back');
+    expect(navDirection(r([friend('u'), room('x')], 'friends'), r([friend('u')], 'friends'))).toBe('back');
+    expect(navDirection(CHATS, FRIENDS)).toBeNull();
+    expect(navDirection(FRIENDS, CHATS)).toBeNull();
+    expect(navDirection(r([{ name: 'addLink', username: 'x' }]), FRIENDS)).toBeNull();
+    expect(navDirection(r([friend('u')], 'friends'), r([room('x')]))).toBeNull(); // a rebuild onto another tab
+  });
+
   it('historyIndex counts the chats base, the tab root and the stack', () => {
     expect(historyIndex(CHATS)).toBe(0);
     expect(historyIndex(FRIENDS)).toBe(1);
@@ -184,14 +215,18 @@ function Probe() {
   return null;
 }
 
-/** Opens the app at `path` (a cold start: the entry is not ours yet) under StrictMode, which runs the seeding effect twice. */
-function mountAt(path: string) {
+/**
+ * Opens the app at `path` (a cold start: the entry is not ours yet) under StrictMode, which runs the
+ * seeding effect twice. `extra` renders next to the probe (a child that navigates as it mounts).
+ */
+function mountAt(path: string, extra?: () => null) {
   const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const root = createRoot(document.createElement('div'));
   beforeAll(async () => {
     g.IS_REACT_ACT_ENVIRONMENT = true;
     history.replaceState(null, '', path);
-    const app = createElement(NavProvider, { initial: parsePath(path), children: createElement(Probe) });
+    const children = [createElement(Probe, { key: 'probe' }), ...(extra ? [createElement(extra, { key: 'extra' })] : [])];
+    const app = createElement(NavProvider, { initial: parsePath(path), children });
     await act(async () => root.render(createElement(StrictMode, null, app)));
   });
   afterAll(async () => {
@@ -308,5 +343,115 @@ describe('NavProvider back guard', () => {
     expect(held.spy).toHaveBeenCalledTimes(1);
     await held.release();
     expect([location.pathname, nav.tab, history.state]).toEqual(['/', 'chats', OUR_BASE]);
+  });
+});
+
+describe('NavProvider: a child that navigates as it mounts', () => {
+  /** Opens a room from its mount effect, as the /add/ prompt or a deep link would. */
+  function OpensRoom() {
+    const n = useNav();
+    useEffect(() => n.push(room('y')), [n.push]);
+    return null;
+  }
+  mountAt('/', OpensRoom);
+
+  it('keeps the page it opened: history is seeded before children navigate', () => {
+    expect([location.pathname, nav.route, history.state]).toEqual(['/r/y', room('y'), { nullChatNav: 1 }]);
+  });
+
+  it('back from that page lands on the seeded chats base', async () => {
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+});
+
+describe('NavProvider: replace on a deep-linked /add/ page', () => {
+  mountAt('/add/jean-k3x9pq');
+
+  it('becomes the friends tab root in place, and back still lands on chats', async () => {
+    const len = history.length;
+    await act(async () => nav.replace(tab('friends')));
+    expect([location.pathname, history.length, nav.tab, nav.depth, history.state]).toEqual(['/friends', len, 'friends', 0, { nullChatNav: 1 }]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/', 'chats', 0]);
+  });
+});
+
+describe('NavProvider view transitions', () => {
+  /** Update callbacks the fake startViewTransition was given, run by the test when it chooses. */
+  let updates: (() => void)[] = [];
+  let finish: (() => void)[] = [];
+  const html = document.documentElement;
+
+  beforeAll(() => {
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: vi.fn((update: () => void) => {
+        updates.push(update);
+        return { finished: new Promise<void>((resolve) => finish.push(resolve)) };
+      }),
+    });
+  });
+  afterAll(() => {
+    delete (document as { startViewTransition?: unknown }).startViewTransition;
+  });
+  const runUpdates = () =>
+    act(async () => {
+      for (const u of updates.splice(0)) u();
+    });
+  const finishAll = () =>
+    act(async () => {
+      for (const f of finish.splice(0)) f();
+    });
+
+  mountAt('/');
+
+  it('a push marks <html> data-nav-dir="push" for the transition and clears it when it ends', async () => {
+    await act(async () => nav.push(room('a')));
+    expect(html.dataset.navDir).toBe('push');
+    expect(nav.route).toEqual(tab('chats')); // the update waits for the transition's callback
+    await runUpdates();
+    expect(nav.route).toEqual(room('a'));
+    await finishAll();
+    expect(html.dataset.navDir).toBeUndefined();
+  });
+
+  it('a back marks "back"', async () => {
+    await act(async () => nav.back());
+    expect(html.dataset.navDir).toBe('back');
+    await runUpdates();
+    await finishAll();
+    expect([nav.route, html.dataset.navDir]).toEqual([tab('chats'), undefined]);
+  });
+
+  it('a tab switch cuts: no transition', async () => {
+    const calls = vi.mocked(document.startViewTransition).mock.calls.length;
+    await act(async () => nav.switchTab('friends'));
+    expect(vi.mocked(document.startViewTransition).mock.calls.length).toBe(calls);
+    expect(nav.tab).toBe('friends');
+    await act(async () => nav.switchTab('chats'));
+    expect(nav.tab).toBe('chats');
+  });
+
+  it('a late transition callback shows the current state, not the one it was started for', async () => {
+    await act(async () => nav.push(room('b'))); // transition pending: its callback has not run
+    // The edge swipe back arrives before it runs (the browser animated it, so no transition).
+    const swipe = new PopStateEvent('popstate', { state: { nullChatNav: 0 } });
+    Object.defineProperty(swipe, 'hasUAVisualTransition', { value: true });
+    history.replaceState({ nullChatNav: 0 }, '', '/');
+    await act(async () => dispatchEvent(swipe));
+    expect(nav.route).toEqual(tab('chats'));
+    await runUpdates(); // the push's callback, late
+    expect(nav.route).toEqual(tab('chats'));
+    await finishAll();
+  });
+
+  it('reduced motion: no transition', async () => {
+    const mm = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
+    const calls = vi.mocked(document.startViewTransition).mock.calls.length;
+    await act(async () => nav.push(room('c')));
+    expect(vi.mocked(document.startViewTransition).mock.calls.length).toBe(calls);
+    expect([nav.route, html.dataset.navDir]).toEqual([room('c'), undefined]);
+    mm.mockRestore();
   });
 });

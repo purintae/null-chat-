@@ -18,6 +18,7 @@ type PageName = Exclude<Route['name'], 'tab'>;
 /** The tab a page opens on when it is the first screen (a deep link or a reload). */
 const HOME_TAB: Record<PageName, Tab> = {
   room: 'chats',
+  newChat: 'chats',
   friend: 'friends',
   addFriend: 'friends',
   more: 'more',
@@ -52,9 +53,18 @@ export function push(s: NavState, r: Route): NavState {
   return { tab: s.tab, stack: [...s.stack, r] };
 }
 
-/** Swaps the top page for r. On a tab root there is nothing to swap, so it opens like push. */
+/**
+ * Swaps the top page for r. On a tab root there is nothing to swap, so it opens like push.
+ * A tab route swaps a lone page over the chats root for that tab's root: both sit one entry above
+ * the chats base, so a deep link such as /add/:username can become /friends in place. Any other
+ * tab route is a tab switch, which a stack refuses (s is returned).
+ */
 export function replace(s: NavState, r: Route): NavState {
-  if (r.name === 'tab' || !s.stack.length) return push(s, r);
+  if (r.name === 'tab') {
+    if (s.tab === 'chats' && s.stack.length === 1 && r.tab !== 'chats') return { tab: r.tab, stack: [] };
+    return push(s, r);
+  }
+  if (!s.stack.length) return push(s, r);
   return { tab: s.tab, stack: [...s.stack.slice(0, -1), r] };
 }
 
@@ -72,6 +82,16 @@ export function back(s: NavState): { state: NavState; exit: boolean } {
   if (s.stack.length) return { state: pop(s), exit: false };
   if (s.tab !== 'chats') return { state: { tab: 'chats', stack: [] }, exit: false };
   return { state: s, exit: true };
+}
+
+/**
+ * How a change should animate (spec 5.3): a page slides in on 'push' (a deeper stack, or a page
+ * swapped for another) and out on 'back'. A tab switch, or a change between tab roots, cuts (null).
+ */
+export type NavDir = 'push' | 'back';
+export function navDirection(from: NavState, to: NavState): NavDir | null {
+  if (from.tab !== to.tab || (!from.stack.length && !to.stack.length)) return null;
+  return to.stack.length < from.stack.length ? 'back' : 'push';
 }
 
 export function top(s: NavState): Route {
