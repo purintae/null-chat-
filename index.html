@@ -11,6 +11,19 @@
     <link rel="preload" href="/fonts/ekkamai-vibe/EkkamaiVibe-Regular.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="preload" href="/fonts/ekkamai-vibe/EkkamaiVibe-Bold.ttf" as="font" type="font/ttf" crossorigin />
     <title>Null[Chat]</title>
+    <!-- The bg token for the first paint, before the stylesheet: no white flash (light / dark). -->
+    <style>
+      html,
+      body {
+        background-color: #faf8f5;
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background-color: #161412;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

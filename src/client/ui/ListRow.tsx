@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 
-/** A row's box: at least 52 px tall (spec 13 asks 48+). Shared with SwitchRow. */
-export const ROW_BOX = 'flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left';
+/** A row's box: at least 52 px tall (spec 13 asks 48+). Shared with SwitchRow. Measures in px (the 4/8 grid), not rem. */
+export const ROW_BOX = 'flex min-h-[52px] w-full items-center gap-[12px] px-[16px] py-[12px] text-left';
 /** A pressable row. The outline is drawn inside the row: a group with rounded corners clips what is outside. */
 export const ROW_PRESSABLE = 'cursor-pointer hover:bg-chip/60 active:bg-chip focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink';
 /** The leading slot: an avatar, or a 20 px icon. */
-export const ROW_LEADING = 'flex shrink-0 items-center [&>svg]:size-5';
+export const ROW_LEADING = 'flex shrink-0 items-center [&>svg]:size-[20px]';
 
 /**
  * One row of a list (not glass, spec 11.1): leading (avatar or 20 px icon), title, subtitle, trailing.
@@ -42,7 +42,7 @@ export function ListRow({
         <span className={`text-body ${hasSubtitle ? 'font-bold' : ''}`}>{title}</span>
         {hasSubtitle && <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">{subtitle}</span>}
       </span>
-      {trailing !== undefined && <span className="flex shrink-0 items-center gap-1 text-secondary text-sub [&>svg]:size-[18px]">{trailing}</span>}
+      {trailing !== undefined && <span className="flex shrink-0 items-center gap-[4px] text-secondary text-sub [&>svg]:size-[18px]">{trailing}</span>}
     </>
   );
   const look = `${ROW_BOX} ${danger ? 'text-danger' : 'text-ink'}`;

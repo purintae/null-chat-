@@ -14,8 +14,6 @@ import { Created } from './screens/Created';
 import { HaveAccount } from './screens/HaveAccount';
 import { Install } from './screens/Install';
 import { Password } from './screens/more/Password';
-import { SpikeGlass } from './screens/SpikeGlass';
-import { SpikeUi } from './screens/SpikeUi';
 import { Start } from './screens/Start';
 import { Waiting } from './screens/Waiting';
 import { SessionProvider, type PendingAdd } from './session';
@@ -28,21 +26,13 @@ type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me } | 
 const CHATS: Route = { name: 'tab', tab: 'chats' };
 const session = () => safeStorage('session');
 
-export function App() {
-  // TEMPORARY glass spike (spec 11.3); opens signed in or out, outside the navigator. Removed in Task 15.
-  if (location.pathname.startsWith('/__spike/glass')) return <SpikeGlass />;
-  // TEMPORARY preview of src/client/ui (Task 5); opens signed in or out. Removed in Task 15.
-  if (location.pathname.startsWith('/__spike/ui')) return <SpikeUi />;
-  return <Main />;
-}
-
 /**
  * Who is here, and the screen for it. Signed out: the way in (signedOutView). Signed in: the shell,
  * or right after signing up the "ได้ username" screen and the password page it opens (signedInView).
  * Signing in, going in after signing up and signing out each start the navigator over (`reset`), so
  * back never returns to a screen of the other side.
  */
-function Main() {
+export function App() {
   const nav = useNav();
   const { reset } = nav;
   const [auth, setAuth] = useState<Auth>({ state: 'loading' });

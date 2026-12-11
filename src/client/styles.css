@@ -132,19 +132,17 @@ body {
 }
 
 /*
-  A page's title that the shell focuses after a navigation (AppShell gives it tabindex -1, so
-  keyboard and screen reader users start there). The browser's own ring (orange or blue) never
-  shows: the token ring of spec 13 does, and only where the browser would show one (after a key,
-  not after a tap or a click). In the base layer, so a heading's own classes can still change it.
+  A page's title that the shell focuses after a navigation (AppShell and AuthFrame give it
+  tabindex -1, so keyboard and screen reader users start there). It is not a control, so it shows
+  no ring at all: Safari counts a script's focus with no pointer input before it (a page opened
+  from a link or reloaded) as :focus-visible and drew a thick ring on the title. Buttons, fields,
+  rows and bubbles keep the token ring of spec 13. In the base layer, so a heading's own classes
+  can still change it.
 */
 @layer base {
-  h1[tabindex="-1"]:focus {
-    outline: none;
-  }
+  h1[tabindex="-1"]:focus,
   h1[tabindex="-1"]:focus-visible {
-    outline: 2px solid var(--color-ink);
-    outline-offset: 2px;
-    border-radius: 8px;
+    outline: none;
   }
 }
 

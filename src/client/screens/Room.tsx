@@ -338,7 +338,8 @@ export function Room({ roomId }: { roomId: string }) {
         tabIndex={-1}
         data-chat-scroller
         style={LIST_SPACE}
-        className="absolute inset-0 overflow-y-auto overscroll-contain px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
+        // overflow-x-clip: a swiped bubble (up to 72 px past its edge) must not make the list scroll sideways.
+        className="absolute inset-0 overflow-x-clip overflow-y-auto overscroll-contain px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
       >
         {body}
       </div>

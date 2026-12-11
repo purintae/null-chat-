@@ -1,5 +1,5 @@
 import { BellOff, ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react';
-import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { FOCUS_RING, GLASS_FOCUS_RING } from './Button';
 
@@ -17,9 +17,6 @@ export type Chrome = 'floating' | 'opaque';
 
 /** The one-line switch between the two looks. */
 export const CHROME: Chrome = 'floating';
-
-/** Lets the preview page show both looks side by side; screens never set it. */
-export const ChromeContext = createContext<Chrome>(CHROME);
 
 /** How far past the bar's edge the scroll edge fades out (px). */
 const FADE = 28;
@@ -53,7 +50,7 @@ const BARS: Record<Chrome, { top: string; bottom: string }> = {
  * The bar's root must reach the screen's edge (its padding takes the safe area), so the wash does too.
  */
 export function useBarChrome(edge: 'top' | 'bottom') {
-  const chrome = useContext(ChromeContext);
+  const chrome = CHROME;
   const backdrop =
     chrome === 'floating' ? (
       <span
@@ -66,9 +63,13 @@ export function useBarChrome(edge: 'top' | 'bottom') {
   return { chrome, className: BARS[chrome][edge], backdrop };
 }
 
-/** A 48 px icon-only glass button for a bar (back, +): clear over a scroll edge, tinted on an opaque bar. */
+/**
+ * A 48 px icon-only glass button for a bar (back, +): clear over a scroll edge, tinted on an opaque bar.
+ * On clear glass the icon keeps the kit's colour, which follows the glass's measured tone (near-black
+ * on light glass, white on dark) so it reads over whatever scrolls under; on an opaque bar it is `ink`.
+ */
 export function BarButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick?: (event: MouseEvent<HTMLElement>) => unknown }) {
-  const chrome = useContext(ChromeContext);
+  const chrome = CHROME;
   return (
     <GlassButton
       size="lg"
