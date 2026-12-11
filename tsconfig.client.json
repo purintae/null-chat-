@@ -1,0 +1,8 @@
+{
+  // Browser code is checked without @cloudflare/workers-types: its global Element/ChildNode
+  // clash with the DOM types the liquid-glass kit relies on (kit files are never edited).
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["vite/client"] },
+  "include": ["src/client", "src/components", "src/shared", "test/client", "test/shared"],
+  "exclude": []
+}

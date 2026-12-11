@@ -4,6 +4,7 @@ import { api, ApiError } from './api';
 import { AppShell } from './AppShell';
 import { parseAddPath } from './copy';
 import { HaveAccount } from './screens/HaveAccount';
+import { SpikeGlass } from './screens/SpikeGlass';
 import { Start } from './screens/Start';
 import { SessionProvider, type PendingAdd } from './session';
 
@@ -47,6 +48,8 @@ export function App() {
     setAuth({ state: 'out' });
   }, []);
 
+  // TEMPORARY glass spike (spec 11.3); opens signed in or out. Removed in Task 15.
+  if (location.pathname.startsWith('/__spike/glass')) return <SpikeGlass />;
   if (auth.state === 'loading') return <p className="p-6 text-neutral-500">กำลังโหลด…</p>;
   if (auth.state === 'error') {
     return (
