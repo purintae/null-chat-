@@ -31,3 +31,4 @@ export const LOGIN_CODE_TTL_MS = 15 * 60 * 1000;
 
 /** Friend requests a user may send per window. */
 export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;
+export const MESSAGE_MAX = 4000;

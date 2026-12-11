@@ -126,7 +126,31 @@ export class UserHub extends DurableObject<Env> {
     }
     ws.serializeAttachment(state);
     if (msg.t === 'login.decide') await this.decideLogin(msg.requestId, msg.approve);
+    if (msg.t === 'send') await this.routeSend(ws, msg);
     // Other message types are routed by later tasks.
+  }
+
+  /** Forwards a send to its room and answers on the sending socket only. */
+  private async routeSend(ws: WebSocket, msg: Extract<ClientMsg, { t: 'send' }>): Promise<void> {
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    let reply: ServerMsg;
+    try {
+      if (!userId) throw new Error('no user');
+      const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(msg.roomId));
+      const input: { id: string; text: string; replyToId?: string } = { id: msg.id, text: msg.text };
+      if (typeof msg.replyToId === 'string') input.replyToId = msg.replyToId;
+      const r = await room.send(userId, input);
+      reply = r.ok
+        ? { t: 'ack', id: msg.id, seq: r.seq, createdAt: r.createdAt }
+        : { t: 'nack', id: msg.id, reason: r.reason };
+    } catch {
+      reply = { t: 'nack', id: msg.id, reason: 'invalid' };
+    }
+    try {
+      ws.send(JSON.stringify(reply));
+    } catch {
+      // socket closed meanwhile
+    }
   }
 
   /**
