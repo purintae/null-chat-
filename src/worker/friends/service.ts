@@ -51,16 +51,46 @@ async function setRoomCanSend(env: Env, roomId: string, users: string[], canSend
   for (const u of users) await room.setCanSend(u, canSend);
 }
 
-/** Turns a pending/friends row into friends and makes sure the direct room exists and is open. */
-async function makeFriends(env: Env, me: string, other: string): Promise<void> {
+/**
+ * Re-creates a ChatRoom's members from D1 room_members when the room object
+ * lost them (or an init never ran). Idempotent: existing members are kept as
+ * they are. Members added here of a direct room may send only while the pair
+ * are friends.
+ */
+export async function healRoom(env: Env, roomId: string): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `SELECT m.user_id, m.role, r.kind FROM room_members m JOIN rooms r ON r.id = m.room_id
+      WHERE m.room_id = ? ORDER BY m.user_id`,
+  )
+    .bind(roomId)
+    .all<{ user_id: string; role: 'owner' | 'member'; kind: string }>();
+  if (results.length === 0) return;
+  let canSend = true;
+  if (results[0]!.kind === 'direct') {
+    const [x, y] = results;
+    canSend = x !== undefined && y !== undefined && (await getRel(env, x.user_id, y.user_id))?.status === 'friends';
+  }
+  await roomStub(env, roomId).init(
+    roomId,
+    results.map((r) => ({ userId: r.user_id, role: r.role, canSend })),
+  );
+}
+
+/**
+ * Turns a pending/friends row into friends and makes sure the direct room
+ * exists and is open. Returns false, opening nothing, when the row is gone or
+ * became a block meanwhile.
+ */
+export async function makeFriends(env: Env, me: string, other: string): Promise<boolean> {
   const [a, b] = orderedPair(me, other);
   const now = Date.now();
-  await env.DB.prepare(
+  const res = await env.DB.prepare(
     `UPDATE relationships SET status = 'friends', declined_at = NULL, updated_at = ?
-      WHERE user_a = ? AND user_b = ?`,
+      WHERE user_a = ? AND user_b = ? AND status IN ('pending', 'friends')`,
   )
     .bind(now, a, b)
     .run();
+  if (res.meta.changes === 0) return false;
 
   let roomId = await findRoomId(env, a, b);
   const created = roomId === null;
@@ -79,15 +109,13 @@ async function makeFriends(env: Env, me: string, other: string): Promise<void> {
     roomId = await findRoomId(env, a, b);
   }
   if (roomId) {
-    // init is idempotent and creates members with can_send = 1; re-open for the re-friend case.
-    await roomStub(env, roomId).init(roomId, [
-      { userId: a, role: 'member' },
-      { userId: b, role: 'member' },
-    ]);
+    // Members come from D1 (idempotent); re-open existing members for the re-friend case.
+    await healRoom(env, roomId);
     if (!created) await setRoomCanSend(env, roomId, [a, b], true);
   }
   await notify(env, [a, b], { t: 'friends.changed' });
   if (created) await notify(env, [a, b], { t: 'rooms.changed' });
+  return true;
 }
 
 async function activeUserId(env: Env, username: string): Promise<string | null> {
@@ -123,8 +151,7 @@ export async function acceptRequest(env: Env, me: string, other: string): Promis
   const ok =
     (rel.status === 'pending' && rel.requested_by === other) || rel.status === 'friends';
   if (!ok) return false;
-  await makeFriends(env, me, other);
-  return true;
+  return makeFriends(env, me, other);
 }
 
 export async function declineRequest(env: Env, me: string, other: string): Promise<boolean> {
@@ -136,7 +163,8 @@ export async function declineRequest(env: Env, me: string, other: string): Promi
     .bind(Date.now(), Date.now(), a, b, other)
     .run();
   if (res.meta.changes === 0) return false;
-  await notify(env, [me, other], { t: 'friends.changed' });
+  // Spec 7.1: the requester is not told; only the decliner's lists change.
+  await notify(env, [me], { t: 'friends.changed' });
   return true;
 }
 
@@ -161,7 +189,8 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
   )
     .bind(a, b, me, now)
     .run();
-  await notify(env, [a, b], { t: 'friends.changed' });
+  // The blocked user is not told; they see the room closed on their next refresh.
+  await notify(env, [me], { t: 'friends.changed' });
   return true;
 }
 

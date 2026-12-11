@@ -145,7 +145,7 @@ describe('ChatRoom.mark / summary', () => {
     expect(await eventCount(stub)).toBe(before + 2);
 
     await stub.mark('bob', 'read', 999); // clamped to the highest seq (3)
-    const s = await stub.summary('alice');
+    const s = (await stub.summary('alice'))!;
     const bob = s.members.find((m) => m.userId === 'bob')!;
     expect(bob.lastReadSeq).toBe(3);
     expect(bob.lastDeliveredSeq).toBe(3);
@@ -176,16 +176,16 @@ describe('ChatRoom.mark / summary', () => {
     await stub.send('alice', { id: ids[1]!, text: '2' });
     await stub.send('bob', { id: uuid(), text: 'mine' });
     await stub.send('alice', { id: ids[2]!, text: '3' });
-    expect((await stub.summary('bob')).unread).toBe(3);
-    expect((await stub.summary('alice')).unread).toBe(1); // bob's message
+    expect((await stub.summary('bob'))?.unread).toBe(3);
+    expect((await stub.summary('alice'))?.unread).toBe(1); // bob's message
     await stub.unsend('alice', ids[1]!);
-    expect((await stub.summary('bob')).unread).toBe(2);
+    expect((await stub.summary('bob'))?.unread).toBe(2);
     await stub.mark('bob', 'read', 1);
-    expect((await stub.summary('bob')).unread).toBe(1);
-    const sum = await stub.summary('bob');
+    expect((await stub.summary('bob'))?.unread).toBe(1);
+    const sum = (await stub.summary('bob'))!;
     expect(sum.lastMessage).toMatchObject({ seq: 4 });
     expect(sum.lastCursor).toBe(7); // 4 messages, 1 unsend, read + delivered
-    expect(await rejection(stub, (i) => i.summary('mallory'))).toBe(true);
+    expect(await stub.summary('mallory')).toBeNull();
   });
 });
 
@@ -299,6 +299,30 @@ describe('UserHub sync frames', () => {
     expect(got.get(broken)).toEqual({ t: 'reset', roomId: broken });
     await expect(sa.next()).rejects.toThrow(); // nothing for the room that is not mine
     sa.ws.close();
+  });
+
+  it('a hello reply that cannot be sent (e.g. too large) falls back to reset', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await post('/api/friends/requests', { username: b.user.username }, a.cookie);
+    await post(`/api/friends/${a.user.id}/accept`, {}, b.cookie);
+    const { results } = await env.DB.prepare('SELECT id FROM rooms').all<{ id: string }>();
+    const roomId = results[results.length - 1]!.id;
+    await room(roomId).send(a.user.id, { id: uuid(), text: 'x' });
+    const sb = await openSocket(b.cookie);
+    // Production refuses frames over 1 MiB; locally an events frame is made to throw instead.
+    const original = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket['send']>[0]) {
+      if (typeof data === 'string' && data.startsWith('{"t":"events"')) throw new Error('message too large');
+      return original.call(this, data);
+    };
+    try {
+      sb.ws.send(JSON.stringify({ t: 'hello', cursors: { [roomId]: 0 } }));
+      expect(await sb.next()).toEqual({ t: 'reset', roomId });
+    } finally {
+      WebSocket.prototype.send = original;
+    }
+    sb.ws.close();
   });
 
   it('read over a socket is clamped and fans out member.read; invalid seq closes 1008', async () => {

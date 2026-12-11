@@ -1,6 +1,8 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import type { RoomSummary } from '../../src/shared/protocol';
 import { FRIEND_REQUEST_PER_USER } from '../../src/shared/limits';
+import { makeFriends } from '../../src/worker/friends/service';
 import { del, get, openSocket, post, signup } from './helpers';
 
 interface Peer {
@@ -229,6 +231,83 @@ describe('presence is for friends only', () => {
     await accept(b, a);
     expect((await lists(a)).friends.map((p) => [p.userId, p.online])).toEqual([[b.user.id, true]]);
     for (const s of sockets) s.ws.close();
+  });
+});
+
+describe('who is told', () => {
+  const hub = (u: U) => env.USER_HUB.get(env.USER_HUB.idFromName(u.user.id));
+
+  it('a decline tells only the decliner, and a block does not tell the blocked user', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const c = await signup('Carol');
+    await request(a, b);
+    const sa = await openSocket(a.cookie);
+    const sb = await openSocket(b.cookie);
+    const sc = await openSocket(c.cookie);
+
+    expect((await post(`/api/friends/${a.user.id}/decline`, {}, b.cookie)).status).toBe(200);
+    expect(await sb.next()).toEqual({ t: 'friends.changed' });
+    await hub(a).deliver({ t: 'rooms.changed' }); // a marker: nothing may arrive before it
+    expect(await sa.next()).toEqual({ t: 'rooms.changed' });
+
+    expect((await post(`/api/friends/${c.user.id}/block`, {}, a.cookie)).status).toBe(200);
+    expect(await sa.next()).toEqual({ t: 'friends.changed' });
+    await hub(c).deliver({ t: 'rooms.changed' });
+    expect(await sc.next()).toEqual({ t: 'rooms.changed' });
+    for (const s of [sa, sb, sc]) s.ws.close();
+  });
+});
+
+describe('direct room repair', () => {
+  async function wipeRoomObject(roomId: string): Promise<void> {
+    await runInDurableObject(env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId)), (_i, state) => {
+      state.storage.sql.exec('DELETE FROM members');
+      state.storage.sql.exec('DELETE FROM meta');
+    });
+  }
+  const myRooms = async (u: U) => (await (await get('/api/rooms', u.cookie)).json()) as RoomSummary[];
+
+  it('makeFriends never turns a blocked pair into friends (a block that raced an accept)', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await befriend(a, b);
+    const [roomId] = await roomIds();
+    await post(`/api/friends/${b.user.id}/block`, {}, a.cookie);
+    expect(await makeFriends(env, a.user.id, b.user.id)).toBe(false);
+    const rel = await env.DB.prepare('SELECT status FROM relationships').first<{ status: string }>();
+    expect(rel?.status).toBe('blocked');
+    expect(await canSend(roomId!, a.user.id)).toBe(0);
+    expect(await canSend(roomId!, b.user.id)).toBe(0);
+
+    const c = await signup('Carol');
+    await post(`/api/friends/${c.user.id}/block`, {}, a.cookie);
+    expect(await makeFriends(env, a.user.id, c.user.id)).toBe(false);
+    expect(await roomIds()).toEqual([roomId]); // no room opened for the blocked pair
+  });
+
+  it('a room object that lost its members is re-initialised from D1 when listed', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await befriend(a, b);
+    const [roomId] = await roomIds();
+    await wipeRoomObject(roomId!);
+    const rooms = await myRooms(a);
+    expect(rooms.map((r) => [r.id, r.canSend, r.peer?.userId])).toEqual([[roomId, true, b.user.id]]);
+    expect(await canSend(roomId!, a.user.id)).toBe(1);
+    expect(await canSend(roomId!, b.user.id)).toBe(1);
+  });
+
+  it('a repaired room between people who are no longer friends stays closed', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await befriend(a, b);
+    const [roomId] = await roomIds();
+    await del(`/api/friends/${b.user.id}`, a.cookie);
+    await wipeRoomObject(roomId!);
+    const rooms = await myRooms(a);
+    expect(rooms.map((r) => [r.id, r.canSend])).toEqual([[roomId, false]]);
+    expect(await canSend(roomId!, b.user.id)).toBe(0);
   });
 });
 

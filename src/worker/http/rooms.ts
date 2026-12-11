@@ -3,6 +3,7 @@ import type { RoomSummary } from '../../shared/protocol';
 import type { Peer } from '../../shared/types';
 import { requireSession } from '../auth/session';
 import type { AppEnv, Env } from '../env';
+import { healRoom } from '../friends/service';
 
 export const roomRoutes = new Hono<AppEnv>();
 
@@ -38,7 +39,14 @@ roomRoutes.get('/rooms', async (c) => {
   const settled = await Promise.all(
     results.map(async (r): Promise<RoomSummary | null> => {
       try {
-        const s = await roomStub(c.env, r.id).summary(me);
+        const stub = roomStub(c.env, r.id);
+        let s = await stub.summary(me);
+        if (!s) {
+          // D1 lists me but the room object does not: repair it from D1 once.
+          await healRoom(c.env, r.id);
+          s = await stub.summary(me);
+        }
+        if (!s) return null;
         const other = s.members.find((m) => m.userId !== me);
         const canSend = s.members.find((m) => m.userId === me)?.canSend ?? false;
         return {
@@ -55,7 +63,7 @@ roomRoutes.get('/rooms', async (c) => {
           members: s.members,
         };
       } catch {
-        return null; // the room no longer lists this user
+        return null; // a transient failure; the next refresh tries again
       }
     }),
   );

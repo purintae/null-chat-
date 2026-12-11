@@ -67,7 +67,8 @@ export const api = {
   me: () => get<{ user: Me }>('/me'),
   updateProfile: (profileName: string) => patch<{ user: Me }>('/me', { profileName }),
   logout: () => post<{ ok: true }>('/logout'),
-  setPassword: (password: string, logoutOthers: boolean) => post<{ ok: true }>('/me/password', { password, logoutOthers }),
+  /** 204 No Content: resolves with nothing. */
+  setPassword: (password: string, logoutOthers: boolean) => post<null>('/me/password', { password, logoutOthers }),
 
   loginPassword: (username: string, password: string) => post<{ user: Me }>('/login/password', { username, password }),
   requestLogin: (username: string) =>

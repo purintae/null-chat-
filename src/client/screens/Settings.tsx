@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Copy } from 'lucide-react';
-import { PASSWORD_MIN_LENGTH } from '@/shared/limits';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@/shared/limits';
 import { validateProfileName } from '@/shared/names';
 import { api, type SessionInfo } from '../api';
 import { AdminPanel } from '../components/AdminPanel';
@@ -154,6 +154,7 @@ export function Settings() {
               setPassword(e.target.value);
               setPwMsg(null);
             }}
+            maxLength={PASSWORD_MAX_LENGTH}
             autoComplete="new-password"
             aria-describedby="settings-password-msg"
             className={inputCls}

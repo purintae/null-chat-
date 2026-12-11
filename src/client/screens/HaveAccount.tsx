@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { PASSWORD_MAX_LENGTH } from '@/shared/limits';
 import type { Me } from '@/shared/types';
 import { api, ApiError } from '../api';
 import { apiErrorText } from '../copy';
@@ -96,6 +97,7 @@ export function HaveAccount({ onSignedIn, onBack }: Props) {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              maxLength={PASSWORD_MAX_LENGTH}
               autoComplete="current-password"
               autoFocus
               className={inputCls}

@@ -91,12 +91,23 @@ export class ChatRoom extends DurableObject<Env> {
     );
   }
 
-  /** Idempotent: existing members keep their cursors and flags. */
-  async init(roomId: string, members: { userId: string; role: 'owner' | 'member' }[]): Promise<void> {
+  /**
+   * Idempotent: existing members keep their cursors and flags. New members may
+   * send unless `canSend: false` (used when repairing a closed room).
+   */
+  async init(
+    roomId: string,
+    members: { userId: string; role: 'owner' | 'member'; canSend?: boolean }[],
+  ): Promise<void> {
     const sql = this.ctx.storage.sql;
     sql.exec('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)', 'room_id', roomId);
     for (const m of members) {
-      sql.exec('INSERT OR IGNORE INTO members (user_id, role, can_send) VALUES (?, ?, 1)', m.userId, m.role);
+      sql.exec(
+        'INSERT OR IGNORE INTO members (user_id, role, can_send) VALUES (?, ?, ?)',
+        m.userId,
+        m.role,
+        m.canSend === false ? 0 : 1,
+      );
     }
   }
 
@@ -347,10 +358,17 @@ export class ChatRoom extends DurableObject<Env> {
     );
   }
 
-  /** What the room list needs: newest cursor and message, my unread count, every member's cursors. */
-  async summary(userId: string): Promise<RoomSummaryData> {
+  /**
+   * What the room list needs: newest cursor and message, my unread count, every
+   * member's cursors. Null (not a throw) for a non-member or an uninitialised
+   * room, so the caller can repair the room from D1.
+   */
+  async summary(userId: string): Promise<RoomSummaryData | null> {
     const sql = this.ctx.storage.sql;
-    const { roomId, lastReadSeq } = this.requireMember(userId);
+    const roomId = this.roomId();
+    const me = sql.exec('SELECT last_read_seq FROM members WHERE user_id = ?', userId).toArray()[0];
+    if (!roomId || !me) return null;
+    const lastReadSeq = me.last_read_seq as number;
     const last = sql.exec<FullMessageRow>('SELECT * FROM messages ORDER BY seq DESC LIMIT 1').toArray()[0];
     const unread = (
       sql

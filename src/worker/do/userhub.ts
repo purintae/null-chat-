@@ -204,7 +204,14 @@ export class UserHub extends DurableObject<Env> {
           try {
             ws.send(JSON.stringify(reply));
           } catch {
-            // socket closed meanwhile
+            // Closed meanwhile, or the frame was refused (e.g. over the 1 MiB limit):
+            // a reset still lets the device recover by reloading the room.
+            if (reply.t === 'reset' || ws.readyState !== WS_OPEN) return;
+            try {
+              ws.send(JSON.stringify({ t: 'reset', roomId } satisfies ServerMsg));
+            } catch {
+              // socket closed meanwhile
+            }
           }
         }),
     );
