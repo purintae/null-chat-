@@ -29,9 +29,23 @@ npx wrangler deploy        # picks up dist/null_chat_dev/wrangler.json via the v
 
 Dev URL: https://null-chat-dev.purin-tae1997.workers.dev
 
-Production (`env.production`) is not set up yet.
+## Production deploy
 
-To make a user admin: `scripts/make-admin.sh <username>`.
+Prod is the `null-chat` worker on https://chatbynull.site only (custom domain; `workers_dev` and
+preview URLs are off, so there is one origin to install the PWA from). Its D1 is `null-chat` (APAC),
+separate from dev.
+
+```sh
+npm run db:migrate:prod                       # remote null-chat D1
+CLOUDFLARE_ENV=production npm run build       # flattens env.production into dist/*/wrangler.json
+npx wrangler deploy
+```
+
+`CLOUDFLARE_ENV` is read at build time; a plain `npm run build` builds dev again, so build without it
+before the next dev deploy.
+
+To make a user admin: `scripts/make-admin.sh <username>` (dev) or
+`scripts/make-admin.sh <username> --env production`.
 
 ## UI
 
