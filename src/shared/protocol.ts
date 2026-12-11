@@ -54,7 +54,9 @@ export type ServerMsg =
   | { t: 'online'; userId: string; online: boolean }
   | { t: 'login.request'; requestId: string; deviceLabel: string; expiresAt: number }
   | { t: 'rooms.changed' }
-  | { t: 'friends.changed' };
+  | { t: 'friends.changed' }
+  | { t: 'activity.changed' }
+  | { t: 'activity.seen'; seenAt: number };
 
 /** WebSocket close codes used by the server. */
 export const CLOSE_POLICY = 1008;

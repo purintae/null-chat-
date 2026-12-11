@@ -15,6 +15,7 @@ import type { Me } from '../../shared/types';
 import { hit } from '../auth/ratelimit';
 import { createSession, deviceLabel, sessionCookie, sha256Hex } from '../auth/session';
 import type { AppEnv } from '../env';
+import { logActivity } from '../friends/service';
 
 export const loginRoutes = new Hono<AppEnv>();
 
@@ -72,7 +73,14 @@ loginRoutes.post('/login/password', async (c) => {
   }
   if (!row || !valid) return c.json({ error: 'invalid' }, 401);
 
-  const { token } = await createSession(c.env, row.id, deviceLabel(c.req.raw));
+  const label = deviceLabel(c.req.raw);
+  const { token, sessionId } = await createSession(c.env, row.id, label);
+  await logActivity(c.env, row.id, {
+    kind: 'login.new',
+    actorUserId: null,
+    refId: sessionId,
+    data: { deviceLabel: label, method: 'password' },
+  });
   const user: Me = {
     id: row.id,
     username: row.username,
@@ -167,6 +175,13 @@ loginRoutes.post('/login/request', async (c) => {
     } catch {
       // Offline or failing hub must not change the response shape.
     }
+    await logActivity(c.env, row.id, {
+      kind: 'login.request',
+      actorUserId: null,
+      refId: requestId,
+      data: { deviceLabel: label, expiresAt },
+      createdAt: now,
+    });
   }
   return c.json({ requestId, pollSecret, expiresAt }, 202);
 });
@@ -241,7 +256,14 @@ loginRoutes.post('/login/code', async (c) => {
     .run();
   if (used.meta.changes !== 1) return c.json({ error: 'invalid' }, 401);
 
-  const { token } = await createSession(c.env, row.id, deviceLabel(c.req.raw));
+  const label = deviceLabel(c.req.raw);
+  const { token, sessionId } = await createSession(c.env, row.id, label);
+  await logActivity(c.env, row.id, {
+    kind: 'login.new',
+    actorUserId: null,
+    refId: sessionId,
+    data: { deviceLabel: label, method: 'admin_code' },
+  });
   const user: Me = {
     id: row.id,
     username: row.username,

@@ -1,0 +1,119 @@
+import { Hono } from 'hono';
+import type { ActivityActor, ActivityItem, ActivityPage } from '../../shared/activity';
+import { requireSession } from '../auth/session';
+import type { AppEnv } from '../env';
+import { logActivity } from '../friends/service';
+
+export const activityRoutes = new Hono<AppEnv>();
+
+activityRoutes.use('/activity', requireSession);
+activityRoutes.use('/activity/*', requireSession);
+
+const DEFAULT_LIMIT = 30;
+const MAX_LIMIT = 50;
+
+const hubOf = (c: { env: AppEnv['Bindings'] }, userId: string) =>
+  c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId));
+
+interface ActorRow {
+  id: string;
+  username: string;
+  profile_name: string;
+  status: string | null;
+}
+
+/** Names and friendship for a set of users in one query. Missing ids are deleted accounts. */
+async function loadActors(env: AppEnv['Bindings'], me: string, ids: string[]): Promise<Map<string, ActivityActor>> {
+  const out = new Map<string, ActivityActor>();
+  if (ids.length === 0) return out;
+  const marks = ids.map((_, i) => `?${i + 2}`).join(', ');
+  const { results } = await env.DB.prepare(
+    `SELECT u.id, u.username, u.profile_name, r.status
+       FROM users u
+       LEFT JOIN relationships r
+         ON r.user_a = CASE WHEN u.id < ?1 THEN u.id ELSE ?1 END
+        AND r.user_b = CASE WHEN u.id < ?1 THEN ?1 ELSE u.id END
+      WHERE u.id IN (${marks})`,
+  )
+    .bind(me, ...ids)
+    .all<ActorRow>();
+  for (const r of results) {
+    out.set(r.id, {
+      userId: r.id,
+      username: r.username,
+      profileName: r.profile_name,
+      isFriend: r.status === 'friends',
+    });
+  }
+  return out;
+}
+
+/** Requests that arrived before the log existed: add them once (the hub dedupes by requester). */
+async function backfillRequests(env: AppEnv['Bindings'], me: string): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `SELECT requested_by, created_at FROM relationships
+      WHERE (user_a = ?1 OR user_b = ?1) AND status = 'pending'
+        AND requested_by IS NOT NULL AND requested_by != ?1 AND declined_at IS NULL`,
+  )
+    .bind(me)
+    .all<{ requested_by: string; created_at: number }>();
+  for (const r of results) {
+    await logActivity(env, me, {
+      kind: 'friend.request',
+      actorUserId: r.requested_by,
+      refId: r.requested_by,
+      createdAt: r.created_at,
+    });
+  }
+}
+
+activityRoutes.get('/activity', async (c) => {
+  const me = c.get('user').id;
+  const rawLimit = Number(c.req.query('limit') ?? DEFAULT_LIMIT);
+  const limit = Number.isFinite(rawLimit) ? Math.min(MAX_LIMIT, Math.max(1, Math.floor(rawLimit))) : DEFAULT_LIMIT;
+  const rawBefore = c.req.query('before');
+  const before = rawBefore === undefined ? null : Number(rawBefore);
+  if (before !== null && !Number.isSafeInteger(before)) return c.json({ error: 'invalid' }, 400);
+
+  // Only the first page can hold requests the log has not seen yet.
+  if (before === null) await backfillRequests(c.env, me);
+
+  const page = await hubOf(c, me).activityPage(before, limit);
+  const actors = await loadActors(
+    c.env,
+    me,
+    [...new Set(page.rows.flatMap((r) => (r.actorUserId ? [r.actorUserId] : [])))],
+  );
+  const now = Date.now();
+  const items: ActivityItem[] = page.rows.map((r) => {
+    const expired =
+      r.kind === 'login.request' && r.resolution === null && (r.data.expiresAt ?? Infinity) <= now;
+    return {
+      id: r.id,
+      kind: r.kind,
+      createdAt: r.createdAt,
+      actor: r.actorUserId
+        ? (actors.get(r.actorUserId) ?? { userId: r.actorUserId, username: '', profileName: '', isFriend: false })
+        : null,
+      refId: r.refId,
+      data: r.data,
+      resolution: expired ? 'expired' : r.resolution,
+      resolvedAt: expired ? (r.data.expiresAt ?? null) : r.resolvedAt,
+    };
+  });
+  const body: ActivityPage = { items, seenAt: page.seenAt, unseen: page.unseen, hasMore: page.hasMore };
+  return c.json(body);
+});
+
+activityRoutes.post('/activity/seen', async (c) => {
+  let at: unknown;
+  try {
+    at = ((await c.req.json()) as { at?: unknown }).at;
+  } catch {
+    return c.json({ error: 'invalid_body' }, 400);
+  }
+  if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return c.json({ error: 'invalid_body' }, 400);
+  // Never beyond the server clock, so a fast device clock cannot hide later items.
+  await hubOf(c, c.get('user').id).activityMarkSeen(Math.min(at, Date.now()));
+  return c.body(null, 204);
+});

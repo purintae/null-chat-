@@ -1,4 +1,12 @@
 import { DurableObject } from 'cloudflare:workers';
+import { v7 as uuidv7 } from 'uuid';
+import type {
+  ActivityAddInput,
+  ActivityData,
+  ActivityKind,
+  ActivityResolution,
+  ActivityRow,
+} from '../../shared/activity';
 import { PBKDF2_ITERATIONS } from '../../shared/limits';
 import {
   CLOSE_POLICY,
@@ -22,6 +30,41 @@ const WS_OPEN = 1;
 /** Storage keys: one per revoked session id, and one marker that revokes every session. */
 const REVOKED_PREFIX = 'revoked:';
 const REVOKED_ALL = 'revokedAll';
+const ACTIVITY_SEEN = 'activity_seen_at';
+const ACTIVITY_KEEP = 200;
+/** Kinds that get resolved, so an unresolved duplicate means "already shown". */
+const DEDUPED_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'login.request']);
+
+interface RawActivity extends Record<string, SqlStorageValue> {
+  id: string;
+  kind: string;
+  actor_user_id: string | null;
+  ref_id: string | null;
+  data: string | null;
+  created_at: number;
+  resolution: string | null;
+  resolved_at: number | null;
+}
+
+function toActivityRow(r: RawActivity): ActivityRow {
+  let data: ActivityData = {};
+  try {
+    data = JSON.parse(r.data ?? '{}') as ActivityData;
+  } catch {
+    // keep {}
+  }
+  return {
+    id: r.id,
+    kind: r.kind as ActivityKind,
+    actorUserId: r.actor_user_id,
+    refId: r.ref_id,
+    data,
+    createdAt: r.created_at,
+    resolution: r.resolution as ActivityResolution | null,
+    resolvedAt: r.resolved_at,
+  };
+}
+
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isCursor = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
@@ -81,6 +124,89 @@ export class UserHub extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    this.ctx.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS activity (
+         id TEXT PRIMARY KEY, kind TEXT, actor_user_id TEXT, ref_id TEXT, data TEXT,
+         created_at INTEGER, resolution TEXT, resolved_at INTEGER)`,
+    );
+    this.ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS activity_created ON activity (created_at)');
+  }
+
+  /**
+   * Adds an activity row and tells every socket. Returns null, adding nothing, when an
+   * unresolved row of the same (kind, refId) exists — except `friend.accepted` and
+   * `login.new`, which are never resolved and so would otherwise block every later one.
+   */
+  async activityAdd(i: ActivityAddInput): Promise<string | null> {
+    const sql = this.ctx.storage.sql;
+    if (i.refId !== null && DEDUPED_KINDS.has(i.kind)) {
+      const dup = sql
+        .exec('SELECT 1 AS x FROM activity WHERE kind = ? AND ref_id = ? AND resolution IS NULL LIMIT 1', i.kind, i.refId)
+        .toArray();
+      if (dup.length > 0) return null;
+    }
+    const id = uuidv7();
+    sql.exec(
+      'INSERT INTO activity (id, kind, actor_user_id, ref_id, data, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id,
+      i.kind,
+      i.actorUserId,
+      i.refId,
+      JSON.stringify(i.data ?? {}),
+      i.createdAt ?? Date.now(),
+    );
+    sql.exec(
+      `DELETE FROM activity WHERE id NOT IN
+         (SELECT id FROM activity ORDER BY created_at DESC, id DESC LIMIT ${ACTIVITY_KEEP})`,
+    );
+    await this.deliver({ t: 'activity.changed' });
+    return id;
+  }
+
+  /** Resolves every unresolved row of (kind, refId). Returns whether any changed. */
+  async activityResolve(kind: ActivityKind, refId: string, resolution: ActivityResolution): Promise<boolean> {
+    const res = this.ctx.storage.sql.exec(
+      'UPDATE activity SET resolution = ?, resolved_at = ? WHERE kind = ? AND ref_id = ? AND resolution IS NULL',
+      resolution,
+      Date.now(),
+      kind,
+      refId,
+    );
+    if (res.rowsWritten === 0) return false;
+    await this.deliver({ t: 'activity.changed' });
+    return true;
+  }
+
+  /** Newest first. `before` is a createdAt cursor (exclusive). */
+  async activityPage(
+    before: number | null,
+    limit: number,
+  ): Promise<{ rows: ActivityRow[]; seenAt: number; unseen: number; hasMore: boolean }> {
+    const sql = this.ctx.storage.sql;
+    const seenAt = this.ctx.storage.kv.get<number>(ACTIVITY_SEEN) ?? 0;
+    const raw = sql
+      .exec<RawActivity>(
+        `SELECT * FROM activity WHERE created_at < ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+        before ?? Number.MAX_SAFE_INTEGER,
+        limit + 1,
+      )
+      .toArray();
+    const unseen = sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM activity WHERE created_at > ?', seenAt).one().n;
+    return {
+      rows: raw.slice(0, limit).map(toActivityRow),
+      seenAt,
+      unseen,
+      hasMore: raw.length > limit,
+    };
+  }
+
+  /** Moves the seen marker forward only, then tells every socket. */
+  async activityMarkSeen(at: number): Promise<number> {
+    const kv = this.ctx.storage.kv;
+    const seenAt = Math.max(kv.get<number>(ACTIVITY_SEEN) ?? 0, at);
+    kv.put(ACTIVITY_SEEN, seenAt);
+    await this.deliver({ t: 'activity.seen', seenAt });
+    return seenAt;
   }
 
   /**
@@ -294,12 +420,19 @@ export class UserHub extends DurableObject<Env> {
   private async decideLogin(requestId: string, approve: boolean): Promise<void> {
     const userId = this.ctx.storage.kv.get<string>('userId');
     if (!userId) return;
-    await this.env.DB.prepare(
+    const res = await this.env.DB.prepare(
       `UPDATE login_requests SET status = ?
         WHERE id = ? AND user_id = ? AND status = 'pending' AND expires_at > ?`,
     )
       .bind(approve ? 'approved' : 'denied', requestId, userId, Date.now())
       .run();
+    if (res.meta.changes > 0) {
+      try {
+        await this.activityResolve('login.request', requestId, approve ? 'approved' : 'denied');
+      } catch {
+        // the decision is already in D1; the log is best effort
+      }
+    }
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
