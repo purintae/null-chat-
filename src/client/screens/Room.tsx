@@ -209,7 +209,7 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
         </div>
       )}
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-3" aria-label="ข้อความ">
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-3" aria-label="ข้อความ" data-chat-scroller>
         {roomMeta?.status === 'error' && (
           <div className="p-4 text-center">
             <p>โหลดข้อความไม่สำเร็จ</p>
