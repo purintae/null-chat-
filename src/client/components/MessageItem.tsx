@@ -1,6 +1,6 @@
 import { Ellipsis, RefreshCw, Reply } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { createLongPress, hasActions, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
+import { createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import type { MsgStatus } from '../lib/messageStatus';
 import { statusText } from '../lib/messageStatus';
 import { messageGap } from '../lib/room';
@@ -83,11 +83,16 @@ export function MessageItem(p: Props) {
   useEffect(() => {
     latest.current = p;
   });
+  /** The finger holding the bubble, for the click its release sends. */
+  const holding = useRef<number | null>(null);
   const [press] = useState(() =>
     createLongPress({
       onFire: () => {
         swipe.current = null;
         setSlide(AT_REST);
+        // Before the menu exists, so this runs ahead of the menu's own press-outside listener:
+        // the release must neither close the menu it opens nor jump to a quote under the finger.
+        if (holding.current !== null) swallowReleaseClick(window, holding.current);
         if (bubbleRef.current) latest.current.onOpenMenu(bubbleRef.current);
       },
     }),
@@ -96,8 +101,9 @@ export function MessageItem(p: Props) {
   const [slide, setSlide] = useState(AT_REST);
   const sliding = slide.offset > 0;
 
-  // A press on its way to a menu also ends when the list scrolls (a pan that sent no
-  // pointercancel); listened to only while a finger is down.
+  // A press on its way to a menu also ends when the list itself scrolls (a pan that sent no
+  // pointercancel); listened to only while a finger is down. Only the list: iOS scrolls the window
+  // and the visual viewport on its own (toolbars, the keyboard), which is no reason to drop a hold.
   const unlisten = useRef<(() => void) | null>(null);
   const endPress = () => {
     press.end();
@@ -116,10 +122,14 @@ export function MessageItem(p: Props) {
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     if (menuable) {
       endPress();
+      holding.current = e.pointerId;
       press.down(e.clientX, e.clientY);
-      const stop = () => press.end();
-      window.addEventListener('scroll', stop, { capture: true, passive: true });
-      unlisten.current = () => window.removeEventListener('scroll', stop, { capture: true });
+      const list = e.currentTarget.closest('[data-chat-scroller]');
+      if (list) {
+        const stop = () => press.end();
+        list.addEventListener('scroll', stop, { passive: true });
+        unlisten.current = () => list.removeEventListener('scroll', stop);
+      }
     }
     swipe.current = actions.reply && !reducedMotion() ? swipeStart(e.clientX, e.clientY) : null;
   }
@@ -191,13 +201,6 @@ export function MessageItem(p: Props) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerEnd}
           onPointerCancel={onPointerEnd}
-          // The click that ends a long press must not also jump to a quote.
-          onClickCapture={(e) => {
-            if (press.takeFired()) {
-              e.preventDefault();
-              e.stopPropagation();
-            }
-          }}
           style={sliding ? { translate: `${slide.offset}px 0` } : undefined}
           // A failed send fades to 75% (FAILED_BUBBLE_OPACITY): Figma's 55% left its text under AA.
           // It snaps back with an ease-out and no overshoot (spec 10.4); it follows the finger with no lag.

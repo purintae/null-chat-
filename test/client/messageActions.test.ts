@@ -1,12 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  HOLD_RELEASE_MS,
   LONG_PRESS_MS,
   PRESS_SLOP_PX,
+  RELEASE_CLICK_MS,
   SWIPE_MAX_PX,
   createLongPress,
   hasActions,
+  isHoldRelease,
+  menuReducer,
   messageActions,
   rovingStop,
+  swallowReleaseClick,
   rovingTarget,
   swipeArmed,
   swipeMove,
@@ -106,26 +111,90 @@ describe('createLongPress', () => {
     c.tick(LONG_PRESS_MS);
     expect(fired()).toBe(0);
   });
-  it('the click after a press that opened the menu is swallowed once', () => {
-    const { c, press } = setup();
+  it('every hold starts afresh: a hold after one that fired fires again (B1)', () => {
+    const { c, press, fired } = setup();
     press.down(100, 100);
     c.tick(LONG_PRESS_MS);
     press.end();
-    expect(press.takeFired()).toBe(true);
-    expect(press.takeFired()).toBe(false);
+    press.down(100, 100);
+    c.tick(LONG_PRESS_MS);
+    press.end();
+    expect(fired()).toBe(2);
   });
-  it('a plain tap is not swallowed, nor the next tap after a press whose click never came', () => {
-    const { c, press } = setup();
-    press.down(100, 100);
-    c.tick(100);
-    press.end();
-    expect(press.takeFired()).toBe(false);
-    press.down(100, 100);
-    c.tick(LONG_PRESS_MS); // fired, but iOS sent no click
-    press.end();
-    press.down(100, 100); // the next tap
-    press.end();
-    expect(press.takeFired()).toBe(false);
+});
+
+describe('swallowReleaseClick', () => {
+  afterEach(() => vi.useRealTimers());
+  const tap = (type: string, init: Record<string, unknown> = {}) => {
+    const e = type === 'click' ? new MouseEvent('click', { bubbles: true, cancelable: true }) : new PointerEvent(type, { bubbles: true, cancelable: true, ...init });
+    document.body.dispatchEvent(e);
+    return e;
+  };
+
+  it('eats the click the release sends, ahead of listeners added after it (the menu’s press-outside)', () => {
+    swallowReleaseClick(window, 1);
+    const later = vi.fn();
+    window.addEventListener('click', later, true);
+    const click = tap('click');
+    expect(click.defaultPrevented).toBe(true);
+    expect(later).not.toHaveBeenCalled();
+    // Only that one click.
+    const next = tap('click');
+    expect(next.defaultPrevented).toBe(false);
+    expect(later).toHaveBeenCalledTimes(1);
+    window.removeEventListener('click', later, true);
+  });
+  it('lets the next press’s click through: a new press ends it', () => {
+    swallowReleaseClick(window, 1);
+    tap('pointerdown', { pointerId: 2 });
+    expect(tap('click').defaultPrevented).toBe(false);
+  });
+  it(`a release that sends no click (iOS after a long hold) stops it ${RELEASE_CLICK_MS} ms later`, () => {
+    vi.useFakeTimers();
+    swallowReleaseClick(window, 1);
+    tap('pointerup', { pointerId: 1 });
+    vi.advanceTimersByTime(RELEASE_CLICK_MS);
+    expect(tap('click').defaultPrevented).toBe(false);
+  });
+});
+
+describe('menuReducer', () => {
+  const a = 'anchor-a';
+  const b = 'anchor-b';
+  it('opens, closes (fading) and goes', () => {
+    let s = menuReducer<string>(null, { type: 'open', id: 'm1', anchor: a });
+    expect(s).toEqual({ id: 'm1', anchor: a, open: true });
+    s = menuReducer(s, { type: 'close', id: 'm1' });
+    expect(s).toEqual({ id: 'm1', anchor: a, open: false });
+    expect(menuReducer(s, { type: 'closed', id: 'm1' })).toBeNull();
+  });
+  it('a late close or "closed" from the previous menu never touches the next one (B1)', () => {
+    let s = menuReducer<string>(null, { type: 'open', id: 'm1', anchor: a });
+    s = menuReducer(s, { type: 'close', id: 'm1' });
+    s = menuReducer(s, { type: 'open', id: 'm2', anchor: b });
+    s = menuReducer(s, { type: 'close', id: 'm1' });
+    s = menuReducer(s, { type: 'closed', id: 'm1' });
+    expect(s).toEqual({ id: 'm2', anchor: b, open: true });
+  });
+  it('"closed" only ends a menu that is closing; reopening the same message wins over its old close', () => {
+    let s = menuReducer<string>(null, { type: 'open', id: 'm1', anchor: a });
+    expect(menuReducer(s, { type: 'closed', id: 'm1' })).toBe(s);
+    s = menuReducer(s, { type: 'close', id: 'm1' });
+    s = menuReducer(s, { type: 'open', id: 'm1', anchor: a });
+    expect(menuReducer(s, { type: 'closed', id: 'm1' })).toEqual({ id: 'm1', anchor: a, open: true });
+  });
+});
+
+describe('isHoldRelease', () => {
+  it('the finger lifting off the held bubble right after the menu opened keeps it open', () => {
+    expect(isHoldRelease({ reason: 'outside-press', onAnchor: true, sinceOpenMs: 300 })).toBe(true);
+    expect(isHoldRelease({ reason: 'focus-out', onAnchor: true, sinceOpenMs: 300 })).toBe(true);
+  });
+  it('a real press outside, Escape, a choice, or a tap on the bubble much later still close it', () => {
+    expect(isHoldRelease({ reason: 'outside-press', onAnchor: false, sinceOpenMs: 300 })).toBe(false);
+    expect(isHoldRelease({ reason: 'escape-key', onAnchor: true, sinceOpenMs: 300 })).toBe(false);
+    expect(isHoldRelease({ reason: 'item-press', onAnchor: true, sinceOpenMs: 300 })).toBe(false);
+    expect(isHoldRelease({ reason: 'outside-press', onAnchor: true, sinceOpenMs: HOLD_RELEASE_MS })).toBe(false);
   });
 });
 

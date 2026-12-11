@@ -3,6 +3,7 @@ import { Copy, Pencil, Reply, Undo2, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
+import { isHoldRelease } from '../lib/messageActions';
 
 interface Props {
   /** The bubble the menu belongs to: it opens against it and focus goes back to it. */
@@ -10,8 +11,10 @@ interface Props {
   /** False once it is closing: the kit fades it out, then `onClosed` runs. */
   open: boolean;
   mine: boolean;
-  /** Edit and unsend: my stored message in an open room (`messageActions`). */
-  canChange: boolean;
+  /** Edit: my stored message with text, in an open room (`messageActions`). */
+  canEdit: boolean;
+  /** Unsend: my stored message in an open room. */
+  canUnsend: boolean;
   /** Reply: a stored message in an open room. */
   canReply: boolean;
   /** Copy: the message has text. */
@@ -55,17 +58,29 @@ export function MessageMenu(p: Props) {
   // Opened from code, as UI SDK's own triggers open it: from the keyboard (the bubble had a visible
   // focus: Enter, the ContextMenu key) on its first item, from a pointer on the menu itself.
   const [controller] = useState(() => createMenuController());
+  const openedAt = useRef(0);
   const { open, anchor } = p;
   useEffect(() => {
     if (!open) controller.close();
-    else if (!controller.isOpen()) void controller.open({ anchor, focus: anchor.matches(':focus-visible') ? 'first' : 'popup' });
+    else if (!controller.isOpen()) {
+      openedAt.current = performance.now();
+      void controller.open({ anchor, focus: anchor.matches(':focus-visible') ? 'first' : 'popup' });
+    }
   }, [open, anchor, controller]);
 
   return (
     <Menu
       controller={controller}
-      onOpenChange={(next) => {
-        if (!next) p.onClose();
+      onOpenChange={(next, details) => {
+        if (next) return;
+        // The finger that held the bubble lifting off it is not a press outside the menu.
+        const e = details.event;
+        const at = e && 'relatedTarget' in e && e.type.startsWith('focus') ? e.relatedTarget : e?.target;
+        if (isHoldRelease({ reason: details.reason, onAnchor: at instanceof Node && anchor.contains(at), sinceOpenMs: performance.now() - openedAt.current })) {
+          details.cancel();
+          return;
+        }
+        p.onClose();
       }}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) p.onClosed();
@@ -92,8 +107,8 @@ export function MessageMenu(p: Props) {
         <div className="flex flex-col">
           {p.canReply && <Item label="ตอบกลับ" icon={Reply} onSelect={choose(p.onReply, true)} />}
           {p.canCopy && <Item label="คัดลอก" icon={Copy} onSelect={choose(p.onCopy)} />}
-          {p.canChange && <Item label="แก้ไข" icon={Pencil} onSelect={choose(p.onEdit, true)} />}
-          {p.canChange && (
+          {p.canEdit && <Item label="แก้ไข" icon={Pencil} onSelect={choose(p.onEdit, true)} />}
+          {p.canUnsend && (
             <>
               <MenuSeparator className="mx-[14px] my-1 h-px shrink-0 bg-ink/15" />
               <Item label="ยกเลิกส่ง" icon={Undo2} destructive onSelect={choose(p.onUnsend)} />

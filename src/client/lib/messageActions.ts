@@ -46,8 +46,6 @@ export interface LongPress {
   move(x: number, y: number): void;
   /** Lifted, cancelled, or the list scrolled. */
   end(): void;
-  /** True once after a press that opened the menu: the click that may follow it must not also act. */
-  takeFired(): boolean;
 }
 
 /**
@@ -70,7 +68,6 @@ export function createLongPress(o: {
     });
   let start: { x: number; y: number } | null = null;
   let cancel: (() => void) | null = null;
-  let fired = false;
 
   const end = () => {
     cancel?.();
@@ -81,13 +78,10 @@ export function createLongPress(o: {
   return {
     down(x, y) {
       end();
-      // A press that opened the menu and was never followed by a click must not eat this one's.
-      fired = false;
       start = { x, y };
       cancel = schedule(() => {
         cancel = null;
         start = null;
-        fired = true;
         o.onFire();
       }, delay);
     },
@@ -95,12 +89,77 @@ export function createLongPress(o: {
       if (start && Math.hypot(x - start.x, y - start.y) > slop) end();
     },
     end,
-    takeFired() {
-      const was = fired;
-      fired = false;
-      return was;
-    },
   };
+}
+
+/** After a hold opened a menu, the click its release may send is swallowed for this long at most. */
+export const RELEASE_CLICK_MS = 400;
+
+/**
+ * Swallows the one click that ends a hold (iOS sends it when the finger lifts after a long press),
+ * so it neither acts on what is under the finger (a quote's jump) nor counts as a press outside the
+ * menu the hold just opened. Registered on the window in the capture phase when the hold fires,
+ * before the menu opens, so it runs ahead of any listener the menu adds. It stops at that click, at
+ * the next press, or RELEASE_CLICK_MS after the finger lifts (a release that sends no click).
+ */
+export function swallowReleaseClick(win: Window, pointerId: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const off = () => {
+    clearTimeout(timer);
+    win.removeEventListener('click', swallow, true);
+    win.removeEventListener('pointerdown', off, true);
+    win.removeEventListener('pointerup', lifted, true);
+    win.removeEventListener('pointercancel', lifted, true);
+  };
+  const swallow = (e: Event) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    off();
+  };
+  const lifted = (e: Event) => {
+    if ('pointerId' in e && e.pointerId !== pointerId) return;
+    clearTimeout(timer);
+    timer = setTimeout(off, RELEASE_CLICK_MS);
+  };
+  win.addEventListener('click', swallow, true);
+  win.addEventListener('pointerdown', off, true);
+  win.addEventListener('pointerup', lifted, true);
+  win.addEventListener('pointercancel', lifted, true);
+  // A finger never lifted (the page lost it): give up after a while all the same.
+  timer = setTimeout(off, 10_000);
+  return off;
+}
+
+/** The menu of one message: open, closing (fading out) or gone (null). */
+export type MenuState<A> = { id: string; anchor: A; open: boolean } | null;
+export type MenuEvent<A> = { type: 'open'; id: string; anchor: A } | { type: 'close'; id: string } | { type: 'closed'; id: string };
+
+/**
+ * Which message's menu shows. A close or "closed" only ever ends the menu it came from: one that
+ * arrives late, after another message's menu opened, changes nothing (a stale close once shut the
+ * next menu the moment it opened).
+ */
+export function menuReducer<A>(s: MenuState<A>, e: MenuEvent<A>): MenuState<A> {
+  switch (e.type) {
+    case 'open':
+      return { id: e.id, anchor: e.anchor, open: true };
+    case 'close':
+      return s && s.id === e.id && s.open ? { ...s, open: false } : s;
+    case 'closed':
+      return s && s.id === e.id && !s.open ? null : s;
+  }
+}
+
+/** A menu may take this long after it opens to see the end of the hold that opened it. */
+export const HOLD_RELEASE_MS = 1500;
+
+/**
+ * Whether a close is only the end of the hold that opened the menu: the finger lifting off the
+ * lifted bubble shortly after it opened (iOS clicks it, and may focus it). That is not a press
+ * outside the menu, so the menu stays.
+ */
+export function isHoldRelease(i: { reason: string; onAnchor: boolean; sinceOpenMs: number }): boolean {
+  return (i.reason === 'outside-press' || i.reason === 'focus-out') && i.onAnchor && i.sinceOpenMs < HOLD_RELEASE_MS;
 }
 
 export interface SwipeTrack {

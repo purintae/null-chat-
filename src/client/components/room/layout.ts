@@ -56,6 +56,12 @@ export function useResize(target: RefObject<HTMLElement | null>, onResize: () =>
  * Follows the visual viewport (spec 7.2): the composer stays on the keyboard and the header at the
  * visible top. iOS may also scroll the document itself to show the focused field; the page never
  * scrolls (spec 14), so that is undone and the composer moves instead.
+ *
+ * However the field took focus (a tap on it, or the composer focused from the message menu's
+ * reply or edit), the insets are read again until the keyboard has settled: right after a focus
+ * change, on the frames after undoing a document scroll (iOS reports the visual viewport's new
+ * place a frame late), and through the keyboard's animation. A reading taken mid-way that is never
+ * followed by another viewport event once left the composer under the keyboard.
  */
 export function useKeyboardInsets(root: RefObject<HTMLElement | null>, onChange: () => void) {
   const latest = useRef(onChange);
@@ -67,8 +73,9 @@ export function useKeyboardInsets(root: RefObject<HTMLElement | null>, onChange:
     if (!r) return;
     const vv = window.visualViewport ?? null;
     let last = '';
-    const apply = () => {
-      if (window.scrollY !== 0) window.scrollTo(0, 0);
+    let frame = 0;
+    let timers: ReturnType<typeof setTimeout>[] = [];
+    const measure = () => {
       const v = viewportInsets(window.innerHeight, vv);
       const key = `${v.top}|${v.bottom}|${v.keyboard}`;
       if (key === last) return;
@@ -78,19 +85,48 @@ export function useKeyboardInsets(root: RefObject<HTMLElement | null>, onChange:
       r.style.setProperty('--safe-b', v.keyboard ? '0px' : 'env(safe-area-inset-bottom)');
       latest.current();
     };
+    /** Reads again on the next two frames (after a scroll is undone, or a viewport change lands). */
+    const settle = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(apply);
+      });
+    };
+    function apply() {
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+        settle();
+      }
+      measure();
+    }
+    /** A focus change may raise or drop the keyboard: follow it through its animation. */
+    const follow = () => {
+      timers.forEach(clearTimeout);
+      timers = KEYBOARD_SETTLE_MS.map((ms) => setTimeout(apply, ms));
+      settle();
+    };
     apply();
     vv?.addEventListener('resize', apply);
     vv?.addEventListener('scroll', apply);
     window.addEventListener('resize', apply);
     window.addEventListener('scroll', apply);
+    document.addEventListener('focusin', follow);
+    document.addEventListener('focusout', follow);
     return () => {
+      cancelAnimationFrame(frame);
+      timers.forEach(clearTimeout);
       vv?.removeEventListener('resize', apply);
       vv?.removeEventListener('scroll', apply);
       window.removeEventListener('resize', apply);
       window.removeEventListener('scroll', apply);
+      document.removeEventListener('focusin', follow);
+      document.removeEventListener('focusout', follow);
     };
   }, [root]);
 }
+
+/** When to read the viewport again after a focus change: iOS's keyboard takes about a third of a second to come up. */
+const KEYBOARD_SETTLE_MS = [100, 250, 400, 650];
 
 /**
  * Scrolls the list (never the page: no scrollIntoView, which also scrolls every scrollable
