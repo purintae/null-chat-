@@ -95,6 +95,37 @@ describe('signup', () => {
   });
 });
 
+describe('requireSession', () => {
+  it('disabled user gets 401', async () => {
+    const { cookie, user } = await signup('Jean');
+    await env.DB.prepare('UPDATE users SET disabled_at = ? WHERE id = ?')
+      .bind(Date.now(), user.id)
+      .run();
+    expect((await get('/api/me', cookie)).status).toBe(401);
+  });
+
+  it('renews last_seen_at and re-issues the cookie when older than 24h', async () => {
+    const { cookie } = await signup('Jean');
+    const old = Date.now() - 25 * 60 * 60 * 1000;
+    await env.DB.prepare('UPDATE sessions SET last_seen_at = ?').bind(old).run();
+    const res = await get('/api/me', cookie);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toContain(cookie);
+    expect(res.headers.get('set-cookie')).toMatch(/HttpOnly; Secure; SameSite=Lax/);
+    const row = await env.DB.prepare('SELECT last_seen_at FROM sessions').first<{
+      last_seen_at: number;
+    }>();
+    expect(row?.last_seen_at).toBeGreaterThan(old);
+  });
+
+  it('does not re-issue the cookie for a fresh session', async () => {
+    const { cookie } = await signup('Jean');
+    const res = await get('/api/me', cookie);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('set-cookie')).toBeNull();
+  });
+});
+
 describe('hit (rate limiter)', () => {
   it('allows up to the limit then refuses', async () => {
     expect(await hit(env, 'k', 2, 60)).toBe(true);
