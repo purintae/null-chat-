@@ -1,20 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Me } from '@/shared/types';
 import { api, ApiError } from './api';
 import { AppShell } from './AppShell';
 import { parseAddPath } from './copy';
 import { HaveAccount } from './screens/HaveAccount';
 import { Start } from './screens/Start';
-import { SessionProvider } from './session';
+import { SessionProvider, type PendingAdd } from './session';
 
 type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me } | { state: 'error' };
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: 'loading' });
   const [screen, setScreen] = useState<'start' | 'have-account'>('start');
-  // A directly opened /add/:username survives sign-up; Task 14 consumes it.
-  const [pendingAdd, setPendingAdd] = useState<string | null>(() => parseAddPath(location.pathname));
-  const clearPendingAdd = useCallback(() => setPendingAdd(null), []);
+  // A directly opened /add/:username survives sign-up; the shell sends it.
+  const [addUsername, setAddUsername] = useState<string | null>(() => parseAddPath(location.pathname));
+  // Sent without asking only when the account was created after opening the link (spec 7.1).
+  const [signedUpHere, setSignedUpHere] = useState(false);
+  const clearPendingAdd = useCallback(() => setAddUsername(null), []);
+  const pendingAdd = useMemo<PendingAdd | null>(
+    () => (addUsername === null ? null : { username: addUsername, confirm: !signedUpHere }),
+    [addUsername, signedUpHere],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -31,8 +37,13 @@ export function App() {
   }, []);
 
   const signedIn = useCallback((me: Me) => setAuth({ state: 'in', me }), []);
+  const signedUp = useCallback((me: Me) => {
+    setSignedUpHere(true);
+    setAuth({ state: 'in', me });
+  }, []);
   const signedOut = useCallback(() => {
     setScreen('start');
+    setSignedUpHere(false);
     setAuth({ state: 'out' });
   }, []);
 
@@ -55,7 +66,7 @@ export function App() {
     );
   }
   return screen === 'start' ? (
-    <Start onSignedIn={signedIn} onHaveAccount={() => setScreen('have-account')} />
+    <Start onSignedIn={signedUp} onHaveAccount={() => setScreen('have-account')} />
   ) : (
     <HaveAccount onSignedIn={signedIn} onBack={() => setScreen('start')} />
   );

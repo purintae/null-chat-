@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CLOSE_SESSION_REVOKED, type ServerMsg } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { ChatSocket, socketUrl, type SocketStatus } from './socket';
 
 export interface Session {
@@ -17,12 +17,23 @@ export interface Session {
   /** The server closed the socket for good with a policy error (1008); `reconnect()` tries again. */
   connectionFailed: boolean;
   reconnect(): void;
-  /** Username from a directly opened `/add/:username` path, until it is sent. */
-  pendingAdd: string | null;
+  /** A directly opened `/add/:username` link, until it is sent or cancelled. */
+  pendingAdd: PendingAdd | null;
   clearPendingAdd(): void;
   /** Re-read `/api/me` (after a profile or password change). */
   refreshMe(): Promise<void>;
-  logout(): Promise<void>;
+  /** Signs out on success or 401; otherwise keeps the session, sets `logoutFailed` and resolves false. */
+  logout(): Promise<boolean>;
+  logoutFailed: boolean;
+}
+
+/**
+ * `confirm` is true unless the user signed up right after opening the link
+ * (spec 7.1: only then is the request sent without asking).
+ */
+export interface PendingAdd {
+  username: string;
+  confirm: boolean;
 }
 
 const SessionContext = createContext<Session | null>(null);
@@ -35,7 +46,7 @@ export function useSession(): Session {
 
 interface Props {
   me: Me;
-  pendingAdd: string | null;
+  pendingAdd: PendingAdd | null;
   clearPendingAdd(): void;
   /** Called after logout or when the server revokes this session (close 4001). */
   onSignedOut(): void;
@@ -54,6 +65,8 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
   const clearPendingAddRef = useRef(clearPendingAdd);
   clearPendingAddRef.current = clearPendingAdd;
   const [status, setStatus] = useState<SocketStatus>('connecting');
+  const [logoutFailed, setLogoutFailed] = useState(false);
+  const checkSessionRef = useRef<() => void>(() => {});
 
   const [socket] = useState(
     () =>
@@ -62,6 +75,7 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
         {
           onMessage: (m) => listeners.current.forEach((fn) => fn(m)),
           onSendFailed: (id) => failListeners.current.forEach((fn) => fn(id)),
+          onOpenFailures: () => checkSessionRef.current(),
           onStatus: (s, info) => {
             setStatus(s);
             if (s === 'open') setConnectionFailed(false);
@@ -109,16 +123,44 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
     setMe(user);
   }, []);
 
-  const logout = useCallback(async () => {
-    try {
-      await api.logout();
-    } catch {
-      /* the cookie may already be gone; leave anyway */
-    }
+  const signOutHere = useCallback(() => {
     socket.close();
     clearPendingAddRef.current();
     signedOutRef.current();
   }, [socket]);
+
+  // The socket keeps failing before it opens: a revoked or disabled session is
+  // refused at upgrade, which the browser only reports as 1006. Ask over HTTP.
+  const checking = useRef(false);
+  checkSessionRef.current = () => {
+    if (checking.current) return;
+    checking.current = true;
+    api
+      .me()
+      .then(({ user }) => setMe(user))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) signOutHere();
+        // anything else (offline, server error): keep retrying the socket
+      })
+      .finally(() => {
+        checking.current = false;
+      });
+  };
+
+  const logout = useCallback(async (): Promise<boolean> => {
+    setLogoutFailed(false);
+    try {
+      await api.logout();
+    } catch (err) {
+      // 401: this session is already gone on the server, so leaving is right.
+      if (!(err instanceof ApiError && err.status === 401)) {
+        setLogoutFailed(true);
+        return false;
+      }
+    }
+    signOutHere();
+    return true;
+  }, [signOutHere]);
 
   const value = useMemo<Session>(
     () => ({
@@ -134,8 +176,9 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
       clearPendingAdd,
       refreshMe,
       logout,
+      logoutFailed,
     }),
-    [me, socket, status, subscribe, subscribeSendFailed, setCursorSource, connectionFailed, reconnect, pendingAdd, clearPendingAdd, refreshMe, logout],
+    [me, socket, status, subscribe, subscribeSendFailed, setCursorSource, connectionFailed, reconnect, pendingAdd, clearPendingAdd, refreshMe, logout, logoutFailed],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

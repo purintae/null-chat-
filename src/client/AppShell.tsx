@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { api } from './api';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
@@ -26,31 +26,46 @@ export function AppShell() {
 }
 
 function Shell() {
-  const { me, status, logout, pendingAdd, clearPendingAdd, connectionFailed, reconnect } = useSession();
+  const { me, status, logout, logoutFailed, pendingAdd, clearPendingAdd, connectionFailed, reconnect } = useSession();
   const [tab, setTab] = useState<Tab>('rooms');
   const [roomId, setRoomId] = useState<string | null>(null);
   const [addedNotice, setAddedNotice] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
   const addInFlight = useRef(false);
 
-  // A `/add/:username` link: send the request once signed in, then show Friends.
+  const finishAdd = useCallback(() => {
+    clearPendingAdd();
+    if (location.pathname.startsWith('/add/')) history.replaceState(null, '', '/');
+  }, [clearPendingAdd]);
+
+  const sendAdd = useCallback(
+    (username: string) => {
+      if (addInFlight.current) return;
+      addInFlight.current = true;
+      setAddBusy(true);
+      api
+        .requestFriend(username)
+        .catch(() => {
+          /* "ส่งคำขอแล้ว" is shown either way, so nobody can probe which usernames exist */
+        })
+        .finally(() => {
+          setAddedNotice(true);
+          finishAdd();
+          addInFlight.current = false;
+          setAddBusy(false);
+        });
+    },
+    [finishAdd],
+  );
+
+  // A `/add/:username` link shows Friends. It is sent at once only right after
+  // signing up from the link; a user who was already signed in confirms first.
   useEffect(() => {
-    if (!pendingAdd || addInFlight.current) return;
-    addInFlight.current = true;
-    const username = pendingAdd;
+    if (!pendingAdd) return;
     setTab('friends');
     setRoomId(null);
-    api
-      .requestFriend(username)
-      .catch(() => {
-        /* "ส่งคำขอแล้ว" is shown either way, so nobody can probe which usernames exist */
-      })
-      .finally(() => {
-        setAddedNotice(true);
-        clearPendingAdd();
-        addInFlight.current = false;
-        if (location.pathname.startsWith('/add/')) history.replaceState(null, '', '/');
-      });
-  }, [pendingAdd, clearPendingAdd]);
+    if (!pendingAdd.confirm) sendAdd(pendingAdd.username);
+  }, [pendingAdd, sendAdd]);
 
   function openRoom(id: string) {
     setTab('rooms');
@@ -71,6 +86,14 @@ function Shell() {
           <LogOut size={20} aria-hidden="true" />
         </button>
       </header>
+      {logoutFailed && (
+        <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-3 py-2 text-sm">
+          <p>ออกจากระบบไม่สำเร็จ</p>
+          <button type="button" onClick={() => void logout()} className="rounded-md border border-red-300 px-3 py-1">
+            ลองอีกครั้ง
+          </button>
+        </div>
+      )}
       {connectionFailed && (
         <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-3 py-2 text-sm">
           <p>เชื่อมต่อกับเซิร์ฟเวอร์ไม่ได้</p>
@@ -98,6 +121,38 @@ function Shell() {
           </button>
         ))}
       </nav>
+      {pendingAdd?.confirm && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 p-4 sm:items-center">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="add-confirm-text"
+            className="w-full max-w-sm rounded-lg bg-white p-5 shadow-lg"
+          >
+            <p id="add-confirm-text" className="mb-4 break-words">
+              ส่งคำขอเป็นเพื่อนถึง <span className="font-mono">{pendingAdd.username}</span>?
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={addBusy}
+                onClick={() => sendAdd(pendingAdd.username)}
+                className="flex-1 rounded-md bg-black px-4 py-2 text-white disabled:opacity-40"
+              >
+                ส่งคำขอ
+              </button>
+              <button
+                type="button"
+                disabled={addBusy}
+                onClick={finishAdd}
+                className="flex-1 rounded-md border border-neutral-300 px-4 py-2 disabled:opacity-40"
+              >
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <LoginApprovalDialog />
     </div>
   );

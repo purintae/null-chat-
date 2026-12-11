@@ -29,6 +29,9 @@ class FakeWS {
     this.readyState = 3;
     this.onclose?.({ code });
   }
+  pong() {
+    this.onmessage?.({ data: 'pong' });
+  }
   receive(m: ServerMsg) {
     this.onmessage?.({ data: JSON.stringify(m) });
   }
@@ -41,22 +44,36 @@ type Send = Extract<ClientMsg, { t: 'send' }>;
 const chat = (id: string): Send => ({ t: 'send', roomId: 'r1', id, text: id });
 const last = () => FakeWS.instances[FakeWS.instances.length - 1]!;
 
-function setup() {
+/** Every socket a test made; closed afterwards so its document listener cannot leak into the next test. */
+const made: ChatSocket[] = [];
+
+function setup(random: () => number = () => 0.5) {
   const received: ServerMsg[] = [];
   const statuses: string[] = [];
   const infos: Array<{ code: number; permanent: boolean } | undefined> = [];
   const failed: string[] = [];
+  let openFailureChecks = 0;
   const sock = new ChatSocket(
     'wss://x/api/socket',
-    { onMessage: (m) => received.push(m), onStatus: (s, info) => {
+    {
+      onMessage: (m) => received.push(m),
+      onStatus: (s, info) => {
         statuses.push(s);
         if (s === 'closed') infos.push(info);
-      }, onSendFailed: (id) => failed.push(id) },
-    { getCursors: () => ({ r1: 7 }) },
+      },
+      onSendFailed: (id) => failed.push(id),
+      onOpenFailures: () => openFailureChecks++,
+    },
+    // random 0.5 → jitter factor exactly 1, so delays below are the plain backoff.
+    { getCursors: () => ({ r1: 7 }), random },
   );
   sock.connect();
-  return { sock, received, statuses, failed, infos };
+  made.push(sock);
+  return { sock, received, statuses, failed, infos, openFailureChecks: () => openFailureChecks };
 }
+
+const sendIds = (ws: FakeWS) =>
+  (ws.frames().filter((f) => f !== 'ping') as ClientMsg[]).filter((f) => f.t === 'send').map((f) => (f as Send).id);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -64,6 +81,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeWS);
 });
 afterEach(() => {
+  for (const sock of made.splice(0)) sock.close();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -123,17 +141,28 @@ describe('ChatSocket', () => {
     expect(failed).toEqual(['m2']); // timer cleared
   });
 
-  it('no ack within 10s marks failed', () => {
-    const { sock, failed } = setup();
+  it('no ack within 10 s reconnects once and resends the same id; a second timeout marks failed', () => {
+    const { sock, failed, infos } = setup();
     last().open();
     sock.sendChat(chat('m1'));
     sock.sendChat(chat('m2'));
     vi.advanceTimersByTime(9_999);
     expect(failed).toEqual([]);
     vi.advanceTimersByTime(1);
+    // The socket looked open but may be dead: drop it and reconnect instead of failing.
+    expect(failed).toEqual([]);
+    expect(infos).toEqual([{ code: 1006, permanent: false }]);
+    vi.advanceTimersByTime(500);
+    expect(FakeWS.instances).toHaveLength(2);
+    last().open();
+    expect(sendIds(last())).toEqual(['m1']);
+    vi.advanceTimersByTime(9_999);
+    expect(failed).toEqual([]);
+    vi.advanceTimersByTime(1);
     expect(failed).toEqual(['m1']);
+    expect(FakeWS.instances).toHaveLength(2); // only one forced reconnect per message
     // queue moves on to the next message
-    expect((last().frames() as ClientMsg[]).some((f) => f.t === 'send' && (f as Send).id === 'm2')).toBe(true);
+    expect(sendIds(last())).toEqual(['m1', 'm2']);
   });
 
   it('ack clock restarts when the head is resent after a reconnect', () => {
@@ -145,9 +174,11 @@ describe('ChatSocket', () => {
     vi.advanceTimersByTime(500);
     last().open(); // resent at t=9.5s
     vi.advanceTimersByTime(9_999);
-    expect(failed).toEqual([]);
+    expect(FakeWS.instances).toHaveLength(2);
     vi.advanceTimersByTime(1);
-    expect(failed).toEqual(['m1']);
+    expect(failed).toEqual([]);
+    vi.advanceTimersByTime(500);
+    expect(FakeWS.instances).toHaveLength(3); // the forced reconnect, not a failure
   });
 
   it('a head that stays offline for 10 s fails', () => {
@@ -169,7 +200,7 @@ describe('ChatSocket', () => {
     expect(received).toHaveLength(3);
   });
 
-  it('reconnects with backoff 500, 1000, 2000 and resets after open', () => {
+  it('reconnects with backoff 500, 1000, 2000 and resets once open for 5 s', () => {
     setup();
     last().drop();
     vi.advanceTimersByTime(499);
@@ -182,9 +213,61 @@ describe('ChatSocket', () => {
     vi.advanceTimersByTime(1);
     expect(FakeWS.instances).toHaveLength(3);
     last().open();
+    vi.advanceTimersByTime(5_000);
     last().drop();
     vi.advanceTimersByTime(500);
     expect(FakeWS.instances).toHaveLength(4);
+  });
+
+  it('a quick accept-then-close does not reset the backoff (no 1011 loop)', () => {
+    setup();
+    last().drop();
+    vi.advanceTimersByTime(500);
+    last().drop();
+    vi.advanceTimersByTime(1000);
+    expect(FakeWS.instances).toHaveLength(3);
+    last().open();
+    vi.advanceTimersByTime(4_999);
+    last().drop(1011);
+    vi.advanceTimersByTime(1_999);
+    expect(FakeWS.instances).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(FakeWS.instances).toHaveLength(4); // 2000 ms, the next step, not 500
+  });
+
+  it('adds up to ±20% jitter to each delay', () => {
+    setup(() => 0);
+    last().drop();
+    vi.advanceTimersByTime(399);
+    expect(FakeWS.instances).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeWS.instances).toHaveLength(2); // 500 × 0.8
+
+    FakeWS.instances = [];
+    setup(() => 0.999_999);
+    last().drop();
+    vi.advanceTimersByTime(599);
+    expect(FakeWS.instances).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeWS.instances).toHaveLength(2); // 500 × 1.2
+  });
+
+  it('asks the app to check the session after two attempts in a row never opened', () => {
+    const { openFailureChecks } = setup();
+    last().drop(); // a refused upgrade (e.g. 401) reaches the browser as 1006
+    expect(openFailureChecks()).toBe(0);
+    vi.advanceTimersByTime(500);
+    last().drop();
+    expect(openFailureChecks()).toBe(1);
+    vi.advanceTimersByTime(1000);
+    last().open();
+    last().drop(); // it opened: the count starts again
+    vi.advanceTimersByTime(2000);
+    last().drop();
+    expect(openFailureChecks()).toBe(1);
+    vi.advanceTimersByTime(5000);
+    last().drop();
+    expect(openFailureChecks()).toBe(2);
   });
 
   it('does not reconnect after the session is revoked', () => {
@@ -234,8 +317,40 @@ describe('ChatSocket', () => {
     last().open();
     vi.advanceTimersByTime(25_000);
     expect(last().sent.filter((s) => s === 'ping')).toHaveLength(1);
+    last().pong();
     vi.advanceTimersByTime(25_000);
     expect(last().sent.filter((s) => s === 'ping')).toHaveLength(2);
+    expect(FakeWS.instances).toHaveLength(1);
+  });
+
+  it('a missed pong drops the socket, reconnects and resends the head with the same id', () => {
+    const { sock, statuses, failed } = setup();
+    last().open();
+    document.dispatchEvent(new Event('visibilitychange')); // pings at once when visible
+    expect(last().sent.filter((s) => s === 'ping')).toHaveLength(1);
+    vi.advanceTimersByTime(1_000);
+    sock.sendChat(chat('m1'));
+    vi.advanceTimersByTime(8_999);
+    expect(statuses.at(-1)).toBe('open');
+    vi.advanceTimersByTime(1); // 10 s without a pong
+    expect(statuses.at(-1)).toBe('closed');
+    vi.advanceTimersByTime(500);
+    expect(FakeWS.instances).toHaveLength(2);
+    last().open();
+    expect(sendIds(last())).toEqual(['m1']);
+    last().receive({ t: 'ack', id: 'm1', seq: 1, createdAt: 1 });
+    expect(sock.pendingIds()).toEqual([]);
+    expect(failed).toEqual([]);
+  });
+
+  it('a pong in time keeps the socket', () => {
+    const { statuses } = setup();
+    last().open();
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(9_000);
+    last().pong();
+    vi.advanceTimersByTime(15_000);
+    expect(statuses).toEqual(['connecting', 'open']);
   });
 
   it('sends presence on visibilitychange and when the room changes', () => {
