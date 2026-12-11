@@ -241,6 +241,8 @@ iPhone / Android / Mac / Windows
 
 **Visual identity:** Jean เป็นคนตัดสิน และต้องเลี่ยง anti-pattern ใน `SecondBrain/wiki/concepts/design-anti-patterns.md` แอปนี้เป็นงานส่วนตัว **ไม่ใช้** Umay+ Design System
 
+**ฟอนต์ — Ekkamai Vibe (Jean เลือก, 2026-12-11):** Thai–Latin sans 5 น้ำหนัก (Thin/Light/Regular/Bold/Heavy) ลิขสิทธิ์ SIL OFL 1.1 ใช้ไฟล์ TTF ตัวเดิมไม่แปลงหรือ subset (อยู่ที่ `public/fonts/ekkamai-vibe/` พร้อม LICENSE) และตั้งเป็น `--font-sans` ของ Tailwind
+
 **UI kit — Liquid Glass UI (Jean เลือก, 2026-12-11)**
 - ที่มา: https://liquidglass.onemorethink.dev/llms.txt
 - **คืออะไร:** ชุด component ของ React ที่วาดกระจกด้วย WebGL2 ติดตั้งแบบ copy-paste ผ่าน shadcn registry (MIT)
