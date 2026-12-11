@@ -2,7 +2,7 @@ import { Ban, BellOff, Copy, MessageCircle, RefreshCw, Undo2, UserMinus, UserPlu
 import { useEffect, useRef } from 'react';
 import type { Peer } from '@/shared/types';
 import { api } from '../api';
-import { apiErrorText, peerDisplayName } from '../copy';
+import { apiErrorText, peerDisplayName, UNBLOCK_NOTE } from '../copy';
 import { copyText } from '../lib/clipboard';
 import { findPerson, firstName, friendActions, requestLooksSent, standingOf, type FriendAction, type Standing } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
@@ -36,7 +36,7 @@ function explanation(standing: Standing, peer: Peer): string | null {
   if (standing === 'friend') {
     return `บล็อกแล้ว ${firstName(peer.profileName)} จะส่งข้อความหรือคำขอเป็นเพื่อนถึงคุณไม่ได้ ห้องแชทเดิมยังเปิดอ่านได้ แต่แก้ไขหรือยกเลิกข้อความในห้องนั้นไม่ได้`;
   }
-  if (standing === 'blocked') return 'ยกเลิกการบล็อกแล้ว ต้องส่งคำขอเป็นเพื่อนใหม่ ถึงจะคุยกันได้อีก';
+  if (standing === 'blocked') return UNBLOCK_NOTE;
   return null;
 }
 

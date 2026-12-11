@@ -133,3 +133,20 @@ export function useConfirm(): (options: ConfirmOptions) => Promise<ConfirmAnswer
   if (!confirm) throw new Error('useConfirm needs <ConfirmProvider> above it.');
   return confirm;
 }
+
+/**
+ * Resolves once no alert dialog is on the page (a closing one included) and the dialog has handed
+ * focus back, so focus can then be moved: while the dialog is open the page behind it is inert and
+ * can't take focus, and a dialog whose opener is gone drops focus to the page as it goes.
+ * Gives up waiting after `timeout` ms.
+ */
+export function whenDialogGone(timeout = 1500): Promise<void> {
+  return new Promise((resolve) => {
+    const until = performance.now() + timeout;
+    const check = () => {
+      if (document.querySelector('[role="alertdialog"]') && performance.now() < until) requestAnimationFrame(check);
+      else requestAnimationFrame(() => resolve());
+    };
+    check();
+  });
+}

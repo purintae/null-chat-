@@ -14,14 +14,19 @@ import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
 import { FriendPage } from './screens/FriendPage';
 import { Friends } from './screens/Friends';
+import { More } from './screens/More';
+import { Admin } from './screens/more/Admin';
+import { Blocked } from './screens/more/Blocked';
+import { Devices } from './screens/more/Devices';
+import { Password } from './screens/more/Password';
+import { Profile } from './screens/more/Profile';
 import { Room } from './screens/Room';
-import { Settings } from './screens/Settings';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
 import { Screen } from './ui/Screen';
 import { TabBar } from './ui/TabBar';
 import { AppToaster, toast } from './ui/toast';
-import { LargeTitleBar, NavBar } from './ui/TopBar';
+import { NavBar } from './ui/TopBar';
 
 /** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
 export function AppShell() {
@@ -123,24 +128,17 @@ function TabRoot({ tab }: { tab: Tab }) {
       return <Friends />;
     case 'activity':
       return <Activity />;
-    // TEMPORARY (R4): the old settings screen until Task 13.
     case 'more':
-      return (
-        <Screen tabBar bar={<LargeTitleBar title="เพิ่มเติม" />}>
-          <div className="px-4 pt-2">
-            <Settings />
-          </div>
-        </Screen>
-      );
+      return <More />;
   }
 }
 
-const MORE_TITLE: Record<MorePage, string> = {
-  profile: 'โปรไฟล์',
-  password: 'รหัสผ่าน',
-  devices: 'อุปกรณ์',
-  blocked: 'บัญชีที่บล็อก',
-  admin: 'admin',
+const MORE_PAGE: Record<MorePage, () => ReactNode> = {
+  profile: () => <Profile />,
+  password: () => <Password />,
+  devices: () => <Devices />,
+  blocked: () => <Blocked />,
+  admin: () => <Admin />,
 };
 
 /** The page on top of the stack. Signed-out routes (/add/, /signin) have none here: the shell leaves them. */
@@ -155,9 +153,9 @@ function Page({ route }: { route: Route }) {
     // The same page from a friends-tab row and from a room's title.
     case 'friend':
       return <FriendPage key={route.userId} userId={route.userId} />;
-    // TEMPORARY (R4): these pages come in Tasks 13 and 14.
     case 'more':
-      return <Placeholder title={MORE_TITLE[route.page]} />;
+      return MORE_PAGE[route.page]();
+    // TEMPORARY (R4): the install guide comes in Task 14.
     case 'install':
       return <Placeholder title="ติดตั้งบนหน้าจอโฮม" />;
     default:
@@ -265,6 +263,7 @@ function useOtherRoomToast() {
 function useLogoutFailedToast() {
   const { logoutFailed, logout } = useSession();
   useEffect(() => {
-    if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { action: { label: 'ลองใหม่', onAction: () => void logout() } });
+    // One toast however often it fails: a retry that fails again updates it in place.
+    if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { id: 'logout-failed', action: { label: 'ลองใหม่', onAction: () => void logout() } });
   }, [logoutFailed, logout]);
 }

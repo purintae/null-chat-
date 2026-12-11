@@ -1,21 +1,17 @@
-import { Check, Copy, Share } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { isUsernameFormat, usernameFromInput } from '@/shared/names';
 import { api } from '../api';
+import { MyLink, SECTION_TITLE } from '../components/MyLink';
 import { apiErrorText } from '../copy';
-import { copyText } from '../lib/clipboard';
 import { requestLooksSent, sortPeople } from '../lib/friends';
-import { shareMyLink } from '../lib/share';
 import { useNav } from '../nav/NavProvider';
-import { useSession } from '../session';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { ListRow } from '../ui/ListRow';
-import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
 import { TextField } from '../ui/TextField';
-import { toast } from '../ui/toast';
 import { NavBar } from '../ui/TopBar';
 
 /**
@@ -27,7 +23,6 @@ const FORMAT_ERROR = (
     ใส่ username เต็ม ๆ หรือวางลิงก์ของเพื่อน เช่น <span className="whitespace-nowrap">jean-k3x9pq</span>
   </>
 );
-const SECTION_TITLE = 'text-caption font-bold text-sub';
 
 /**
  * "เพิ่มเพื่อน", `/friends/add` (spec 6.3, Figma 06), from the friends tab's + and the empty
@@ -37,7 +32,6 @@ const SECTION_TITLE = 'text-caption font-bold text-sub';
  */
 export function AddFriend() {
   const nav = useNav();
-  const { me } = useSession();
   const { lists, reload } = useFriendLists();
   const [input, setInput] = useState('');
   const [error, setError] = useState<ReactNode>(null);
@@ -45,16 +39,6 @@ export function AddFriend() {
   const busy = useRef(false);
 
   const outgoing = useMemo(() => sortPeople(lists?.outgoing ?? []), [lists]);
-
-  async function share() {
-    // 'failed' is also a cancelled share sheet: stay quiet then.
-    if ((await shareMyLink(me.username, location.origin, navigator)) === 'copied') toast('คัดลอกแล้ว');
-  }
-
-  async function copyLink() {
-    // The username is on screen and can be selected by hand if the browser refuses.
-    toast((await copyText(`${location.origin}/add/${me.username}`)) ? 'คัดลอกแล้ว' : 'คัดลอกไม่ได้ กดค้างที่ username เพื่อคัดลอกเอง');
-  }
 
   async function send() {
     if (busy.current) return;
@@ -92,19 +76,7 @@ export function AddFriend() {
 
   return (
     <Screen bar={<NavBar onBack={nav.back} title="เพิ่มเพื่อน" />}>
-      <section aria-labelledby="my-link" className="px-[16px] pt-[16px] pb-[8px]">
-        <h2 id="my-link" className={SECTION_TITLE}>
-          ลิงก์ของฉัน
-        </h2>
-        <p className="mt-[8px] text-title-lg font-bold text-ink select-text [overflow-wrap:anywhere]">{me.username}</p>
-        <p className="mt-[8px] text-caption text-sub">
-          <Phrases text="ส่ง username หรือลิงก์นี้ให้เพื่อน เพื่อนวางในแอปได้ทั้งสองแบบ" />
-        </p>
-        <div className="mt-[12px] flex flex-wrap gap-[8px]">
-          <Button icon={Share} label="แชร์ลิงก์" onClick={share} />
-          <Button kind="secondary" icon={Copy} label="คัดลอก" onClick={copyLink} />
-        </div>
-      </section>
+      <MyLink />
 
       <hr className="mx-[16px] mt-[12px] border-line" />
 
