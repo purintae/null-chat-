@@ -80,6 +80,79 @@ describe('activity log', () => {
     expect((await activity(a)).items).toHaveLength(0);
   });
 
+  it('blocking a requester who had already blocked me reads as blocked too (no tell)', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(a, b);
+    // Alice blocks Bob after asking: her open request leaves Bob's list (it could be anything).
+    expect((await post(`/api/friends/${b.user.id}/block`, {}, a.cookie)).status).toBe(200);
+    expect((await activity(b)).items).toHaveLength(0);
+    // Bob blocks Alice (from her page): her block stands, and his row reads exactly as after any block.
+    expect((await post(`/api/friends/${a.user.id}/block`, {}, b.cookie)).status).toBe(200);
+    expect((await activity(b)).items[0]).toMatchObject({ kind: 'friend.request', resolution: 'blocked' });
+    const rel = await env.DB.prepare('SELECT blocked_by FROM relationships WHERE status = ?').bind('blocked').all<{ blocked_by: string }>();
+    expect(rel.results.map((r) => r.blocked_by)).toContain(a.user.id);
+  });
+
+  it('an open request from someone who then blocked me is gone, and not counted as new', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(b, a);
+    expect((await activity(a)).items).toHaveLength(1);
+    expect((await post(`/api/friends/${a.user.id}/block`, {}, b.cookie)).status).toBe(200);
+
+    const page = await activity(a);
+    expect(page.items.some((i) => i.kind === 'friend.request' && i.actor?.userId === b.user.id)).toBe(false);
+    expect(page.unseen).toBe(0);
+  });
+
+  it('an open request from a deleted account is dropped', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const admin = await signup('Admin');
+    await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(admin.user.id).run();
+    await requestFriend(b, a);
+    expect((await del(`/api/admin/users/${b.user.id}`, admin.cookie)).status).toBe(204);
+
+    const page = await activity(a);
+    expect(page.items).toHaveLength(0);
+    expect(page.unseen).toBe(0);
+  });
+
+  it('an answered request stays as history after the requester blocks me', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(b, a);
+    expect((await post(`/api/friends/${b.user.id}/decline`, {}, a.cookie)).status).toBe(200);
+    expect((await post(`/api/friends/${a.user.id}/block`, {}, b.cookie)).status).toBe(200);
+
+    const items = (await activity(a)).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: 'friend.request', resolution: 'declined', actor: { userId: b.user.id } });
+  });
+
+  it('pages full and exactly once when hidden requests sit between the rows', async () => {
+    const a = await signup('Alice');
+    // Open requests from nobody who still asks (no pending relationship): never shown.
+    for (let i = 0; i < 6; i++) {
+      await hub(a).activityAdd({ kind: 'friend.request', actorUserId: `ghost-${i}`, refId: `ghost-${i}`, createdAt: 2000 + i * 2 });
+      await hub(a).activityAdd({ kind: 'login.new', actorUserId: null, refId: `s${i}`, createdAt: 2001 + i * 2 });
+    }
+    const seen: string[] = [];
+    let q = '?limit=2';
+    for (let guard = 0; guard < 10; guard++) {
+      const p = await activity(a, q);
+      // Never a short page while more remain, so the client's cursor (its last item) always moves on.
+      if (p.hasMore) expect(p.items).toHaveLength(2);
+      seen.push(...p.items.map((i) => i.refId!));
+      if (!p.hasMore) break;
+      const last = p.items[p.items.length - 1]!;
+      q = `?limit=2&before=${last.createdAt}&beforeId=${last.id}`;
+    }
+    expect(seen).toEqual(['s5', 's4', 's3', 's2', 's1', 's0']);
+    expect((await activity(a)).unseen).toBe(6);
+  });
+
   it('a login request carries device and expiry, resolves on decision, and reads as expired after its time', async () => {
     const a = await signup('Alice');
     const sock = await openSocket(a.cookie);
@@ -172,11 +245,14 @@ describe('activity log', () => {
     const admin = await signup('Admin');
     await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(admin.user.id).run();
     await requestFriend(a, b);
+    await accept(b, a);
 
-    expect((await del(`/api/admin/users/${a.user.id}`, admin.cookie)).status).toBe(204);
-    const page = await activity(b);
+    // Alice keeps "Bob accepted" (history) after Bob's account is deleted.
+    expect((await del(`/api/admin/users/${b.user.id}`, admin.cookie)).status).toBe(204);
+    const page = await activity(a);
     expect(page.items).toHaveLength(1);
-    expect(page.items[0]!.actor).toEqual({ userId: a.user.id, username: '', profileName: '', isFriend: false });
+    expect(page.items[0]).toMatchObject({ kind: 'friend.accepted' });
+    expect(page.items[0]!.actor).toEqual({ userId: b.user.id, username: '', profileName: '', isFriend: false });
   });
 
   it('a request pending from before the log shows up once, however often it is loaded', async () => {

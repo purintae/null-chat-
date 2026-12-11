@@ -10,6 +10,11 @@ export interface Nav {
   tab: Tab;
   /** Stacked pages over the tab root (the tab bar shows only at 0). */
   depth: number;
+  /**
+   * The screen under the top page (another page or the tab root), null on a tab root. Lets a page
+   * go back to a screen instead of stacking it again (the friend page's "แชท" from that room).
+   */
+  below: Route | null;
   push(r: Route): void;
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
@@ -19,6 +24,11 @@ export interface Nav {
    * A tab route on a lone page over the chats root swaps that page for the tab's root.
    */
   replace(r: Route): void;
+  /**
+   * Starts over on r, as if the app had been opened at its URL (after signing in or out): the
+   * whole stack goes, and so do its history entries, so back never returns to a screen of before.
+   */
+  reset(r: Route): void;
 }
 
 const NavContext = createContext<Nav | null>(null);
@@ -60,8 +70,8 @@ function animate(dir: NavDir, update: () => void) {
  * Tab + stack navigator on the History API (spec 5.3). Its own NavState is the source of truth
  * and is mirrored into history. back() only calls history.back(): system back, the in-page back
  * button and the iOS edge swipe all arrive as popstate and share one path.
- * back() and the switch to chats are ignored while a traversal is pending, and back() does
- * nothing on the chats root, so a double tap can never leave the app.
+ * back(), push() and switchTab() are ignored while a traversal is pending, and back() does
+ * nothing on the chats root, so a double tap can never leave the app and no tap is lost under a back.
  * `initial` is read once, at mount.
  */
 export function NavProvider({ initial, children }: { initial: Route; children: ReactNode }) {
@@ -98,7 +108,7 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     const back = () => {
       if (!model.back(cur.current).exit) traverseBack();
     };
-    const switchTab = (t: Tab) => {
+    const toTab = (t: Tab) => {
       const s = cur.current;
       const next = model.switchTab(s, t);
       if (next === s) return;
@@ -107,21 +117,64 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       if (op === 'back') traverseBack();
       else go(next, op);
     };
-    const push = (r: Route) => (r.name === 'tab' ? switchTab(r.tab) : go(model.push(cur.current, r), 'push'));
+    const open = (r: Route) => (r.name === 'tab' ? toTab(r.tab) : go(model.push(cur.current, r), 'push'));
+    // A tap while a traversal is in flight is ignored, as a back tap is: its entry would be written
+    // under the traversal, whose popstate then undoes it (the tap lost, or a page left half-closed).
+    const switchTab = (t: Tab) => {
+      if (pending === undefined) toTab(t);
+    };
+    const push = (r: Route) => {
+      if (pending === undefined) open(r);
+    };
     const replace = (r: Route) => {
       const s = cur.current;
       // On a tab root a tab route is a tab switch (its own history rule) and a page opens like push.
-      if (!s.stack.length) return push(r);
+      // (Code calls replace, not a tap: it is not held back.)
+      if (!s.stack.length) return open(r);
       // Over a stack the top entry is swapped in place: the new state has the same history index.
       go(model.replace(s, r), 'replace');
+    };
+    // History shows exactly this state: the chats base, then one entry per screen above it.
+    const rewrite = (s: NavState) => {
+      const seed = model.seedOf(s);
+      history.replaceState(entry(0), '', seed[0]);
+      seed.slice(1).forEach((path, i) => history.pushState(entry(i + 1), '', path));
+    };
+    // A reset's walk back to the base, still in flight: its popstate rewrites history, nothing more.
+    let resetting = false;
+    const reset = (r: Route) => {
+      const s = cur.current;
+      const next = model.fromRoute(r).state;
+      if (model.seedOf(next).join('\n') === model.seedOf(s).join('\n')) return;
+      // The new screen shows at once (no slide: it is a new start, not a step), and the entries
+      // over the base go: walking back first means none of them is left under the new state.
+      // Back taps in the meantime are ignored, as during any traversal.
+      commit(next, false);
+      const above = model.historyIndex(s);
+      if (above === 0) return rewrite(next);
+      clearTimeout(pending);
+      // The same fallback as a back tap's: if the walk's popstate never comes, the next one (the
+      // person's own back) is not taken for it and swallowed.
+      pending = setTimeout(() => {
+        pending = undefined;
+        resetting = false;
+      }, TRAVERSAL_TIMEOUT_MS);
+      resetting = true;
+      history.go(-above);
     };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);
       pending = undefined;
+      if (resetting) {
+        resetting = false;
+        // Whatever is current now: a child may already have navigated from the reset state.
+        rewrite(cur.current);
+        return;
+      }
       // The browser already animated an edge swipe; a view transition on top would play twice.
       commit(model.afterPop(cur.current, entryIndex(e.state), location.pathname), !e.hasUAVisualTransition);
     };
-    return { push, replace, switchTab, back, onPop };
+    return { push, replace, switchTab, back, reset, onPop };
   }, []);
 
   // A layout effect: it runs before any child's useEffect, so a child that navigates as it mounts
@@ -149,10 +202,12 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       route: model.top(state),
       tab: state.tab,
       depth: state.stack.length,
+      below: model.below(state),
       push: api.push,
       back: api.back,
       switchTab: api.switchTab,
       replace: api.replace,
+      reset: api.reset,
     }),
     [state, api],
   );

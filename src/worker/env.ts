@@ -3,6 +3,8 @@ import type { ChatRoom } from './do/chatroom';
 import type { UserHub } from './do/userhub';
 
 export interface Env {
+  /** The static assets (the client build); index.html for any other path (SPA fallback). */
+  ASSETS: Fetcher;
   DB: D1Database;
   USER_HUB: DurableObjectNamespace<UserHub>;
   CHAT_ROOM: DurableObjectNamespace<ChatRoom>;

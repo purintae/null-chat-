@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from 'react';
 
 /**
- * Room under the content for the floating tab bar: its 64 px (8 + 48 capsule + 8) and the safe area,
- * plus the scroll edge's 28 px fade, so the last row can scroll clear of both.
+ * Room under the content for the floating tab bar (ui/TabBar.tsx) and the safe area, plus the scroll
+ * edge's 28 px fade, so the last row can scroll clear of both. The bar is 3.5rem (its top padding,
+ * the capsule's padding and its 2.5rem tabs) + 10 px (8 px under it, the capsule's 2 px border); in
+ * rem, it grows with the iOS text size, so this room grows with it.
  */
-const OVER_TAB_BAR = 'pb-[calc(env(safe-area-inset-bottom)_+_92px)]';
+const OVER_TAB_BAR = 'pb-[calc(env(safe-area-inset-bottom)_+_3.5rem_+_38px)]';
 const PLAIN_END = 'pb-[calc(env(safe-area-inset-bottom)_+_24px)]';
 
 /**

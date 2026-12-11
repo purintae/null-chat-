@@ -1,4 +1,5 @@
 import { createMiddleware } from 'hono/factory';
+import { deviceLabelFromUa } from '../../shared/device';
 import type { Me } from '../../shared/types';
 import type { AppEnv, Env } from '../env';
 
@@ -130,22 +131,7 @@ async function twice(fn: () => Promise<void>, label: string): Promise<void> {
   }
 }
 
-/** Short device name from a User-Agent, e.g. "iPhone · Safari". */
+/** Short device name from the request's User-Agent, e.g. "iPhone · Safari". */
 export function deviceLabel(req: Request): string {
-  const ua = req.headers.get('User-Agent') ?? '';
-  let os = 'Unknown device';
-  if (/iPhone/.test(ua)) os = 'iPhone';
-  else if (/iPad/.test(ua)) os = 'iPad';
-  else if (/Android/.test(ua)) os = 'Android';
-  else if (/Windows/.test(ua)) os = 'Windows';
-  else if (/Mac OS X|Macintosh/.test(ua)) os = 'Mac';
-  else if (/Linux/.test(ua)) os = 'Linux';
-
-  let browser = '';
-  if (/Edg\//.test(ua)) browser = 'Edge';
-  else if (/Firefox\/|FxiOS/.test(ua)) browser = 'Firefox';
-  else if (/Chrome\/|CriOS/.test(ua)) browser = 'Chrome';
-  else if (/Safari\//.test(ua)) browser = 'Safari';
-
-  return browser ? `${os} · ${browser}` : os;
+  return deviceLabelFromUa(req.headers.get('User-Agent') ?? '');
 }

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
+import { serveBuildAsset } from './assets';
 import { checkOrigin } from './auth/origin';
-import type { AppEnv } from './env';
+import type { AppEnv, Env } from './env';
 import { activityRoutes } from './http/activity';
 import { adminRoutes } from './http/admin';
 import { authRoutes } from './http/auth';
@@ -26,4 +27,10 @@ app.route('/', friendRoutes);
 app.route('/', roomRoutes);
 app.route('/', activityRoutes);
 
-export default app;
+/** `/api/*` is the API; `/assets/*` (also worker-first) is the build's files, 404 when missing. */
+export default {
+  fetch(req, env, ctx) {
+    if (new URL(req.url).pathname.startsWith('/assets/')) return serveBuildAsset(req, env.ASSETS);
+    return app.fetch(req, env, ctx);
+  },
+} satisfies ExportedHandler<Env>;

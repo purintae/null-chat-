@@ -1,115 +1,118 @@
-import { useState, type FormEvent } from 'react';
-import { Copy } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
 import { validateProfileName } from '@/shared/names';
 import type { Me } from '@/shared/types';
-import { api } from '../api';
-import { apiErrorText, nameErrorText } from '../copy';
+import { api, ApiError } from '../api';
+import { nameErrorText } from '../copy';
+import { usernamePreview } from '../lib/format';
+import { AuthScreen } from '../ui/AuthScreen';
+import { Button } from '../ui/Button';
+import { Phrases } from '../ui/Phrases';
+import { TextField } from '../ui/TextField';
+import { failedToast, toast } from '../ui/toast';
 
-interface Props {
-  onSignedIn(me: Me): void;
-  onHaveAccount(): void;
-}
+const NAME_HINT = 'ใช้ตัวอักษรภาษาอังกฤษ เพื่อนจะเห็นชื่อนี้';
+/** Under "ใช้ได้เฉพาะตัวอักษรภาษาอังกฤษ" (D3): only the name is English-only. */
+const THAI_STILL_OK = 'ข้อความแชทยังพิมพ์ภาษาไทยได้ตามปกติ';
+/** The toast of a failed sign-up: one at a time, gone on success or once the name changes. */
+const FAILED = 'signup-failed';
 
-export function Start({ onSignedIn, onHaveAccount }: Props) {
+/**
+ * Sign-up (spec 6.1 step 2, Figma D2/D3): the temporary wordmark, the profile name checked as it is
+ * typed (spec v1 7.1) with the username it will give, "สมัคร" (disabled until the name passes) and
+ * "มีบัญชีอยู่แล้ว". Opened from a friend's `/add/` link, it says the request will go out by itself.
+ * A failed sign-up is a toast with a retry (spec 12); only the name's own error sits by the field.
+ */
+export function Start({ addUsername, onSignedUp, onHaveAccount }: { addUsername: string | null; onSignedUp(me: Me): void; onHaveAccount(): void }) {
   const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [created, setCreated] = useState<Me | null>(null);
-
-  if (created) return <Created me={created} onContinue={() => onSignedIn(created)} />;
+  const [serverNameError, setServerNameError] = useState(false);
+  const busy = useRef(false);
 
   const check = validateProfileName(name);
-  const nameError = name.length > 0 && !check.ok ? nameErrorText[check.error] : null;
+  const error = name.length > 0 && !check.ok ? check.error : serverNameError ? 'not_english' : null;
+  const preview = usernamePreview(name);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    if (!check.ok || busy) return;
-    setBusy(true);
-    setServerError(null);
+  async function signUp() {
+    if (!check.ok || busy.current) return;
+    busy.current = true;
     try {
       const { user } = await api.signup(check.value);
-      setCreated(user);
+      toast.dismiss(FAILED);
+      onSignedUp(user);
     } catch (err) {
-      setServerError(apiErrorText(err, { not_english: nameErrorText.not_english }));
+      // The server checks the name with the same rules; a refusal there shows by the field too.
+      if (err instanceof ApiError && err.error === 'not_english') setServerNameError(true);
+      else failedToast(err, FAILED, () => void signUp());
     } finally {
-      setBusy(false);
+      busy.current = false;
     }
   }
 
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    void signUp();
+  }
+
   return (
-    <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 p-6">
-      <h1 className="text-2xl font-semibold">Null[Chat]</h1>
-      <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
-        <label htmlFor="profile-name" className="text-sm font-medium">
-          ชื่อโปรไฟล์
-        </label>
-        <input
+    <AuthScreen
+      footer={
+        <>
+          <Button
+            type="submit"
+            form="signup"
+            full
+            label="สมัคร"
+            disabled={!check.ok}
+            // A press also submits the form; handled here so the button holds its pending look.
+            onClick={(event) => {
+              event.preventDefault();
+              return signUp();
+            }}
+          />
+          <div className="mt-[8px]">
+            <Button kind="ghost" full label="มีบัญชีอยู่แล้ว" onClick={onHaveAccount} />
+          </div>
+        </>
+      }
+    >
+      <h1 className="text-title-xl font-bold text-ink">Null[Chat]</h1>
+      <form id="signup" onSubmit={onSubmit} noValidate className="mt-[32px]">
+        <TextField
           id="profile-name"
+          label="ชื่อโปรไฟล์"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(v) => {
+            setName(v);
+            setServerNameError(false);
+            // Its "ลองใหม่" would sign up the name as it was (and a username is for good).
+            toast.dismiss(FAILED);
+          }}
+          error={error && nameErrorText[error]}
+          hint={
+            error === 'not_english' ? (
+              THAI_STILL_OK
+            ) : (
+              <>
+                <span className="block">{NAME_HINT}</span>
+                {preview && (
+                  <span className="mt-[8px] block">
+                    username ของคุณ: <b className="font-bold text-ink">{preview}</b> (ระบบเติม 6 ตัวท้ายให้)
+                  </span>
+                )}
+              </>
+            )
+          }
           autoComplete="off"
           autoCapitalize="words"
-          aria-invalid={nameError !== null}
-          aria-describedby="profile-name-error"
-          className="rounded-md border border-neutral-300 px-3 py-2 text-base"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
         />
-        <p id="profile-name-error" role="alert" className="min-h-5 text-sm text-red-600">
-          {nameError ?? serverError}
-        </p>
-        <button
-          type="submit"
-          disabled={!check.ok || busy}
-          className="rounded-md bg-black px-4 py-2 text-white disabled:opacity-40"
-        >
-          สมัคร
-        </button>
       </form>
-      <button type="button" onClick={onHaveAccount} className="self-start text-sm underline">
-        มีบัญชีอยู่แล้ว
-      </button>
-    </main>
-  );
-}
-
-function Created({ me, onContinue }: { me: Me; onContinue(): void }) {
-  const [note, setNote] = useState<string | null>(null);
-
-  async function copy() {
-    try {
-      if (!navigator.clipboard) throw new Error('no clipboard');
-      await navigator.clipboard.writeText(me.username);
-      setNote('คัดลอกแล้ว');
-    } catch {
-      setNote('คัดลอกไม่ได้ กดค้างที่ username เพื่อคัดลอกเอง');
-    }
-  }
-
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 p-6">
-      <p
-        data-testid="new-username"
-        className="select-all break-all text-4xl font-bold"
-      >
-        {me.username}
-      </p>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={copy}
-          aria-label="คัดลอก username"
-          className="rounded-md border border-neutral-300 p-2"
-        >
-          <Copy size={18} aria-hidden="true" />
-        </button>
-        <span role="status" className="text-sm text-neutral-600">
-          {note}
-        </span>
-      </div>
-      <p>ต้องใช้ username นี้ตอนเข้าจากเครื่องอื่น</p>
-      <p>ตั้งรหัสผ่านไว้ เผื่อเครื่องหายจะได้กลับเข้ามาได้</p>
-      <button type="button" onClick={onContinue} className="rounded-md bg-black px-4 py-2 text-white">
-        เข้าใช้งาน
-      </button>
-    </main>
+      {addUsername && (
+        <p className="mt-[16px] text-secondary text-sub">
+          <Phrases text="สมัครเสร็จแล้ว ระบบจะส่งคำขอเป็นเพื่อนถึง" /> <span className="whitespace-nowrap text-ink">{addUsername}</span> ให้เอง
+        </p>
+      )}
+    </AuthScreen>
   );
 }

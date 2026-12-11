@@ -1,31 +1,43 @@
-import { Bell } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityProvider, useActivity } from './activity';
 import { api } from './api';
 import { FriendPicker } from './components/FriendPicker';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
+import { peerDisplayName } from './copy';
+import { sendAddLinkRequest } from './lib/friends';
+import { otherRoomToast } from './lib/otherRoomToast';
+import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
 import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
 import { RoomsProvider, useRooms } from './rooms';
+import { Activity } from './screens/Activity';
+import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
+import { FriendPage } from './screens/FriendPage';
 import { Friends } from './screens/Friends';
+import { Install } from './screens/Install';
+import { More } from './screens/More';
+import { Admin } from './screens/more/Admin';
+import { Blocked } from './screens/more/Blocked';
+import { Devices } from './screens/more/Devices';
+import { Password } from './screens/more/Password';
+import { Profile } from './screens/more/Profile';
 import { Room } from './screens/Room';
-import { Settings } from './screens/Settings';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
-import { EmptyState } from './ui/EmptyState';
-import { Screen } from './ui/Screen';
 import { TabBar } from './ui/TabBar';
-import { AppToaster, toast } from './ui/toast';
-import { LargeTitleBar, NavBar } from './ui/TopBar';
+import { AppToaster, failedToast, toast } from './ui/toast';
 
 /** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
 export function AppShell() {
   return (
     <RoomsProvider>
-      <ConfirmProvider>
-        <Shell />
-        <AppToaster />
-      </ConfirmProvider>
+      <ActivityProvider>
+        <ConfirmProvider>
+          <Shell />
+          <AppToaster />
+        </ConfirmProvider>
+      </ActivityProvider>
     </RoomsProvider>
   );
 }
@@ -44,8 +56,10 @@ const TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
 function Shell() {
   const nav = useNav();
   const { totalUnread } = useRooms();
+  const { unseen } = useActivity();
   usePendingAdd();
   useLogoutFailedToast();
+  useOtherRoomToast();
 
   // A root mounts the first time its tab opens (as the old tabs did), then stays.
   const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([nav.tab]));
@@ -96,8 +110,9 @@ function Shell() {
       )}
       {nav.depth === 0 && (
         <div className="absolute inset-x-0 bottom-0 z-20">
-          {/* The activity count arrives with the activity tab (Task 12). */}
-          <TabBar tab={nav.tab} onChange={nav.switchTab} badges={{ chats: totalUnread, activity: 0 }} />
+          {/* On its own tab the activity list is on screen and marks itself seen: no count there
+              (it would flash between an item arriving and the seen mark). */}
+          <TabBar tab={nav.tab} onChange={nav.switchTab} badges={{ chats: totalUnread, activity: nav.tab === 'activity' ? 0 : unseen }} />
         </div>
       )}
       <LoginApprovalDialog />
@@ -106,96 +121,61 @@ function Shell() {
 }
 
 function TabRoot({ tab }: { tab: Tab }) {
-  const nav = useNav();
   switch (tab) {
     case 'chats':
       return <Chats />;
-    // TEMPORARY (R4): the old friends screen until Task 11.
     case 'friends':
-      return (
-        <Screen tabBar bar={<LargeTitleBar title="เพื่อน" />}>
-          <div className="px-4 pt-2">
-            <Friends onOpenRoom={(roomId) => nav.push({ name: 'room', roomId })} addedNotice={false} />
-          </div>
-        </Screen>
-      );
-    // TEMPORARY (R4): the activity list comes in Task 12.
+      return <Friends />;
     case 'activity':
-      return (
-        <Screen tabBar bar={<LargeTitleBar title="การแจ้งเตือน" />}>
-          <div className="pt-[12dvh]">
-            <EmptyState icon={Bell} title="ยังไม่มีการแจ้งเตือน" body="คำขอเป็นเพื่อน และการเข้าบัญชีจากเครื่องอื่น จะขึ้นที่นี่" />
-          </div>
-        </Screen>
-      );
-    // TEMPORARY (R4): the old settings screen until Task 13.
+      return <Activity />;
     case 'more':
-      return (
-        <Screen tabBar bar={<LargeTitleBar title="เพิ่มเติม" />}>
-          <div className="px-4 pt-2">
-            <Settings />
-          </div>
-        </Screen>
-      );
+      return <More />;
   }
 }
 
-const MORE_TITLE: Record<MorePage, string> = {
-  profile: 'โปรไฟล์',
-  password: 'รหัสผ่าน',
-  devices: 'อุปกรณ์',
-  blocked: 'บัญชีที่บล็อก',
-  admin: 'admin',
+const MORE_PAGE: Record<MorePage, () => ReactNode> = {
+  profile: () => <Profile />,
+  password: () => <Password />,
+  devices: () => <Devices />,
+  blocked: () => <Blocked />,
+  admin: () => <Admin />,
 };
 
 /** The page on top of the stack. Signed-out routes (/add/, /signin) have none here: the shell leaves them. */
 function Page({ route }: { route: Route }) {
-  const nav = useNav();
   switch (route.name) {
     case 'room':
-      // TEMPORARY: the old room until Task 9 rewrites it; only its back is the navigator's.
-      return (
-        <div className="flex h-full flex-col px-4 pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[calc(env(safe-area-inset-bottom)_+_8px)]">
-          <Room key={route.roomId} roomId={route.roomId} onBack={nav.back} />
-        </div>
-      );
+      return <Room key={route.roomId} roomId={route.roomId} />;
     case 'newChat':
       return <FriendPicker />;
-    // TEMPORARY (R4): the old friends screen, which holds the add form, until Task 11.
     case 'addFriend':
-      return (
-        <Screen bar={<NavBar onBack={nav.back} title="เพิ่มเพื่อน" />}>
-          <div className="px-4 pt-2">
-            <Friends onOpenRoom={(roomId) => nav.push({ name: 'room', roomId })} addedNotice={false} />
-          </div>
-        </Screen>
-      );
-    // TEMPORARY (R4): these pages come in Tasks 11, 13 and 14.
+      return <AddFriend />;
+    // The same page from a friends-tab row and from a room's title.
     case 'friend':
-      return <Placeholder title="หน้าของเพื่อน" />;
+      return <FriendPage key={route.userId} userId={route.userId} />;
     case 'more':
-      return <Placeholder title={MORE_TITLE[route.page]} />;
+      return MORE_PAGE[route.page]();
+    // From เพิ่มเติม: the guide as a page, without "ใช้ใน Safari ต่อ" (spec 6.1, 14).
     case 'install':
-      return <Placeholder title="ติดตั้งบนหน้าจอโฮม" />;
+      return <InstallPage />;
     default:
       return null;
   }
 }
 
-function Placeholder({ title }: { title: ReactNode }) {
+function InstallPage() {
   const nav = useNav();
-  return (
-    <Screen bar={<NavBar onBack={nav.back} title={title} />}>
-      <p className="px-8 py-12 text-center text-secondary text-sub">หน้านี้ยังไม่พร้อม</p>
-    </Screen>
-  );
+  return <Install reader="signedIn" onBack={nav.back} />;
 }
+
+const ADD_LINK_TOAST = 'add-link';
 
 /**
  * A `/add/:username` link (spec 6.3): the friends tab replaces the link's page at once, so no
  * stale /add/ URL is left behind. A user who was already signed in confirms first (false or a
- * dismissed dialog sends nothing); one who signed up from the link sends at once. Either way the
- * answer is the same "ส่งคำขอแล้ว", so nobody can probe which usernames exist.
+ * dismissed dialog sends nothing); one who signed up from the link sends at once. Any answer from
+ * the server reads the same "ส่งคำขอแล้ว", so nobody can probe which usernames exist; only a request
+ * that got no answer (offline, a server error, rate limited) says so, with ลองใหม่.
  * A signed-out screen's URL while signed in (/signin, a stale /add/) goes back to the chats list.
  */
 function usePendingAdd() {
@@ -217,12 +197,11 @@ function usePendingAdd() {
           return;
         }
       }
-      try {
-        await api.requestFriend(username);
-      } catch {
-        /* the same answer either way */
-      }
-      toast('ส่งคำขอแล้ว');
+      // The retry keeps the username; one toast for the link, updated in place by a retry.
+      await sendAddLinkRequest(() => api.requestFriend(username), {
+        sent: () => toast('ส่งคำขอแล้ว', { id: ADD_LINK_TOAST }),
+        failed: (err, retry) => failedToast(err, ADD_LINK_TOAST, () => void retry()),
+      });
       clearPendingAdd();
     })();
   }, [pendingAdd, clearPendingAdd, confirm, replace]);
@@ -234,10 +213,55 @@ function usePendingAdd() {
   }, [routeName, pendingAdd, back]);
 }
 
+/**
+ * A new message in another room (spec 7.2): a toast at the top with the sender's name, one line of
+ * the message and "เปิด", which opens that room (the toast itself is not the button: a press on the
+ * kit's pile opens the list). `otherRoomToast` decides when; one toast per room, updated in place
+ * while it shows.
+ */
+function useOtherRoomToast() {
+  const nav = useNav();
+  const { me, subscribe } = useSession();
+  const { rooms } = useRooms();
+  const latest = useRef({ nav, rooms });
+  useEffect(() => {
+    latest.current = { nav, rooms };
+  });
+
+  const meId = me.id;
+  useEffect(
+    () =>
+      subscribe((m) => {
+        if (m.t !== 'events') return;
+        const { nav, rooms } = latest.current;
+        const room = rooms?.find((r) => r.id === m.roomId);
+        const message = otherRoomToast({
+          events: m.events,
+          roomId: m.roomId,
+          meId,
+          openRoomId: nav.route.name === 'room' ? nav.route.roomId : null,
+          chatsRootShowing: nav.depth === 0 && nav.tab === 'chats',
+          room,
+          visible: document.visibilityState === 'visible',
+        });
+        if (!message || !room?.peer) return;
+        const roomId = m.roomId;
+        toast(peerDisplayName(room.peer), {
+          id: `room:${roomId}`,
+          // One line (spec 7.2), cut where the toast ends, not at a character count.
+          description: <span className="line-clamp-1 [overflow-wrap:anywhere]">{short(message.text, 120)}</span>,
+          action: { label: 'เปิด', onAction: () => latest.current.nav.push({ name: 'room', roomId }) },
+        });
+      }),
+    [subscribe, meId],
+  );
+}
+
 /** Spec 12: a failed sign-out is a toast with a retry (it used to be a strip under the old header). */
 function useLogoutFailedToast() {
   const { logoutFailed, logout } = useSession();
   useEffect(() => {
-    if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { action: { label: 'ลองใหม่', onAction: () => void logout() } });
+    // One toast however often it fails: a retry that fails again updates it in place.
+    if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { id: 'logout-failed', action: { label: 'ลองใหม่', onAction: () => void logout() } });
   }, [logoutFailed, logout]);
 }

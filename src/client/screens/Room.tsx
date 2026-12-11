@@ -1,55 +1,87 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, X } from 'lucide-react';
-import { NUDGE_TEXT, peerDisplayName } from '../copy';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
-import { MessageItem } from '../components/MessageItem';
-import { messageStatus, peerCursors } from '../lib/messageStatus';
+import { useConnectionNotice } from '../components/ConnectionNotice';
+import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
+import { usePasswordNudge } from '../components/room/PasswordNudge';
+import { useComposerTarget } from '../components/room/useComposerTarget';
+import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
+import { Timeline } from '../components/room/Timeline';
+import { useMessageMenu } from '../components/room/useMessageMenu';
+import { peerDisplayName } from '../copy';
+import { lastStatusId, peerCursors } from '../lib/messageStatus';
+import { composerSlot, isNearBottom, short, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
+import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
+import type { LocalMessage } from '../store';
 import { useSession } from '../session';
+import { Button } from '../ui/Button';
+import { toast } from '../ui/toast';
+import { NavBar, useBarChrome } from '../ui/TopBar';
 
-const NUDGE_KEY = 'nc.passwordNudgeDismissed';
+const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
+const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 
-function nudgeDismissed(): boolean {
-  try {
-    return localStorage.getItem(NUDGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+/**
+ * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
+ * keyboard and iOS's pan, plus room for the scroll edges' fade, so the first and last messages
+ * scroll fully clear of the glass. Scroll padding keeps focused messages out from under the bars.
+ */
+const LIST_SPACE: CSSProperties = {
+  paddingTop: 'calc(var(--bar-top, 0px) + var(--vv-top, 0px) + 8px)',
+  paddingBottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 30px)',
+  scrollPaddingTop: 'calc(var(--bar-top, 0px) + var(--vv-top, 0px))',
+  scrollPaddingBottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px))',
+};
 
-function short(text: string | null, n = 60): string {
-  const t = (text ?? '').replace(/\s+/g, ' ');
-  return t.length > n ? `${t.slice(0, n)}…` : t;
-}
-
-export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
+/**
+ * A chat room (spec 7.2, Figma 02, D11, D12, D17–D19). The message list is the page's only scroll
+ * layer; the header and the composer float over it (glass passed, R15: each on an iOS 26 scroll
+ * edge) and follow the keyboard through CSS variables (components/room/layout.ts).
+ */
+export function Room({ roomId }: { roomId: string }) {
+  const nav = useNav();
   const { me } = useSession();
-  const { rooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
+  const { rooms, roomsError, refreshRooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
     useRooms();
+  const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
+  const bottomChrome = useBarChrome('bottom');
 
   const state = states[roomId];
   const roomMeta = meta[roomId];
   const summary = rooms?.find((r) => r.id === roomId);
   const peer = summary?.peer ?? null;
-  const ready = roomMeta?.status === 'ready' && state !== undefined;
   const peerName = peer ? peerDisplayName(peer) : '';
-  // Edit/unsend stay disallowed once the room is closed (block/unfriend), so their actions hide.
-  const canChange = summary?.canSend === true;
+  const ready = roomMeta?.status === 'ready' && state !== undefined;
+  const loadFailed = roomMeta?.status === 'error';
+  // Blocked or unfriended (spec 7.2, D12): no composer, no presence in the header.
+  const closed = summary !== undefined && !summary.canSend;
+  const slot = composerSlot(summary, roomsError);
+  /** Known to take messages: reply, edit and unsend need it. */
+  const roomOpen = summary?.canSend === true;
 
   const [anchor, setAnchor] = useState<number | null | undefined>(undefined);
-  const [replyId, setReplyId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [nudgeHidden, setNudgeHidden] = useState(nudgeDismissed);
+  // The header's scroll edge starts shown: a room opens scrolled to its end, and an edge that faded
+  // in after the first scroll left messages bare under the title while the page slid in.
+  const [atTop, setAtTop] = useState(false);
+  const [showDown, setShowDown] = useState(false);
+  /** The last message when the reader left the bottom: the jump button counts what came after it. */
+  const [sinceId, setSinceId] = useState<string | null>(null);
 
+  const root = useRef<HTMLDivElement>(null);
+  const topBar = useRef<HTMLDivElement>(null);
+  const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const didInitialScroll = useRef(false);
   const nearBottom = useRef(true);
+  const lastScrollTop = useRef(-1);
   const prevLast = useRef<string | undefined>(undefined);
   const prependSnap = useRef<{ h: number; top: number } | null>(null);
   const loadingOlder = useRef(false);
+  /** An older page failed: scrolling to the top stops asking again until the reader retries. */
+  const olderFailed = useRef(false);
 
   useEffect(() => {
     void openRoom(roomId);
@@ -62,6 +94,42 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
     [state],
   );
   const topSeq = useMemo(() => messages.reduce((n, m) => (m.status === 'sent' && m.seq > n ? m.seq : n), 0), [messages]);
+  const firstId = messages[0]?.id;
+  const last = messages[messages.length - 1];
+
+  /** After any scroll or size change: pinned or not, the top edge, the jump button and its mark. */
+  const syncScroll = useCallback((lastIdNow: string | null) => {
+    const el = scroller.current;
+    if (!el) return;
+    const near = isNearBottom(el);
+    nearBottom.current = near;
+    setAtTop(el.scrollTop <= 0);
+    setShowDown(showScrollDown(el));
+    setSinceId((cur) => (near ? null : (cur ?? lastIdNow)));
+  }, []);
+
+  const pinToBottom = useCallback(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  // The bars and the keyboard resize the list's padding: a reader at the bottom stays there (the
+  // latest message never hides under the composer or the keyboard); one higher up stays put.
+  useBarHeight(root, topBar, '--bar-top', (delta) => {
+    const el = scroller.current;
+    if (!el) return;
+    if (nearBottom.current) pinToBottom();
+    else if (delta !== 0) el.scrollTop += delta;
+  });
+  useBarHeight(root, bottomBar, '--bar-bottom', () => {
+    if (nearBottom.current) pinToBottom();
+  });
+  useKeyboardInsets(root, () => {
+    if (nearBottom.current) pinToBottom();
+  });
+  useResize(scroller, () => {
+    if (nearBottom.current) pinToBottom();
+  });
 
   // Snapshot the unread position once, when the room first shows messages.
   useEffect(() => {
@@ -78,20 +146,20 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [ready, roomId, topSeq, markRead]);
 
-  // First scroll: to the "new messages" line, else to the bottom.
+  // First scroll: the "new messages" line just under the header, else the bottom.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !ready || anchor === undefined || didInitialScroll.current) return;
     didInitialScroll.current = true;
-    const divider = el.querySelector('#unread-divider');
-    if (divider) divider.scrollIntoView({ block: 'start' });
+    const divider = el.querySelector<HTMLElement>('#unread-divider');
+    if (divider) scrollInList(el, divider, 'start');
     else el.scrollTop = el.scrollHeight;
-    nearBottom.current = !divider;
     prevLast.current = messages[messages.length - 1]?.id;
-  }, [ready, anchor, messages]);
+    syncScroll(prevLast.current ?? null);
+  }, [ready, anchor, messages, syncScroll]);
 
-  const firstId = messages[0]?.id;
-  const last = messages[messages.length - 1];
+  // Older messages keep what is on screen in place; a new one follows the reader at the bottom
+  // (or me, when I sent it).
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
@@ -101,43 +169,73 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
       return;
     }
     if (last && last.id !== prevLast.current) {
+      const before = prevLast.current ?? null;
       prevLast.current = last.id;
       if (nearBottom.current || last.senderId === me.id) el.scrollTop = el.scrollHeight;
+      syncScroll(before);
     }
-  }, [firstId, last, messages.length, me.id]);
+  }, [firstId, last, messages.length, me.id, syncScroll]);
 
-  const fetchOlder = useCallback(() => {
-    const el = scroller.current;
-    if (!el || loadingOlder.current || !roomMeta?.hasMore) return;
-    loadingOlder.current = true;
-    prependSnap.current = { h: el.scrollHeight, top: el.scrollTop };
-    loadOlder(roomId)
-      .catch(() => {
-        prependSnap.current = null;
-        setNotice('โหลดข้อความเก่าไม่สำเร็จ');
-      })
-      .finally(() => {
-        loadingOlder.current = false;
-      });
-  }, [loadOlder, roomId, roomMeta?.hasMore]);
+  const fetchOlder = useCallback(
+    (byHand: boolean) => {
+      const el = scroller.current;
+      if (!el || loadingOlder.current || !roomMeta?.hasMore || (olderFailed.current && !byHand)) return;
+      loadingOlder.current = true;
+      olderFailed.current = false;
+      prependSnap.current = { h: el.scrollHeight, top: el.scrollTop };
+      loadOlder(roomId)
+        .catch(() => {
+          prependSnap.current = null;
+          olderFailed.current = true;
+          // Spec 12: a toast, the page stays as it is.
+          toast('โหลดข้อความเก่าไม่สำเร็จ', { action: { label: 'ลองใหม่', onAction: () => fetchOlder(true) } });
+        })
+        .finally(() => {
+          loadingOlder.current = false;
+        });
+    },
+    [loadOlder, roomId, roomMeta?.hasMore],
+  );
 
   function onScroll() {
     const el = scroller.current;
     if (!el) return;
-    nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (el.scrollTop < 60) fetchOlder();
+    // A resize (window, rotation) fires a scroll event that moved nothing, often before the list's
+    // ResizeObserver: it must not unpin a reader at the bottom when the list got shorter.
+    if (el.scrollTop === lastScrollTop.current) {
+      if (nearBottom.current) pinToBottom();
+      return;
+    }
+    lastScrollTop.current = el.scrollTop;
+    syncScroll(last?.id ?? null);
+    if (el.scrollTop < 60) fetchOlder(false);
+  }
+
+  function scrollToEnd(event: MouseEvent<HTMLElement>) {
+    const el = scroller.current;
+    if (!el) return;
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    // The button goes away under a keyboard user's focus: hand it on to the composer (the next
+    // thing to do at the latest message), or the list itself when the room is closed.
+    if (event.currentTarget.matches(':focus-visible')) {
+      const field = bottomBar.current?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)');
+      (field ?? el).focus({ preventScroll: true });
+    }
   }
 
   async function jumpTo(id: string) {
     const found = await ensureMessage(roomId, id);
     if (!found) {
-      setNotice('ไม่พบข้อความต้นทาง');
+      toast('ไม่พบข้อความต้นทาง');
       return;
     }
     prependSnap.current = null;
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        document.getElementById(`msg-${id}`)?.scrollIntoView({ block: 'center' });
+        const el = scroller.current;
+        const target = document.getElementById(`msg-${id}`);
+        if (el && target) scrollInList(el, target, 'center');
         setHighlight(id);
         setTimeout(() => setHighlight((h) => (h === id ? null : h)), 1500);
       }),
@@ -148,166 +246,147 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
   const failures = changeFailures[roomId] ?? 0;
   const seenFailures = useRef(failures);
   useEffect(() => {
-    if (failures > seenFailures.current) setNotice('ทำไม่สำเร็จ ลองอีกครั้ง');
+    if (failures > seenFailures.current) toast('ทำไม่สำเร็จ ลองอีกครั้ง');
     seenFailures.current = failures;
   }, [failures]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 3000);
-    return () => clearTimeout(t);
-  }, [notice]);
+  const target = useComposerTarget(state?.messages, roomOpen);
+  const { replyId, editing } = target;
+  const menu = useMessageMenu({
+    messages: state?.messages ?? NO_MESSAGES,
+    meId: me.id,
+    peerName,
+    roomOpen,
+    onReply: target.reply,
+    onEdit: target.edit,
+    unsend: (id) => unsend(roomId, id),
+  });
 
-  const timeline = useMemo(
-    () => buildTimeline(messages, { now: Date.now(), firstUnreadSeq: anchor ?? null }),
-    [messages, anchor],
-  );
+  const timeline = useMemo(() => buildTimeline(messages, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [messages, anchor]);
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
-  const hasReceived = messages.some((m) => m.senderId !== me.id);
-  const showNudge = !me.hasPassword && hasReceived && !nudgeHidden;
+  const unseen = unseenCount(messages, sinceId, me.id);
+  const nudge = usePasswordNudge(!me.hasPassword && messages.some((m) => m.senderId !== me.id));
   const typingNow = typingUsers(roomId).length > 0;
   const replyTarget = replyId ? state?.messages.get(replyId) : undefined;
 
-  function dismissNudge() {
-    try {
-      localStorage.setItem(NUDGE_KEY, '1');
-    } catch {
-      /* private mode: dismiss for this visit only */
-    }
-    setNudgeHidden(true);
+  let subtitle: string | undefined;
+  if (summary && !closed) subtitle = typingNow ? 'กำลังพิมพ์…' : peer && isOnline(peer) ? 'ออนไลน์' : undefined;
+
+  const below =
+    notice || nudge ? (
+      <div className="flex flex-col gap-[8px]">
+        {notice}
+        {nudge}
+      </div>
+    ) : null;
+
+  let body: ReactNode;
+  if (loadFailed) {
+    body = <RoomLoadError onRetry={() => openRoom(roomId)} />;
+  } else if (!ready) {
+    body = <RoomSkeleton />;
+  } else if (messages.length === 0) {
+    body = <p className="px-[16px] py-[48px] text-center text-secondary text-sub">ยังไม่มีข้อความ ทักทายกันได้เลย</p>;
+  } else {
+    body = (
+      <>
+        {roomMeta?.hasMore && (
+          <div className="flex justify-center pt-[8px]">
+            <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={() => fetchOlder(true)} />
+          </div>
+        )}
+        <Timeline
+          items={timeline}
+          state={state!}
+          meId={me.id}
+          peerName={peerName}
+          cursors={cursors}
+          statusId={lastStatusId(messages, me.id)}
+          highlight={highlight}
+          roomOpen={roomOpen}
+          liftedId={menu.liftedId}
+          editingId={editing?.id ?? null}
+          onRetry={(id) => retry(roomId, id)}
+          onJump={(id) => void jumpTo(id)}
+          onOpenMenu={menu.openMenu}
+          onReply={target.reply}
+        />
+      </>
+    );
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-neutral-200 pb-2">
-        <button type="button" onClick={onBack} aria-label="กลับ" className="rounded-md p-2">
-          <ChevronLeft size={20} aria-hidden="true" />
-        </button>
-        <div className="min-w-0">
-          <p className="flex items-center gap-2 truncate font-medium">
-            {peerName}
-            {peer && (
-              <span
-                role="img"
-                aria-label={isOnline(peer) ? 'ออนไลน์' : 'ออฟไลน์'}
-                className={`inline-block size-2 rounded-full ${isOnline(peer) ? 'bg-green-500' : 'bg-neutral-300'}`}
-              />
-            )}
-          </p>
-          <p className="h-4 text-xs text-neutral-500" aria-live="polite">
-            {typingNow ? 'กำลังพิมพ์…' : ''}
-          </p>
-        </div>
+    // overflow-clip, not hidden: a hidden-overflow box is still a scroll container that iOS can
+    // scroll to show the focused composer, which would shift the whole room up.
+    <div ref={root} data-scroll-top={atTop ? '' : undefined} className="relative h-full overflow-clip">
+      <div ref={topBar} className="absolute inset-x-0 z-10" style={{ top: 'var(--vv-top, 0px)' }}>
+        <NavBar
+          onBack={nav.back}
+          title={summary ? (peer ? peerName : 'แชท') : undefined}
+          subtitle={subtitle}
+          onTitleTap={peer && peer.username !== '' ? () => nav.push({ name: 'friend', userId: peer.userId }) : undefined}
+          muted={summary?.notify === 'none'}
+          below={below}
+        />
       </div>
 
-      {showNudge && (
-        <div role="note" className="mt-2 flex items-start justify-between gap-2 rounded-md bg-amber-50 p-3 text-sm">
-          <p>{NUDGE_TEXT}</p>
-          <button type="button" onClick={dismissNudge} aria-label="ปิด" className="shrink-0 rounded p-1">
-            <X size={16} aria-hidden="true" />
-          </button>
+      <div
+        ref={scroller}
+        onScroll={onScroll}
+        role="region"
+        aria-label="ข้อความ"
+        aria-busy={!ready && !loadFailed}
+        tabIndex={-1}
+        data-chat-scroller
+        style={LIST_SPACE}
+        // overflow-x-clip: a swiped bubble (up to 72 px past its edge) must not make the list scroll sideways.
+        className="absolute inset-0 overflow-x-clip overflow-y-auto overscroll-contain px-[16px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
+      >
+        {body}
+      </div>
+
+      {showDown && (
+        <div className="absolute right-[16px] z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
+          <ScrollDownButton count={unseen} onClick={scrollToEnd} />
         </div>
       )}
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-3" aria-label="ข้อความ" data-chat-scroller>
-        {roomMeta?.status === 'error' && (
-          <div className="p-4 text-center">
-            <p>โหลดข้อความไม่สำเร็จ</p>
-            <button type="button" className="mt-2 underline" onClick={() => void openRoom(roomId)}>
-              ลองใหม่
-            </button>
-          </div>
-        )}
-        {!ready && roomMeta?.status !== 'error' && <p className="p-4 text-center text-neutral-500">กำลังโหลด…</p>}
-        {ready && roomMeta?.hasMore && (
-          <button type="button" onClick={fetchOlder} className="mx-auto mb-3 block text-sm underline">
-            โหลดข้อความเก่า
-          </button>
-        )}
-        {ready && messages.length === 0 && <p className="p-4 text-center text-neutral-500">ยังไม่มีข้อความ ลองทักทายดู</p>}
-        <ul className="flex flex-col gap-2">
-          {ready &&
-            timeline.map((item) => {
-              if (item.kind === 'date') {
-                return (
-                  <li key={item.key} className="py-2 text-center text-xs text-neutral-500">
-                    {item.label}
-                  </li>
-                );
-              }
-              if (item.kind === 'unread') {
-                return (
-                  <li key={item.key} id="unread-divider" className="flex items-center gap-2 py-2 text-xs text-amber-700">
-                    <span className="h-px flex-1 bg-amber-300" />
-                    ข้อความใหม่
-                    <span className="h-px flex-1 bg-amber-300" />
-                  </li>
-                );
-              }
-              const m = state!.messages.get(item.id)!;
-              const mine = m.senderId === me.id;
-              const orig = m.replyToId ? state!.messages.get(m.replyToId) : undefined;
-              const reply = m.replyToId
-                ? {
-                    senderName: orig ? (orig.senderId === me.id ? 'คุณ' : peerName) : '',
-                    text: orig ? short(orig.text) : null,
-                    deleted: orig ? orig.deletedAt !== null : false,
-                  }
-                : null;
-              return (
-                <li key={item.key}>
-                  <MessageItem
-                    message={m}
-                    mine={mine}
-                    canChange={canChange}
-                    status={mine ? messageStatus(m, cursors) : null}
-                    reply={reply}
-                    highlighted={highlight === m.id}
-                    onReply={() => {
-                      setEditing(null);
-                      setReplyId(m.id);
-                    }}
-                    onEdit={() => {
-                      setReplyId(null);
-                      setEditing({ id: m.id, text: m.text ?? '' });
-                    }}
-                    onUnsend={() => {
-                      if (!unsend(roomId, m.id)) setNotice('ไม่ได้เชื่อมต่อ ลองอีกครั้งเมื่อกลับมาออนไลน์');
-                    }}
-                    onRetry={() => retry(roomId, m.id)}
-                    onJumpToReply={() => m.replyToId && void jumpTo(m.replyToId)}
-                  />
-                </li>
-              );
-            })}
-        </ul>
+      <div
+        ref={bottomBar}
+        style={{ bottom: 'var(--kb, 0px)' }}
+        className={`absolute inset-x-0 z-10 px-[16px] pt-[8px] pb-[max(8px,calc(var(--safe-b,env(safe-area-inset-bottom))_+_4px))] ${bottomChrome.className}`}
+      >
+        {bottomChrome.backdrop}
+        <div className="relative">
+          {slot === 'closed' && summary ? (
+            <ClosedRoomBar peer={peer} peerName={peerName} blockedByMe={summary.blockedByMe} />
+          ) : slot === 'roomsError' ? (
+            <RoomInfoError onRetry={refreshRooms} />
+          ) : (
+            <Composer
+              disabledReason={banner === 'offline' ? 'offline' : null}
+              waiting={!summary}
+              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: short(replyTarget.text, 80) } : null}
+              editing={editing}
+              onSend={(text) => {
+                const ok = send(roomId, text, replyId ?? undefined);
+                if (ok) target.clear();
+                return ok;
+              }}
+              onEdit={(id, text) => {
+                // Saved unchanged: nothing to send, and no "แก้ไขแล้ว" on a message that wasn't.
+                const ok = text.trim() === editing?.text.trim() || edit(roomId, id, text);
+                if (ok) target.clear();
+                return ok;
+              }}
+              onCancel={target.clear}
+              onTyping={() => typing(roomId)}
+            />
+          )}
+        </div>
       </div>
 
-      {notice && (
-        <p role="status" className="py-1 text-center text-xs text-neutral-600">
-          {notice}
-        </p>
-      )}
-      <Composer
-        canSend={summary?.canSend ?? true}
-        replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: short(replyTarget.text, 40) } : null}
-        editing={editing}
-        onSend={(text) => {
-          const ok = send(roomId, text, replyId ?? undefined);
-          if (ok) setReplyId(null);
-          return ok;
-        }}
-        onEdit={(id, text) => {
-          const ok = edit(roomId, id, text);
-          if (ok) setEditing(null);
-          return ok;
-        }}
-        onCancel={() => {
-          setReplyId(null);
-          setEditing(null);
-        }}
-        onTyping={() => typing(roomId)}
-      />
+      {menu.overlay}
     </div>
   );
 }

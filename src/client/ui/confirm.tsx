@@ -15,6 +15,11 @@ export interface ConfirmOptions {
   focus?: 'cancel' | 'confirm';
   /** Aborting closes the dialog (or drops the queued question) and answers `null`. */
   signal?: AbortSignal;
+  /**
+   * Presses on the confirm button are ignored this long (ms) after the question comes on screen, so
+   * a tap meant for what was under it, or a double tap's second, cannot confirm it (the login approval).
+   */
+  confirmDelay?: number;
 }
 
 export type { ConfirmAnswer } from './confirmQueue';
@@ -54,6 +59,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       close() {
         setOpen(false);
       },
+      confirmDelay: (question) => question.confirmDelay ?? 0,
     }),
   );
 
@@ -90,7 +96,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         alert
         open={open}
         onOpenChange={(next, details) => {
-          if (!next) queue.answer(answerOf(details.returnValue));
+          // A confirm within its `confirmDelay` is refused: the dialog stays open.
+          if (!next && !queue.answer(answerOf(details.returnValue))) details.cancel();
         }}
         // The next question opens once this one has finished closing.
         onOpenChangeComplete={(isOpen) => {
@@ -132,4 +139,21 @@ export function useConfirm(): (options: ConfirmOptions) => Promise<ConfirmAnswer
   const confirm = useContext(ConfirmContext);
   if (!confirm) throw new Error('useConfirm needs <ConfirmProvider> above it.');
   return confirm;
+}
+
+/**
+ * Resolves once no alert dialog is on the page (a closing one included) and the dialog has handed
+ * focus back, so focus can then be moved: while the dialog is open the page behind it is inert and
+ * can't take focus, and a dialog whose opener is gone drops focus to the page as it goes.
+ * Gives up waiting after `timeout` ms.
+ */
+export function whenDialogGone(timeout = 1500): Promise<void> {
+  return new Promise((resolve) => {
+    const until = performance.now() + timeout;
+    const check = () => {
+      if (document.querySelector('[role="alertdialog"]') && performance.now() < until) requestAnimationFrame(check);
+      else requestAnimationFrame(() => resolve());
+    };
+    check();
+  });
 }

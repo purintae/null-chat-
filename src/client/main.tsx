@@ -1,23 +1,22 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { settleBoot } from './lib/staleChunk';
+import { safeStorage } from './lib/storage';
+import { followThemeColor } from './lib/themeColor';
 import { NavProvider } from './nav/NavProvider';
 import { parsePath } from './nav/routes';
 import './styles.css';
 
-const path = location.pathname;
-// The temporary spike pages (App.tsx, removed in Task 15) keep their own URL: the navigator would
-// seed /__spike/... as the chats tab and rewrite it to '/'.
-const spike = path.startsWith('/__spike/');
+followThemeColor(document, (query) => matchMedia(query));
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {spike ? (
+    <NavProvider initial={parsePath(location.pathname)}>
       <App />
-    ) : (
-      <NavProvider initial={parsePath(path)}>
-        <App />
-      </NavProvider>
-    )}
+    </NavProvider>
   </StrictMode>,
 );
+
+// Booted: once it has run a while, a stale chunk after a later deploy may reload the page again.
+settleBoot(safeStorage('session'));

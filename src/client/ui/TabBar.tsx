@@ -14,6 +14,17 @@ const TABS: readonly { tab: Tab; label: string; Icon: LucideIcon }[] = [
   { tab: 'more', label: 'เพิ่มเติม', Icon: Ellipsis },
 ];
 
+/**
+ * The selected tab is told apart by more than the lens's colour (spec 13, WCAG 1.4.11): its icon is
+ * heavier and `ink`, the others `sub` at lucide's usual weight (each at least 3:1 on the lens, the bar
+ * and the page in both themes: contrast.test.ts). One place to tune it; giving both the same values
+ * goes back to the lens alone.
+ */
+export const TAB_ICON = {
+  selected: { strokeWidth: 2.25, className: 'text-ink' },
+  idle: { strokeWidth: 2, className: 'text-sub' },
+} as const;
+
 /** Where a key moves the selection in a row of `count` tabs (wrapping), or null for any other key. */
 export function tabKeyTarget(key: string, index: number, count: number): number | null {
   if (key === 'ArrowRight') return (index + 1) % count;
@@ -49,15 +60,18 @@ export function TabBar({ tab, onChange, badges }: { tab: Tab; onChange(t: Tab): 
   };
 
   return (
-    <div className={`relative px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)_+_8px)] ${bar.className}`}>
+    // Its height stays rem on purpose (top padding, capsule padding, 2.5rem tabs): it grows with the
+    // iOS text size, and Screen.tsx's room under the content grows with it. The rest is px.
+    <div className={`relative px-[20px] pt-2 pb-[calc(env(safe-area-inset-bottom)_+_8px)] ${bar.className}`}>
       {bar.backdrop}
       {/* GlassLens contract: it comes first in a data-glass-host container whose options are
           role="tab"; the selected one holds the flat highlight (data-glass-highlight), whose
           background is the lens colour. */}
-      <div role="tablist" aria-label="แท็บหลัก" data-glass-host="" className={`relative isolate flex items-center gap-1 rounded-full p-1 ${CAPSULE[bar.chrome]}`}>
+      <div role="tablist" aria-label="แท็บหลัก" data-glass-host="" className={`relative isolate flex items-center gap-[4px] rounded-full p-1 ${CAPSULE[bar.chrome]}`}>
         <GlassLens value={tab} orientation="horizontal" />
         {TABS.map(({ tab: t, label, Icon }, i) => {
           const selected = t === tab;
+          const icon = selected ? TAB_ICON.selected : TAB_ICON.idle;
           const count = badges[t] ?? 0;
           return (
             <button
@@ -76,9 +90,9 @@ export function TabBar({ tab, onChange, badges }: { tab: Tab; onChange(t: Tab): 
             >
               {selected && <span aria-hidden data-glass-highlight="" className="absolute inset-0 rounded-full bg-chip [[data-glass-moving]_&]:opacity-0" />}
               <span className="relative z-20 flex">
-                <Icon aria-hidden className="size-[22px]" />
+                <Icon aria-hidden strokeWidth={icon.strokeWidth} className={`size-[22px] ${icon.className}`} />
                 {count > 0 && (
-                  <span aria-hidden className="absolute -top-1.5 left-[calc(100%_-_8px)] min-w-[18px] rounded-full bg-primary px-1 py-px text-center text-meta font-bold text-on-primary">
+                  <span aria-hidden className="absolute -top-[6px] left-[calc(100%_-_8px)] min-w-[18px] rounded-full bg-primary px-[4px] py-px text-center text-meta font-bold text-on-primary">
                     {countLabel(count)}
                   </span>
                 )}

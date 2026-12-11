@@ -1,46 +1,63 @@
-import { useState, type FormEvent } from 'react';
+import { Check, CircleX, Copy } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type AdminUser } from '../api';
 import { apiErrorText } from '../copy';
+import { copyText } from '../lib/clipboard';
+import { Avatar } from '../ui/Avatar';
+import { Button } from '../ui/Button';
+import { useConfirm } from '../ui/confirm';
+import { TextField } from '../ui/TextField';
+import { toast } from '../ui/toast';
+import { SECTION_TITLE } from './MyLink';
 
-const btn = 'rounded-md border border-neutral-300 px-3 py-1.5 text-sm disabled:opacity-40';
-
-type Confirm = 'disable' | 'delete' | null;
-
-/** Admin only: look up a user by username, issue a one-time login code, disable or delete. */
+/**
+ * Admin only (the admin page, `/more/admin`): look up a user by username, issue a one-time login
+ * code, disable or delete. Disable and delete are asked in the app's alert dialog first.
+ */
 export function AdminPanel() {
+  const confirm = useConfirm();
   const [username, setUsername] = useState('');
   const [user, setUser] = useState<AdminUser | null>(null);
   const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null);
-  const [confirm, setConfirm] = useState<Confirm>(null);
-  const [busy, setBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const busy = useRef(false);
 
   function reset() {
     setUser(null);
     setCode(null);
-    setConfirm(null);
     setDone(null);
     setError(null);
+    setLookupError(null);
   }
 
-  async function lookup(e: FormEvent) {
-    e.preventDefault();
+  async function lookup() {
     const name = username.trim();
-    if (!name || busy) return;
-    setBusy(true);
+    if (busy.current) return;
+    if (!name) {
+      setLookupError('ใส่ username ที่ต้องการจัดการ');
+      return;
+    }
+    busy.current = true;
     reset();
     try {
       setUser(await api.adminLookup(name));
     } catch (err) {
-      setError(err instanceof ApiError && err.status === 404 ? 'ไม่พบ username นี้' : apiErrorText(err));
+      setLookupError(err instanceof ApiError && err.status === 404 ? 'ไม่พบ username นี้' : apiErrorText(err));
     } finally {
-      setBusy(false);
+      busy.current = false;
     }
   }
 
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    void lookup();
+  }
+
   async function run(fn: () => Promise<void>) {
-    setBusy(true);
+    if (busy.current) return;
+    busy.current = true;
     setError(null);
     setDone(null);
     try {
@@ -48,115 +65,145 @@ export function AdminPanel() {
     } catch (err) {
       setError(apiErrorText(err, { cannot_disable_self: 'ปิดบัญชีของตัวเองไม่ได้', cannot_delete_self: 'ลบบัญชีของตัวเองไม่ได้' }));
     } finally {
-      setBusy(false);
-      setConfirm(null);
+      busy.current = false;
     }
   }
 
-  const issueCode = () =>
+  const issueCode = (u: AdminUser) =>
     run(async () => {
-      setCode(await api.adminLoginCode(user!.username));
+      setCode(await api.adminLoginCode(u.username));
     });
-  const disable = () =>
-    run(async () => {
-      await api.adminDisableUser(user!.id);
-      setUser(await api.adminLookup(user!.username));
+
+  async function disable(u: AdminUser) {
+    const answer = await confirm({
+      title: `ปิดบัญชี ${u.username}?`,
+      body: 'ทุกเครื่องของบัญชีนี้จะถูกออกจากระบบ และเข้าใหม่ไม่ได้',
+      confirmLabel: 'ปิดบัญชี',
+      cancelLabel: 'ยกเลิก',
+      destructive: 'confirm',
+    });
+    if (answer !== true) return;
+    await run(async () => {
+      await api.adminDisableUser(u.id);
+      setCode(null);
+      setUser(await api.adminLookup(u.username));
       setDone('ปิดบัญชีแล้ว');
     });
-  const remove = () =>
-    run(async () => {
-      await api.adminDeleteUser(user!.id);
+  }
+
+  async function remove(u: AdminUser) {
+    const answer = await confirm({
+      title: `ลบบัญชี ${u.username}?`,
+      body: 'ลบแล้วกู้คืนไม่ได้',
+      confirmLabel: 'ลบบัญชี',
+      cancelLabel: 'ยกเลิก',
+      destructive: 'confirm',
+    });
+    if (answer !== true) return;
+    await run(async () => {
+      await api.adminDeleteUser(u.id);
       setUser(null);
       setCode(null);
-      setDone('ลบบัญชีแล้ว');
+      setDone(`ลบบัญชี ${u.username} แล้ว`);
     });
+  }
+
+  async function copyCode(value: string) {
+    toast((await copyText(value)) ? 'คัดลอกแล้ว' : 'ทำไม่สำเร็จ ลองอีกครั้ง');
+  }
+
+  const disabled = user !== null && user.disabledAt !== null;
 
   return (
-    <section aria-labelledby="admin-h" className="flex flex-col gap-3 rounded-md border border-neutral-300 p-3">
-      <h2 id="admin-h" className="font-semibold">
-        สำหรับ admin
-      </h2>
-      <form onSubmit={lookup} className="flex gap-2">
-        <label htmlFor="admin-username" className="sr-only">
-          username ที่ต้องการจัดการ
-        </label>
-        <input
-          id="admin-username"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="username"
-          autoCapitalize="none"
-          autoCorrect="off"
-          className="min-w-0 flex-1 rounded-md border border-neutral-300 px-3 py-2 text-base"
-        />
-        <button type="submit" disabled={!username.trim() || busy} className={btn}>
-          ค้นหา
-        </button>
-      </form>
-      <p role="alert" className="min-h-5 text-sm text-red-600">
-        {error}
-      </p>
-      {done && (
-        <p role="status" className="text-sm text-green-700">
-          {done}
+    <>
+      <section aria-labelledby="admin-find" className="px-[16px] pt-[16px] pb-[8px]">
+        <h2 id="admin-find" className={SECTION_TITLE}>
+          ค้นหาบัญชี
+        </h2>
+        <form onSubmit={onSubmit} noValidate className="mt-[8px]">
+          <TextField
+            id="admin-username"
+            label="username ที่ต้องการจัดการ"
+            hideLabel
+            placeholder="username"
+            value={username}
+            onChange={(v) => {
+              setUsername(v);
+              setLookupError(null);
+            }}
+            error={lookupError}
+            autoCapitalize="none"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            action={
+              <Button
+                type="submit"
+                label="ค้นหา"
+                // A press also submits the form; handled here so the button holds its pending look.
+                onClick={(event) => {
+                  event.preventDefault();
+                  return lookup();
+                }}
+              />
+            }
+          />
+        </form>
+        {/* Always in the page, so an outcome is read out when it appears. */}
+        <p role="status" className="text-caption text-ink">
+          {done && (
+            <span className="mt-[8px] flex items-start gap-[8px]">
+              <Check aria-hidden className="mt-px size-[16px] shrink-0" />
+              <span className="[overflow-wrap:anywhere]">{done}</span>
+            </span>
+          )}
         </p>
-      )}
+      </section>
 
       {user && (
-        <div className="flex flex-col gap-3">
-          <p>
-            <span className="font-medium">{user.profileName}</span>{' '}
-            <span className="text-sm text-neutral-500">
-              {user.username}
-              {user.disabledAt !== null && ' · ปิดบัญชีแล้ว'}
-            </span>
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={btn} disabled={busy || user.disabledAt !== null} onClick={() => void issueCode()}>
-              ออกโค้ดเข้าครั้งเดียว
-            </button>
-            <button type="button" className={btn} disabled={busy || user.disabledAt !== null} onClick={() => setConfirm('disable')}>
-              ปิดบัญชี
-            </button>
-            <button type="button" className={btn} disabled={busy} onClick={() => setConfirm('delete')}>
-              ลบบัญชี
-            </button>
-          </div>
-
-          {code && (
-            <p role="status" className="rounded-md bg-neutral-100 p-3">
-              โค้ด: <span className="font-mono text-lg tracking-widest">{code.code}</span>
-              <span className="block text-sm text-neutral-600">
-                ใช้ได้ครั้งเดียว หมดอายุ{' '}
-                {new Date(code.expiresAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}
+        <section aria-label={`บัญชี ${user.username}`} className="px-[16px] pt-[16px]">
+          <div className="flex items-center gap-[12px]">
+            <Avatar name={user.profileName} size={48} />
+            <p className="flex min-w-0 flex-col">
+              <span className="text-body font-bold text-ink [overflow-wrap:anywhere]">{user.profileName}</span>
+              <span className="text-secondary text-sub [overflow-wrap:anywhere]">
+                {user.username}
+                {disabled && ' · ปิดบัญชีแล้ว'}
               </span>
             </p>
-          )}
+          </div>
 
-          {confirm && (
-            <div role="alertdialog" aria-labelledby="admin-confirm" className="rounded-md border border-red-300 bg-red-50 p-3">
-              <p id="admin-confirm" className="mb-3 text-sm">
-                {confirm === 'disable'
-                  ? `ปิดบัญชี ${user.username}? ทุกเครื่องของบัญชีนี้จะถูกออกจากระบบและเข้าใหม่ไม่ได้`
-                  : `ลบบัญชี ${user.username}? ลบแล้วกู้คืนไม่ได้`}
+          <div className="mt-[16px] flex flex-wrap gap-x-[8px] gap-y-[12px]">
+            <Button kind="secondary" size="md" label="ออกโค้ดเข้าครั้งเดียว" disabled={disabled} onClick={() => issueCode(user)} />
+            <Button kind="secondary" size="md" label="ปิดบัญชี" disabled={disabled} onClick={() => disable(user)} />
+            <Button kind="danger" size="md" label="ลบบัญชี" onClick={() => remove(user)} />
+          </div>
+
+          {/* An error has its icon as well as its colour (spec 13). */}
+          <p aria-live="polite" className="text-caption text-danger">
+            {error && (
+              <span className="mt-[8px] flex items-start gap-[8px]">
+                <CircleX aria-hidden className="mt-px size-[16px] shrink-0" />
+                <span>{error}</span>
+              </span>
+            )}
+          </p>
+
+          {code && (
+            <div role="status" className="mt-[16px] flex items-center gap-[12px] rounded-[16px] bg-surface px-[16px] py-[12px]">
+              <p className="flex min-w-0 flex-1 flex-col">
+                <span className="text-caption font-bold text-sub">โค้ดเข้าครั้งเดียว</span>
+                <span className="text-title-lg font-bold tracking-[0.12em] text-ink tabular-nums select-text">{code.code}</span>
+                <span className="text-caption text-sub">
+                  ใช้ได้ครั้งเดียว หมดอายุ {new Date(code.expiresAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}
+                </span>
               </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void (confirm === 'disable' ? disable() : remove())}
-                  className="rounded-md bg-red-700 px-3 py-1.5 text-sm text-white disabled:opacity-40"
-                >
-                  {confirm === 'disable' ? 'ยืนยันปิดบัญชี' : 'ยืนยันลบบัญชี'}
-                </button>
-                <button type="button" className={btn} onClick={() => setConfirm(null)}>
-                  ยกเลิก
-                </button>
-              </div>
+              <Button kind="secondary" size="sm" icon={Copy} label="คัดลอก" aria-label="คัดลอกโค้ด" onClick={() => copyCode(code.code)} />
             </div>
           )}
-        </div>
+        </section>
       )}
-    </section>
+    </>
   );
 }

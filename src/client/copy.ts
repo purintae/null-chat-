@@ -30,8 +30,11 @@ export function parseAddPath(pathname: string): string | null {
   }
 }
 
-/** Shown once after the first received message, and in Settings, while there is no password. */
+/** Shown once after the first received message, while there is no password. */
 export const NUDGE_TEXT = 'ตั้งรหัสผ่านไว้ แชทนี้จะได้ไม่หายถ้าเปลี่ยนเครื่อง';
+
+/** What lifting a block does not do (spec 6.4): under the friend page's group and the blocked list. */
+export const UNBLOCK_NOTE = 'ยกเลิกการบล็อกแล้ว ต้องส่งคำขอเป็นเพื่อนใหม่ ถึงจะคุยกันได้อีก';
 
 /** The peer's name; a deleted account has no user row, so the server sends empty names. */
 export function peerDisplayName(peer: Peer): string {

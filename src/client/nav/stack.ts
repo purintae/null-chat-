@@ -34,8 +34,12 @@ export function fromRoute(r: Route): { state: NavState; seed: string[] } {
     r.name === 'tab'
       ? { tab: r.tab, stack: [] }
       : { tab: HOME_TAB[r.name], stack: r.name === 'signinWait' ? [{ name: 'signin' }, r] : [r] };
-  const seed = ['/', ...(state.tab === 'chats' ? [] : [TAB_PATH[state.tab]]), ...state.stack.map(toPath)];
-  return { state, seed };
+  return { state, seed: seedOf(state) };
+}
+
+/** The history paths that show a state, the chats base first: '/', the tab's root unless chats, then each page. */
+export function seedOf(s: NavState): string[] {
+  return ['/', ...(s.tab === 'chats' ? [] : [TAB_PATH[s.tab]]), ...s.stack.map(toPath)];
 }
 
 /** Position of the state's top entry in our slice of history (the chats base is 0). */
@@ -96,6 +100,12 @@ export function navDirection(from: NavState, to: NavState): NavDir | null {
 
 export function top(s: NavState): Route {
   return s.stack.at(-1) ?? { name: 'tab', tab: s.tab };
+}
+
+/** The screen back would show: the page under the top one, or the tab root; null on a tab root. */
+export function below(s: NavState): Route | null {
+  if (!s.stack.length) return null;
+  return s.stack.at(-2) ?? { name: 'tab', tab: s.tab };
 }
 
 /**

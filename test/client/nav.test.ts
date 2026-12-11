@@ -6,6 +6,7 @@ import { parsePath, TAB_PATH, toPath, type Route } from '@/client/nav/routes';
 import {
   afterPop,
   back,
+  below,
   fromRoute,
   historyIndex,
   historyOp,
@@ -13,6 +14,7 @@ import {
   pop,
   push,
   replace,
+  seedOf,
   switchTab,
   top,
   type NavState,
@@ -101,6 +103,12 @@ describe('fromRoute (deep links)', () => {
       seed: ['/', '/signin', '/signin/wait'],
     }));
 
+  it('seedOf any state: the chats base, the tab root unless chats, then each page', () => {
+    expect(seedOf(CHATS)).toEqual(['/']);
+    expect(seedOf({ tab: 'more', stack: [{ name: 'more', page: 'password' }] })).toEqual(['/', '/more', '/more/password']);
+    expect(seedOf({ tab: 'chats', stack: [{ name: 'addLink', username: 'a' }, { name: 'signin' }] })).toEqual(['/', '/add/a', '/signin']);
+  });
+
   it('seed has one history entry per index and ends at the route', () => {
     for (const r of ALL) {
       const { state, seed } = fromRoute(r);
@@ -112,6 +120,11 @@ describe('fromRoute (deep links)', () => {
 });
 
 describe('stack', () => {
+  it('below: the page under the top one, the tab root under a lone page, nothing on a root', () => {
+    expect(below(CHATS)).toBeNull();
+    expect(below({ tab: 'friends', stack: [friend('u')] })).toEqual(tab('friends'));
+    expect(below({ tab: 'chats', stack: [room('r'), friend('u')] })).toEqual(room('r'));
+  });
   it('top is the tab root when the stack is empty', () => {
     expect(top(FRIENDS)).toEqual(tab('friends'));
     expect(top({ tab: 'chats', stack: [room('x')] })).toEqual(room('x'));
@@ -333,6 +346,33 @@ describe('NavProvider back guard', () => {
     expect([location.pathname, history.state]).toEqual(['/', OUR_BASE]);
   });
 
+  it('a tab tap while a back is in flight is ignored, so the back lands where it was going', async () => {
+    await act(async () => nav.switchTab('friends'));
+    const held = holdBack();
+    await act(async () => nav.back()); // friends root → chats: a traversal
+    const before = [location.pathname, history.length, history.state];
+    await act(async () => nav.switchTab('activity'));
+    // Nothing changed meanwhile (a replaceState here would be undone by the traversal's popstate).
+    expect([location.pathname, history.length, history.state, nav.tab]).toEqual([...before, 'friends']);
+    await held.release();
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, OUR_BASE]);
+  });
+
+  it('a push while a back is in flight is ignored (it would land under the traversal)', async () => {
+    await act(async () => nav.push(room('z')));
+    const held = holdBack();
+    await act(async () => nav.back());
+    const len = history.length;
+    await act(async () => nav.push(friend('u')));
+    expect([location.pathname, history.length, nav.route]).toEqual(['/r/z', len, room('z')]);
+    await held.release();
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, OUR_BASE]);
+    // Once it has landed, input works again.
+    await act(async () => nav.push(friend('u')));
+    expect(nav.route).toEqual(friend('u'));
+    await act(async () => nav.back());
+  });
+
   it('a double tap on the chats tab from another tab makes one traversal', async () => {
     await act(async () => nav.switchTab('activity'));
     const held = holdBack();
@@ -453,5 +493,83 @@ describe('NavProvider view transitions', () => {
     expect(vi.mocked(document.startViewTransition).mock.calls.length).toBe(calls);
     expect([nav.route, html.dataset.navDir]).toEqual([room('c'), undefined]);
     mm.mockRestore();
+  });
+});
+
+describe('NavProvider reset (signing in or out starts over)', () => {
+  mountAt('/signin/wait');
+
+  it('from the waiting screen to the chats list: the sign-in entries go, back stays in the app', async () => {
+    expect([history.state, nav.depth]).toEqual([{ nullChatNav: 2 }, 2]);
+    await act(async () => nav.reset(tab('chats')));
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 'chats', 0]);
+    // The base is the first entry again: back on it is the app's to ignore, not a way to /signin.
+    const spy = vi.spyOn(history, 'back');
+    await act(async () => nav.back());
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('to a page: history is seeded under it, as for a URL opened fresh', async () => {
+    await act(async () => nav.switchTab('more'));
+    await act(async () => nav.push({ name: 'more', page: 'password' }));
+    await act(async () => nav.reset({ name: 'addLink', username: 'jean-k3x9pq' }));
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/add/jean-k3x9pq', { nullChatNav: 1 }, 'chats', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 'chats', 0]);
+  });
+
+  it('a child that navigates while the reset walks back keeps its screen', async () => {
+    await act(async () => nav.switchTab('activity'));
+    // Hold the walk back, as a real browser does until its popstate.
+    const real = history.go.bind(history);
+    let held: number | null = null;
+    const spy = vi.spyOn(history, 'go').mockImplementation((d?: number) => void (held = d ?? 0));
+    await act(async () => {
+      nav.reset({ name: 'addLink', username: 'jean-k3x9pq' });
+      nav.replace(tab('friends')); // what the shell does with a pending /add/ link
+      nav.back(); // ignored: a traversal is in flight
+    });
+    expect(held).toBe(-1);
+    expect([nav.tab, nav.depth]).toEqual(['friends', 0]);
+    spy.mockRestore();
+    await act(async () => real(held!));
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/friends', { nullChatNav: 1 }, 'friends', 0]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab]).toEqual(['/', 'chats']);
+  });
+
+  it('from the base to another screen: history is rewritten in place, no walk', async () => {
+    expect([nav.tab, nav.depth, history.state]).toEqual(['chats', 0, { nullChatNav: 0 }]);
+    const spy = vi.spyOn(history, 'go');
+    await act(async () => nav.reset({ name: 'addLink', username: 'jean-k3x9pq' }));
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/add/jean-k3x9pq', { nullChatNav: 1 }, 'chats', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 0]);
+  });
+
+  it('a walk back whose popstate never comes: the next back is the person\'s, not swallowed', async () => {
+    await act(async () => nav.switchTab('activity'));
+    const go = vi.spyOn(history, 'go').mockImplementation(() => {}); // the walk is lost
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => nav.reset({ name: 'addLink', username: 'jean-k3x9pq' }));
+    expect(go).toHaveBeenCalledWith(-1);
+    await act(async () => vi.advanceTimersByTime(1000));
+    vi.useRealTimers();
+    go.mockRestore();
+    // History still holds '/' then '/activity'; back now goes down to the base like any back.
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 'chats', 0]);
+  });
+
+  it('to the state already shown: nothing happens', async () => {
+    const len = history.length;
+    const spy = vi.spyOn(history, 'go');
+    await act(async () => nav.reset(tab('chats')));
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    expect([history.length, history.state]).toEqual([len, { nullChatNav: 0 }]);
   });
 });

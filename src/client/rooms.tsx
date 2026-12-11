@@ -4,6 +4,7 @@ import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
+import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { totalUnread as sumUnread, withNotify } from './lib/roomPreview';
 import { useSession } from './session';
@@ -126,8 +127,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const refreshing = useRef<Promise<void> | null>(null);
   const refreshAgain = useRef(false);
   const unloadedRefreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** setNotify calls still in flight, by room: a list fetched meanwhile keeps showing the new value. */
-  const notifyPending = useRef(new Map<string, { notify: RoomSummary['notify']; call: number }>());
+  /** Rooms with setNotify calls in flight: a list fetched meanwhile keeps showing what they show. */
+  const notifyTracks = useRef(new Map<string, NotifyTrack>());
   const notifyCalls = useRef(0);
   /** Edits/unsends waiting for their ack, by message id. */
   const changeWaits = useRef(new Map<string, { roomId: string; timer: ReturnType<typeof setTimeout> }>());
@@ -161,7 +162,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         refreshAgain.current = false;
         try {
           let list = await api.rooms();
-          for (const [roomId, p] of notifyPending.current) list = withNotify(list, roomId, p.notify);
+          for (const [roomId, track] of notifyTracks.current) list = withNotify(list, roomId, notifyShown(track));
           roomsRef.current = list;
           setRooms(list);
           setRoomsError(false);
@@ -178,25 +179,35 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     return run;
   }, []);
 
-  const setNotify = useCallback(async (roomId: string, notify: RoomSummary['notify']): Promise<void> => {
-    const show = (value: RoomSummary['notify']) => {
+  const setNotify = useCallback(async function change(roomId: string, notify: RoomSummary['notify']): Promise<void> {
+    const show = (track: NotifyTrack) => {
       if (!roomsRef.current) return;
-      roomsRef.current = withNotify(roomsRef.current, roomId, value);
+      roomsRef.current = withNotify(roomsRef.current, roomId, notifyShown(track));
       setRooms(roomsRef.current);
     };
-    const before = roomsRef.current?.find((r) => r.id === roomId)?.notify;
+    const listValue = roomsRef.current?.find((r) => r.id === roomId)?.notify;
+    if (listValue === undefined) return; // not a room of mine (yet): nothing on screen to change
     const call = ++notifyCalls.current;
-    notifyPending.current.set(roomId, { notify, call });
-    show(notify);
+    // A new choice makes any failure toast for the room out of date.
+    toast.dismiss(`notify:${roomId}`);
+    const started = notifyStart(notifyTracks.current.get(roomId), listValue, call, notify);
+    notifyTracks.current.set(roomId, started);
+    show(started);
+    let ok = true;
     try {
       await api.setRoomNotify(roomId, notify);
     } catch {
-      // Only the latest call for the room decides what it shows.
-      if (notifyPending.current.get(roomId)?.call === call && before !== undefined) show(before);
-      toast('ทำไม่สำเร็จ ลองอีกครั้ง');
-    } finally {
-      if (notifyPending.current.get(roomId)?.call === call) notifyPending.current.delete(roomId);
+      ok = false;
     }
+    // Back to the newest call still in flight, else to what the server last confirmed (lib/notifyTrack).
+    const settled = notifySettle(notifyTracks.current.get(roomId) ?? started, call, ok);
+    if (notifySettled(settled)) notifyTracks.current.delete(roomId);
+    else notifyTracks.current.set(roomId, settled);
+    show(settled);
+    // One toast per room, only for the newest choice; its retry sends that choice again (lib/notifyTrack).
+    const next = notifyToastAfter(settled, call, ok);
+    if (next === 'dismiss') toast.dismiss(`notify:${roomId}`);
+    else if (next === 'show') toast('ทำไม่สำเร็จ ลองอีกครั้ง', { id: `notify:${roomId}`, action: { label: 'ลองใหม่', onAction: () => void change(roomId, notify) } });
   }, []);
 
   // ---- delivered / read -----------------------------------------------------

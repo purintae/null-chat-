@@ -1,5 +1,6 @@
-import { BellOff, LoaderCircle, MessageCircle, Plus, RefreshCw, Share, WifiOff } from 'lucide-react';
+import { BellOff, MessageCircle, Plus, RefreshCw, Share } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
 import { chatRowLabel, previewText, roomPreview } from '../lib/roomPreview';
@@ -8,14 +9,12 @@ import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
 import { useSession } from '../session';
 import { Avatar } from '../ui/Avatar';
-import { Banner } from '../ui/Banner';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Screen } from '../ui/Screen';
 import { SearchField } from '../ui/SearchField';
 import { toast } from '../ui/toast';
 import { BarButton, LargeTitleBar } from '../ui/TopBar';
-import { useConnBanner } from '../useConnBanner';
 
 /** The chats tab's root (spec 7.1, Figma 01, D13, D16): newest room first, filtered by name. */
 export function Chats() {
@@ -34,20 +33,20 @@ export function Chats() {
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle ? rows.filter((r) => r.name.toLocaleLowerCase().includes(needle)) : rows;
   const now = Date.now();
-  const notice = useConnectionNotice();
+  const { notice } = useConnectionNotice('ออฟไลน์อยู่');
 
   let body;
   if (rooms === null) {
     body = roomsError ? (
-      <div className="flex flex-col items-center px-8 py-12 text-center">
+      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
         <h2 className="text-title font-bold text-ink">โหลดรายการแชทไม่สำเร็จ</h2>
-        <p className="mt-1 text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-6">
+        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
+        <div className="mt-[24px]">
           <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={() => refreshRooms()} />
         </div>
       </div>
     ) : (
-      <p role="status" className="px-4 py-12 text-center text-secondary text-sub">
+      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
         กำลังโหลด…
       </p>
     );
@@ -75,7 +74,7 @@ export function Chats() {
       </div>
     );
   } else if (shown.length === 0) {
-    body = <p className="px-8 py-12 text-center text-secondary text-sub">ไม่พบแชทที่ตรงกับคำค้นหา</p>;
+    body = <p className="px-[32px] py-[48px] text-center text-secondary text-sub">ไม่พบแชทที่ตรงกับคำค้นหา</p>;
   } else {
     body = (
       <ul>
@@ -104,7 +103,7 @@ export function Chats() {
       bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice} />}
     >
       {rows.length > 0 && (
-        <div className="px-4 py-2">
+        <div className="px-[16px] py-[8px]">
           <SearchField value={query} onChange={setQuery} label="ค้นหาแชท" />
         </div>
       )}
@@ -125,43 +124,20 @@ function ChatRow(row: { name: string; online: boolean; preview: string; time: st
       type="button"
       onClick={onOpen}
       aria-label={chatRowLabel(row)}
-      className="flex min-h-20 w-full cursor-pointer items-start gap-3 px-4 py-3 text-left hover:bg-chip/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink active:bg-chip"
+      className="flex min-h-20 w-full cursor-pointer items-start gap-[12px] px-[16px] py-[12px] text-left hover:bg-chip/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink active:bg-chip"
     >
       <Avatar name={name} size={56} online={online} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
+        <span className="flex min-w-0 items-center gap-[6px]">
           <span className="truncate text-body font-bold text-ink">{name}</span>
           {muted && <BellOff aria-hidden className="size-[14px] shrink-0 text-sub" />}
         </span>
         <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">{preview}</span>
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-2">
+      <span className="flex shrink-0 flex-col items-end gap-[8px]">
         <span className="text-caption text-sub">{time}</span>
-        {unread > 0 && <span className="min-w-[22px] rounded-full bg-primary px-1.5 py-0.5 text-center text-caption font-bold text-on-primary">{countLabel(unread)}</span>}
+        {unread > 0 && <span className="min-w-[22px] rounded-full bg-primary px-[6px] py-[2px] text-center text-caption font-bold text-on-primary">{countLabel(unread)}</span>}
       </span>
     </button>
   );
-}
-
-/**
- * The connection notice under the title (spec 12, Figma D16), one at a time: offline, then can't
- * connect (with retry), then "connecting" (after 1 s, so it doesn't flash). Each is its own status
- * region (Banner is one already); null when the socket is fine, so the bar keeps its height.
- */
-function useConnectionNotice() {
-  const banner = useConnBanner();
-  const { reconnect } = useSession();
-  if (banner === 'connecting') {
-    return (
-      <p role="status" className="flex items-center justify-center gap-2 text-caption text-sub">
-        <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
-        กำลังเชื่อมต่อ…
-      </p>
-    );
-  }
-  if (banner === 'failed') {
-    return <Banner action={<Button kind="secondary" size="sm" label="ลองใหม่" onClick={reconnect} />}>เชื่อมต่อกับเซิร์ฟเวอร์ไม่ได้ ข้อความใหม่อาจยังไม่ขึ้น</Banner>;
-  }
-  if (banner === 'offline') return <Banner icon={WifiOff}>ออฟไลน์อยู่</Banner>;
-  return null;
 }

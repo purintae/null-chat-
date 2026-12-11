@@ -18,3 +18,38 @@ export function isStandalone(nav: { standalone?: boolean }, displayModeStandalon
 export function shouldShowInstallGate(e: { ios: boolean; standalone: boolean; skipped: boolean }): boolean {
   return e.ios && !e.standalone && !e.skipped;
 }
+
+export interface Platform {
+  ios: boolean;
+  /** Opened as a home-screen app. */
+  standalone: boolean;
+  inApp: ReturnType<typeof inAppBrowser>;
+}
+
+/** This browser, read once by the screens that need it (the answers don't change while a page is open). */
+export function currentPlatform(): Platform {
+  const ua = navigator.userAgent;
+  return {
+    ios: isIos(ua, navigator.maxTouchPoints),
+    standalone: isStandalone(navigator as { standalone?: boolean }, matchMedia('(display-mode: standalone)').matches),
+    inApp: inAppBrowser(ua),
+  };
+}
+
+/** "ใช้ใน Safari ต่อ" was pressed on this device before (spec 6.1). Storage that throws reads as not pressed. */
+export function installSkipped(storage: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return storage.getItem(INSTALL_SKIP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Remembers "ใช้ใน Safari ต่อ"; where storage is refused it holds for this page only (the caller's state). */
+export function skipInstall(storage: Pick<Storage, 'setItem'>): void {
+  try {
+    storage.setItem(INSTALL_SKIP_KEY, '1');
+  } catch {
+    /* private mode or full: the screen still moves on */
+  }
+}

@@ -138,6 +138,74 @@ describe('createConfirmQueue', () => {
     await expect(a).resolves.toBeNull();
   });
 
+  describe('confirmDelay (the login approval: a tap meant for what was under the dialog)', () => {
+    /** Questions are `name:delayMs`; the clock is set by the test. */
+    function delayed() {
+      let now = 1000;
+      const shown: (string | null)[] = [];
+      let closes = 0;
+      const queue = createConfirmQueue<string>({
+        show: (q) => shown.push(q),
+        close: () => closes++,
+        confirmDelay: (q) => Number(q.split(':')[1] ?? 0),
+        now: () => now,
+      });
+      return { queue, shown, closes: () => closes, tick: (ms: number) => (now += ms) };
+    }
+
+    it('ignores a confirm in the first moments after the question shows; it stays on screen', async () => {
+      const { queue, closes, tick } = delayed();
+      const a = track(queue.ask('login:600'));
+      tick(599);
+      expect(queue.answer(true)).toBe(false);
+      await flush();
+      expect([a.done, closes(), queue.current()]).toEqual([false, 0, 'login:600']);
+      tick(1);
+      expect(queue.answer(true)).toBe(true);
+      await flush();
+      expect(a).toEqual({ done: true, value: true });
+      expect(closes()).toBe(1);
+    });
+
+    it('cancel and dismiss work at once', async () => {
+      const { queue, tick } = delayed();
+      const a = queue.ask('login:600');
+      tick(10);
+      expect(queue.answer(false)).toBe(true);
+      await expect(a).resolves.toBe(false);
+      queue.closed();
+      const b = queue.ask('login:600');
+      expect(queue.answer(null)).toBe(true);
+      await expect(b).resolves.toBeNull();
+    });
+
+    it('counts from when a waiting question comes to the front, not from when it was asked', async () => {
+      const { queue, tick, shown } = delayed();
+      void queue.ask('first:0');
+      const second = track(queue.ask('second:600'));
+      tick(5000);
+      expect(queue.answer(true)).toBe(true);
+      queue.closed();
+      expect(shown.at(-1)).toBe('second:600');
+      // The second tap of a double tap lands on the next question: ignored.
+      tick(100);
+      expect(queue.answer(true)).toBe(false);
+      await flush();
+      expect(second.done).toBe(false);
+      tick(600);
+      expect(queue.answer(true)).toBe(true);
+      await flush();
+      expect(second).toEqual({ done: true, value: true });
+    });
+
+    it('a question without a delay takes a confirm at once', async () => {
+      const { queue } = delayed();
+      const a = queue.ask('plain');
+      expect(queue.answer(true)).toBe(true);
+      await expect(a).resolves.toBe(true);
+    });
+  });
+
   it('dispose answers every question still waiting with null', async () => {
     const { queue } = setup();
     const a = queue.ask('a');

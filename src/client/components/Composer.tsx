@@ -1,30 +1,61 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Send, X } from 'lucide-react';
+import { ArrowUp, Check } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
+import { canSubmit, counterVisible, enterSends, fitTextarea } from '../lib/room';
+import { Button, FOCUS_RING } from '../ui/Button';
+import { COMPOSER_CONTEXT_ID, ComposerBar } from './room/ComposerBar';
 
 interface Props {
-  canSend: boolean;
+  /** 'offline': the field still takes text but the send button is off until the device is back (spec 12). */
+  disabledReason: 'offline' | null;
+  /** The room's summary is not known yet (so neither is canSend): the field and send wait. */
+  waiting: boolean;
   /** Set while replying: name and short text of the original. */
   replyTo: { name: string; text: string } | null;
   /** Set while editing one of my messages. */
   editing: { id: string; text: string } | null;
   onSend(text: string): boolean;
   onEdit(id: string, text: string): boolean;
+  /** Ends the reply or the edit (✕ on the bar, or Escape in the field). */
   onCancel(): void;
   onTyping(): void;
 }
 
-export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, onTyping }: Props) {
+/** Enter sends only where there is a mouse or trackpad (spec 7.2); asked at each key, as a laptop can gain a touch screen. */
+function finePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+}
+
+/**
+ * The composer (spec 7.2, Figma 02): a plain textarea (the kit has none) on `field` with a
+ * `field-stroke` border, radius 24, 48 px and growing to about five lines, and the tinted glass send button.
+ * Its text is at least 16 px, or iOS zooms the page when it takes focus.
+ * Editing (D11) puts the message's text in the field and turns send into "บันทึก" (`check`); what
+ * was typed before comes back once the edit is saved or cancelled. A reply keeps what is typed.
+ */
+export function Composer({ disabledReason, waiting, replyTo, editing, onSend, onEdit, onCancel, onTyping }: Props) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const latestText = useRef(text);
+  useEffect(() => {
+    latestText.current = text;
+  });
 
+  // The draft typed before an edit began, put back when the edit ends (saved or not).
+  const draft = useRef<string | null>(null);
   const editingId = editing?.id;
   const editingText = editing?.text;
   useEffect(() => {
     if (editingId !== undefined) {
+      if (draft.current === null) draft.current = latestText.current;
       setText(editingText ?? '');
+      setError(null);
       area.current?.focus();
+    } else if (draft.current !== null) {
+      setText(draft.current);
+      draft.current = null;
     }
   }, [editingId, editingText]);
   const replyKey = replyTo?.text;
@@ -32,53 +63,64 @@ export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, 
     if (replyKey !== undefined) area.current?.focus();
   }, [replyKey]);
 
-  if (!canSend) {
-    return (
-      <p role="status" className="border-t border-neutral-200 p-4 text-center text-neutral-500">
-        ส่งข้อความไม่ได้
-      </p>
-    );
-  }
+  // Grow with the text, up to five lines; then it scrolls inside.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const s = getComputedStyle(el);
+    const fit = fitTextarea({
+      scrollHeight: el.scrollHeight,
+      lineHeight: parseFloat(s.lineHeight) || 24,
+      padding: parseFloat(s.paddingTop) + parseFloat(s.paddingBottom),
+      border: parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth),
+    });
+    el.style.height = `${fit.height}px`;
+    el.style.overflowY = fit.scrolls ? 'auto' : 'hidden';
+  }, [text]);
 
-  const trimmed = text.trim();
+  const sendable = canSubmit({ text, offline: disabledReason === 'offline', waiting });
   const tooLong = text.length > MESSAGE_MAX;
-  const ready = trimmed.length > 0 && !tooLong;
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!ready) return;
+    if (!sendable) return;
     setError(null);
     const ok = editing ? onEdit(editing.id, text) : onSend(text);
-    if (ok) setText('');
-    else setError('ส่งไม่ได้ในตอนนี้ ลองอีกครั้ง');
+    // A saved edit gives the field back its draft (the effect above); a sent message empties it.
+    if (ok && !editing) setText('');
+    else if (!ok) setError('ส่งไม่ได้ในตอนนี้ ลองอีกครั้ง');
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Escape' && !e.nativeEvent.isComposing && (replyTo || editing)) {
+      e.preventDefault();
+      cancel();
+      return;
+    }
+    if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, finePointer())) {
       e.preventDefault();
       submit();
     }
   }
 
   function cancel() {
-    setText('');
     setError(null);
     onCancel();
+    // ✕ goes away under a keyboard or mouse user's focus: the field takes it. A tap on a phone
+    // that left nothing focused doesn't bring the keyboard up.
+    if (form.current?.contains(document.activeElement)) area.current?.focus();
   }
 
   return (
-    <form onSubmit={submit} className="border-t border-neutral-200 p-2">
-      {(replyTo || editing) && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-md bg-neutral-100 px-3 py-2 text-sm">
-          <p className="min-w-0 truncate">
-            {editing ? 'กำลังแก้ไขข้อความ' : `ตอบกลับ ${replyTo!.name}: ${replyTo!.text}`}
-          </p>
-          <button type="button" onClick={cancel} aria-label="ยกเลิก" className="shrink-0 rounded p-1">
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
+    <form ref={form} onSubmit={submit} className="flex flex-col gap-[8px]">
+      <ComposerBar replyTo={replyTo} editing={editing !== null} onCancel={cancel} />
+      {counterVisible(text.length) && (
+        <p className={`self-end px-[8px] text-meta ${tooLong ? 'text-danger' : 'text-sub'}`}>
+          {text.length}/{MESSAGE_MAX}
+        </p>
       )}
-      <div className="flex items-end gap-2">
+      <div className="flex items-end gap-[8px]">
         <label htmlFor="composer" className="sr-only">
           ข้อความ
         </label>
@@ -87,31 +129,33 @@ export function Composer({ canSend, replyTo, editing, onSend, onEdit, onCancel, 
           ref={area}
           value={text}
           rows={1}
+          disabled={waiting}
           placeholder="พิมพ์ข้อความ"
           onChange={(e) => {
             setText(e.target.value);
             if (e.target.value.trim() && !editing) onTyping();
           }}
           onKeyDown={onKeyDown}
-          className="max-h-40 min-h-10 flex-1 resize-none rounded-md border border-neutral-300 px-3 py-2 text-base"
+          aria-describedby={replyTo || editing ? COMPOSER_CONTEXT_ID : undefined}
+          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
         />
-        <button
+        <Button
           type="submit"
-          disabled={!ready}
-          aria-label="ส่ง"
-          className="rounded-md bg-black p-3 text-white disabled:opacity-40"
-        >
-          <Send size={18} aria-hidden="true" />
-        </button>
+          kind="primary"
+          size="lg"
+          iconOnly
+          icon={editing ? Check : ArrowUp}
+          label={editing ? 'บันทึก' : 'ส่ง'}
+          disabled={!sendable}
+          // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.
+          onMouseDown={(e) => e.preventDefault()}
+        />
       </div>
-      {(tooLong || text.length > MESSAGE_MAX - 200) && (
-        <p className={`mt-1 text-xs ${tooLong ? 'text-red-600' : 'text-neutral-500'}`}>
-          {text.length}/{MESSAGE_MAX}
+      {error && (
+        <p role="alert" className="px-[8px] text-caption text-danger">
+          {error}
         </p>
       )}
-      <p role="alert" className="min-h-4 text-xs text-red-600">
-        {error}
-      </p>
     </form>
   );
 }

@@ -52,6 +52,8 @@
   --color-danger: #b3261e;
 
   /* Type scale: px / 17 in rem (1rem = the user's body size on iOS). */
+  --text-display: 2.353rem;
+  --text-display--line-height: 1.2; /* 48/40: the waiting screen's countdown */
   --text-title-xl: 2rem;
   --text-title-xl--line-height: 1.294; /* 44/34 */
   --text-title-lg: 1.647rem;
@@ -119,7 +121,7 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
 }
-/* Signed-out screens (min-h-dvh) can still scroll inside #root on small phones. */
+/* A fallback only: every screen fills .app-shell and scrolls inside itself, so #root never does. */
 #root {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -127,6 +129,21 @@ body {
 .app-shell {
   height: 100vh;
   height: 100dvh;
+}
+
+/*
+  A page's title that the shell focuses after a navigation (AppShell and AuthFrame give it
+  tabindex -1, so keyboard and screen reader users start there). It is not a control, so it shows
+  no ring at all: Safari counts a script's focus with no pointer input before it (a page opened
+  from a link or reloaded) as :focus-visible and drew a thick ring on the title. Buttons, fields,
+  rows and bubbles keep the token ring of spec 13. In the base layer, so a heading's own classes
+  can still change it.
+*/
+@layer base {
+  h1[tabindex="-1"]:focus,
+  h1[tabindex="-1"]:focus-visible {
+    outline: none;
+  }
 }
 
 /*
