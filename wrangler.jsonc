@@ -13,8 +13,7 @@
     {
       "binding": "DB",
       "database_name": "null-chat-dev",
-      // Placeholder: real database is created in Task 15. Tests use miniflare's local D1.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "d2e795cc-1bdc-466e-9426-82cfd2c258c2",
       "migrations_dir": "migrations"
     }
   ],
