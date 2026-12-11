@@ -1,7 +1,8 @@
 import { Lock } from 'lucide-react';
 import type { Peer } from '@/shared/types';
-import { api, ApiError } from '../api';
+import { api } from '../api';
 import { apiErrorText } from '../copy';
+import { requestLooksSent } from '../lib/friends';
 import { useRooms } from '../rooms';
 import { Button } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
@@ -34,7 +35,7 @@ export function ClosedRoomBar({ peer, peerName, blockedByMe }: { peer: Peer | nu
       await api.requestFriend(peer.username);
     } catch (err) {
       // The same answer as for a request that went through (as on the add-friend form), unless it truly failed.
-      if (!(err instanceof ApiError && err.status !== 429 && err.status < 500)) {
+      if (!requestLooksSent(err)) {
         toast(apiErrorText(err));
         return;
       }

@@ -7,8 +7,26 @@ import type { ReactNode } from 'react';
  * With `onClick` the whole row is one button; then `trailing` must not hold another control.
  * `danger` paints the title and the leading icon `danger` (block, sign out).
  * Rows are transparent: the group around them (`bg-surface rounded-2xl`, `line` separators) is the screen's.
+ * `label` (a row with `onClick` only) is what a screen reader says for the whole row instead of its
+ * contents in DOM order, e.g. the name before the avatar's "ออนไลน์".
  */
-export function ListRow({ leading, title, subtitle, trailing, onClick, danger = false }: { leading?: ReactNode; title: ReactNode; subtitle?: ReactNode; trailing?: ReactNode; onClick?(): void; danger?: boolean }) {
+export function ListRow({
+  leading,
+  title,
+  subtitle,
+  trailing,
+  onClick,
+  danger = false,
+  label,
+}: {
+  leading?: ReactNode;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  trailing?: ReactNode;
+  onClick?(): void;
+  danger?: boolean;
+  label?: string;
+}) {
   const hasSubtitle = subtitle !== undefined && subtitle !== null && subtitle !== '';
   const body = (
     <>
@@ -26,6 +44,7 @@ export function ListRow({ leading, title, subtitle, trailing, onClick, danger = 
     <button
       type="button"
       onClick={onClick}
+      aria-label={label}
       // The outline is drawn inside the row: a group with rounded corners clips what is outside.
       className={`${look} cursor-pointer hover:bg-chip/60 active:bg-chip focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink`}
     >

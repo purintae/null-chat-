@@ -98,6 +98,12 @@ export function top(s: NavState): Route {
   return s.stack.at(-1) ?? { name: 'tab', tab: s.tab };
 }
 
+/** The screen back would show: the page under the top one, or the tab root; null on a tab root. */
+export function below(s: NavState): Route | null {
+  if (!s.stack.length) return null;
+  return s.stack.at(-2) ?? { name: 'tab', tab: s.tab };
+}
+
 /**
  * How a tab switch moves history. Chats is always the base entry: leaving it pushes, moving
  * between other tabs replaces, and returning to it goes back. A same-tab "switch" changes

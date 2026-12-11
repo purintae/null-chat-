@@ -9,7 +9,9 @@ import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
 import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
 import { RoomsProvider, useRooms } from './rooms';
+import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
+import { FriendPage } from './screens/FriendPage';
 import { Friends } from './screens/Friends';
 import { Room } from './screens/Room';
 import { Settings } from './screens/Settings';
@@ -110,19 +112,11 @@ function Shell() {
 }
 
 function TabRoot({ tab }: { tab: Tab }) {
-  const nav = useNav();
   switch (tab) {
     case 'chats':
       return <Chats />;
-    // TEMPORARY (R4): the old friends screen until Task 11.
     case 'friends':
-      return (
-        <Screen tabBar bar={<LargeTitleBar title="เพื่อน" />}>
-          <div className="px-4 pt-2">
-            <Friends onOpenRoom={(roomId) => nav.push({ name: 'room', roomId })} addedNotice={false} />
-          </div>
-        </Screen>
-      );
+      return <Friends />;
     // TEMPORARY (R4): the activity list comes in Task 12.
     case 'activity':
       return (
@@ -154,24 +148,17 @@ const MORE_TITLE: Record<MorePage, string> = {
 
 /** The page on top of the stack. Signed-out routes (/add/, /signin) have none here: the shell leaves them. */
 function Page({ route }: { route: Route }) {
-  const nav = useNav();
   switch (route.name) {
     case 'room':
       return <Room key={route.roomId} roomId={route.roomId} />;
     case 'newChat':
       return <FriendPicker />;
-    // TEMPORARY (R4): the old friends screen, which holds the add form, until Task 11.
     case 'addFriend':
-      return (
-        <Screen bar={<NavBar onBack={nav.back} title="เพิ่มเพื่อน" />}>
-          <div className="px-4 pt-2">
-            <Friends onOpenRoom={(roomId) => nav.push({ name: 'room', roomId })} addedNotice={false} />
-          </div>
-        </Screen>
-      );
-    // TEMPORARY (R4): these pages come in Tasks 11, 13 and 14.
+      return <AddFriend />;
+    // The same page from a friends-tab row and from a room's title.
     case 'friend':
-      return <Placeholder title="หน้าของเพื่อน" />;
+      return <FriendPage key={route.userId} userId={route.userId} />;
+    // TEMPORARY (R4): these pages come in Tasks 13 and 14.
     case 'more':
       return <Placeholder title={MORE_TITLE[route.page]} />;
     case 'install':

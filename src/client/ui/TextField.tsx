@@ -9,22 +9,27 @@ export type TextFieldProps = {
   onChange(v: string): void;
   hint?: ReactNode;
   /** Shown beside the field, not as a toast (spec 12): a 2 px danger border, a CircleX and the words. */
-  error?: string | null;
+  error?: ReactNode;
   /** A button beside the field, in its 48 px row (so `size="lg"`), like "ส่งคำขอ" (Figma 06). */
   action?: ReactNode;
+  /**
+   * For a field under a heading that already says what it is for (Figma 06: "เพิ่มด้วย username"):
+   * the label is read out but not drawn, and the placeholder shows what to type.
+   */
+  hideLabel?: boolean;
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'value' | 'onChange'>;
 
 /**
  * A plain input (not glass, spec 11.1): 48 px, rounded-3xl, `field` on `field-stroke`.
  * Its row is a 48 px row, so a button beside it is `lg`.
  */
-export function TextField({ id, label, value, onChange, hint, error, action, className = '', ...rest }: TextFieldProps) {
+export function TextField({ id, label, value, onChange, hint, error, action, hideLabel = false, className = '', ...rest }: TextFieldProps) {
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
   const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined;
   return (
     <div className={`flex flex-col ${className}`}>
-      <label htmlFor={id} className="mb-1.5 text-caption font-bold text-sub">
+      <label htmlFor={id} className={hideLabel ? 'sr-only' : 'mb-1.5 text-caption font-bold text-sub'}>
         {label}
       </label>
       <div className="flex items-center gap-2">

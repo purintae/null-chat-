@@ -10,6 +10,11 @@ export interface Nav {
   tab: Tab;
   /** Stacked pages over the tab root (the tab bar shows only at 0). */
   depth: number;
+  /**
+   * The screen under the top page (another page or the tab root), null on a tab root. Lets a page
+   * go back to a screen instead of stacking it again (the friend page's "แชท" from that room).
+   */
+  below: Route | null;
   push(r: Route): void;
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
@@ -149,6 +154,7 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       route: model.top(state),
       tab: state.tab,
       depth: state.stack.length,
+      below: model.below(state),
       push: api.push,
       back: api.back,
       switchTab: api.switchTab,

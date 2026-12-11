@@ -6,6 +6,7 @@ import { parsePath, TAB_PATH, toPath, type Route } from '@/client/nav/routes';
 import {
   afterPop,
   back,
+  below,
   fromRoute,
   historyIndex,
   historyOp,
@@ -112,6 +113,11 @@ describe('fromRoute (deep links)', () => {
 });
 
 describe('stack', () => {
+  it('below: the page under the top one, the tab root under a lone page, nothing on a root', () => {
+    expect(below(CHATS)).toBeNull();
+    expect(below({ tab: 'friends', stack: [friend('u')] })).toEqual(tab('friends'));
+    expect(below({ tab: 'chats', stack: [room('r'), friend('u')] })).toEqual(room('r'));
+  });
   it('top is the tab root when the stack is empty', () => {
     expect(top(FRIENDS)).toEqual(tab('friends'));
     expect(top({ tab: 'chats', stack: [room('x')] })).toEqual(room('x'));
