@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { FRIEND_REQUEST_PER_USER, USERNAME_INPUT_MAX } from '../../shared/limits';
-import { normalizeUsername } from '../../shared/names';
+import { isUsernameFormat, usernameFromInput } from '../../shared/names';
 import { hit } from '../auth/ratelimit';
 import { requireSession } from '../auth/session';
 import type { AppEnv } from '../env';
@@ -27,11 +27,13 @@ friendRoutes.post('/friends/requests', async (c) => {
   try {
     const b = (await c.req.json()) as { username?: unknown };
     if (typeof b.username !== 'string') return c.json({ error: 'invalid_body' }, 400);
-    username = normalizeUsername(b.username);
+    // Accepts a username, @username, or the pasted "ลิงก์ของฉัน" URL.
+    username = usernameFromInput(b.username);
   } catch {
     return c.json({ error: 'invalid_body' }, 400);
   }
-  if (username.length > USERNAME_INPUT_MAX) return c.json({ error: 'invalid' }, 400);
+  // Shape only — says nothing about whether the account exists.
+  if (username.length > USERNAME_INPUT_MAX || !isUsernameFormat(username)) return c.json({ error: 'invalid' }, 400);
   // Before the lookup, so the limit also caps username probing.
   if (!(await hit(c.env, `friend_req:${me}`, FRIEND_REQUEST_PER_USER.limit, FRIEND_REQUEST_PER_USER.windowSec))) {
     return c.json({ error: 'rate_limited' }, 429);

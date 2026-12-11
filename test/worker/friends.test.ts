@@ -97,7 +97,7 @@ describe('friends', () => {
     await befriend(a, b);
     const before = await env.DB.prepare('SELECT * FROM relationships').all();
     const bodies: unknown[] = [];
-    for (const username of ['nobody-here', a.user.username, b.user.username]) {
+    for (const username of ['nobody-23456a', a.user.username, b.user.username]) {
       const res = await post('/api/friends/requests', { username }, a.cookie);
       expect(res.status).toBe(202);
       bodies.push(await res.json());
@@ -186,9 +186,9 @@ describe('friends', () => {
   it('21st request in an hour is 429', async () => {
     const a = await signup('Alice');
     for (let i = 0; i < FRIEND_REQUEST_PER_USER.limit; i++) {
-      expect((await post('/api/friends/requests', { username: `nobody${i}` }, a.cookie)).status).toBe(202);
+      expect((await post('/api/friends/requests', { username: `nobody-2345${'abcdefghjkmnpqrstuvwxyz'[i]}a` }, a.cookie)).status).toBe(202);
     }
-    const res = await post('/api/friends/requests', { username: 'nobody-x' }, a.cookie);
+    const res = await post('/api/friends/requests', { username: 'nobody-zzzzzz' }, a.cookie);
     expect(res.status).toBe(429);
   });
 
@@ -384,5 +384,29 @@ describe('admin delete account', () => {
     expect((await del(`/api/admin/users/${other.user.id}`, u.cookie)).status).toBe(403);
     expect((await del('/api/admin/users/nope', admin.cookie)).status).toBe(404);
     expect((await del(`/api/admin/users/${admin.user.id}`, admin.cookie)).status).toBe(400);
+  });
+});
+
+describe('add-friend input forms', () => {
+  it('accepts the pasted "ลิงก์ของฉัน" URL and @username', async () => {
+    const a = await signup('Jean Purin');
+    const b = await signup('Mary Lee');
+    const c = await signup('Somchai Dee');
+    const link = `https://null-chat-dev.example.workers.dev/add/${b.user.username}`;
+    expect((await post('/api/friends/requests', { username: link }, a.cookie)).status).toBe(202);
+    expect((await post('/api/friends/requests', { username: `@${c.user.username}` }, a.cookie)).status).toBe(202);
+    const out = (await lists(a)).outgoing.map((p) => p.username).sort();
+    expect(out).toEqual([b.user.username, c.user.username].sort());
+  });
+
+  it('rejects a malformed username with 400 before counting it against the rate limit', async () => {
+    const a = await signup('Jean Purin');
+    const res = await post('/api/friends/requests', { username: 'Jean' }, a.cookie);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'invalid' });
+    const row = await env.DB.prepare('SELECT count(*) AS n FROM rate_limits WHERE key = ?')
+      .bind(`friend_req:${a.user.id}`)
+      .first<{ n: number }>();
+    expect(row?.n).toBe(0);
   });
 });

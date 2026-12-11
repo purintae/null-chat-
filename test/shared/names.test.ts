@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   deriveUsernameBase,
+  isUsernameFormat,
   normalizeUsername,
   randomSuffix,
+  usernameFromInput,
   validateProfileName,
 } from '@/shared/names';
 
@@ -47,4 +49,29 @@ describe('normalizeUsername', () => {
   it('lowercases and trims', () => {
     expect(normalizeUsername('  Jean-K3X9PQ ')).toBe('jean-k3x9pq');
   });
+});
+
+describe('usernameFromInput / isUsernameFormat', () => {
+  it.each([
+    ['jean-c72mne', 'jean-c72mne'],
+    ['  Jean-C72MNE ', 'jean-c72mne'],
+    ['@jean-c72mne', 'jean-c72mne'],
+    ['https://null-chat-dev.purin-tae1997.workers.dev/add/jean-c72mne', 'jean-c72mne'],
+    ['https://chat.example/add/mary-jane-zw8hmm/', 'mary-jane-zw8hmm'],
+    ['https://chat.example/add/jean-c72mne?x=1#y', 'jean-c72mne'],
+    ['null-chat-dev.purin-tae1997.workers.dev/add/jean-c72mne', 'jean-c72mne'],
+  ])('reads %j as %j', (input, expected) => {
+    expect(usernameFromInput(input)).toBe(expected);
+  });
+
+  it.each(['jean-c72mne', 'mary-jane-zw8hmm', 'j-23456a'])('accepts %j', (u) => {
+    expect(isUsernameFormat(u)).toBe(true);
+  });
+
+  it.each(['jean', 'jean purin', 'Jean', 'jean-c72mn', 'jean-c72mne1', 'jean-c72mn0', '-c72mne', 'https://x/add/jean-c72mne', 'จีน-c72mne'])(
+    'rejects %j',
+    (u) => {
+      expect(isUsernameFormat(u)).toBe(false);
+    },
+  );
 });

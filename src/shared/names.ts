@@ -63,3 +63,36 @@ export function randomSuffix(): string {
 export function normalizeUsername(input: string): string {
   return input.trim().toLowerCase();
 }
+
+/**
+ * What a person types or pastes into "add friend": a username, an `@username`,
+ * or the "ลิงก์ของฉัน" URL (`…/add/<username>`). Returns the normalized username.
+ */
+export function usernameFromInput(input: string): string {
+  let s = input.trim();
+  const at = s.indexOf('/add/');
+  if (at !== -1) {
+    s = s.slice(at + '/add/'.length).split(/[/?#]/)[0] ?? '';
+    try {
+      s = decodeURIComponent(s);
+    } catch {
+      /* keep the raw segment; the format check rejects it */
+    }
+  }
+  if (s.startsWith('@')) s = s.slice(1);
+  return normalizeUsername(s);
+}
+
+const USERNAME_RE = new RegExp(
+  `^[a-z]+(?:-[a-z]+)*-[${USERNAME_ALPHABET}]{6}$`,
+);
+
+/**
+ * Shape check only (`<first word>-<6-char suffix>`): says nothing about whether
+ * the account exists, so it can be shown to the user without an existence oracle.
+ */
+export function isUsernameFormat(username: string): boolean {
+  if (!USERNAME_RE.test(username)) return false;
+  const base = username.slice(0, -7);
+  return base.length >= 1 && base.length <= 20;
+}

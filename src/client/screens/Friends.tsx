@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Copy } from 'lucide-react';
-import { normalizeUsername } from '@/shared/names';
+import { isUsernameFormat, usernameFromInput } from '@/shared/names';
 import type { Peer } from '@/shared/types';
 import { api, ApiError, type FriendLists } from '../api';
 import { apiErrorText } from '../copy';
@@ -47,11 +47,17 @@ export function Friends({ onOpenRoom, addedNotice }: Props) {
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    const name = normalizeUsername(username);
+    // Accepts a username, @username, or a pasted "ลิงก์ของฉัน" URL.
+    const name = usernameFromInput(username);
     if (!name || busy) return;
+    setSent(false);
+    if (!isUsernameFormat(name)) {
+      // Shape only — says nothing about whether the account exists.
+      setError('ใส่ username เต็ม ๆ หรือวางลิงก์ของเพื่อน เช่น jean-k3x9pq');
+      return;
+    }
     setBusy(true);
     setError(null);
-    setSent(false);
     try {
       await api.requestFriend(name);
       setSent(true);
@@ -114,18 +120,21 @@ export function Friends({ onOpenRoom, addedNotice }: Props) {
         </h2>
         <form onSubmit={add} className="flex gap-2">
           <label htmlFor="friend-username" className="sr-only">
-            username ของเพื่อน
+            username หรือลิงก์ของเพื่อน
           </label>
           <input
             id="friend-username"
             value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="username ของเพื่อน"
+            onChange={(e) => {
+              setUsername(e.target.value);
+              setError(null);
+            }}
+            placeholder="username หรือลิงก์ของเพื่อน"
             autoCapitalize="none"
             autoCorrect="off"
             className="min-w-0 flex-1 rounded-md border border-neutral-300 px-3 py-2 text-base"
           />
-          <button type="submit" disabled={!normalizeUsername(username) || busy} className="rounded-md bg-black px-4 py-2 text-white disabled:opacity-40">
+          <button type="submit" disabled={!usernameFromInput(username) || busy} className="rounded-md bg-black px-4 py-2 text-white disabled:opacity-40">
             เพิ่ม
           </button>
         </form>
