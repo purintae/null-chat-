@@ -80,6 +80,20 @@ describe('activity log', () => {
     expect((await activity(a)).items).toHaveLength(0);
   });
 
+  it('blocking a requester who had already blocked me reads as blocked too (no tell)', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(a, b);
+    // Alice blocks Bob after asking; Bob's row is still open (the server never says why).
+    expect((await post(`/api/friends/${b.user.id}/block`, {}, a.cookie)).status).toBe(200);
+    expect((await activity(b)).items[0]).toMatchObject({ kind: 'friend.request', resolution: null });
+    // Bob blocks Alice: her block stands, and his row reads exactly as after any block.
+    expect((await post(`/api/friends/${a.user.id}/block`, {}, b.cookie)).status).toBe(200);
+    expect((await activity(b)).items[0]).toMatchObject({ kind: 'friend.request', resolution: 'blocked' });
+    const rel = await env.DB.prepare('SELECT blocked_by FROM relationships WHERE status = ?').bind('blocked').all<{ blocked_by: string }>();
+    expect(rel.results.map((r) => r.blocked_by)).toContain(a.user.id);
+  });
+
   it('a login request carries device and expiry, resolves on decision, and reads as expired after its time', async () => {
     const a = await signup('Alice');
     const sock = await openSocket(a.cookie);

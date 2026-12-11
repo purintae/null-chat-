@@ -1,10 +1,11 @@
 import { Ban, Bell, ChevronRight, Ellipsis, Laptop, RefreshCw, ShieldCheck, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu';
 import type { ActivityItem, ActivityResolution } from '@/shared/activity';
 import { useActivity, useNow } from '../activity';
 import { api, ApiError } from '../api';
 import { apiErrorText } from '../copy';
+import { countdown } from '../lib/format';
 import { isLiveLogin, personName, rowModel, splitSections, type DeviceKind, type RowModel, type RowOpen } from '../lib/activity';
 import { roomsByPeer } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
@@ -44,11 +45,18 @@ export function Activity() {
     if (showing && awake && openSeenAt !== null && unseen > 0) markSeen();
   }, [showing, awake, openSeenAt, unseen, markSeen]);
 
-  // The clock is read at each render; the interval only brings the next one (each second while a
-  // login request counts down, else for "5 นาทีที่แล้ว").
-  const hasLive = items?.some((i) => isLiveLogin(i, Date.now())) ?? false;
-  useNow(hasLive ? 1000 : 30_000, showing && awake);
+  // The clock is read at each render. The list renders again every 30 s (for "5 นาทีที่แล้ว") and
+  // when a login request runs out; the seconds of a countdown tick in its own line (LiveLeft), so
+  // the rows around it are not drawn again every second.
+  useNow(30_000, showing && awake);
   const now = Date.now();
+  const nextEnd = items?.reduce((end, i) => (isLiveLogin(i, now) ? Math.min(end, i.data.expiresAt!) : end), Infinity) ?? Infinity;
+  const [, wake] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!Number.isFinite(nextEnd) || !showing) return;
+    const t = setTimeout(wake, Math.max(0, nextEnd - Date.now()) + 50);
+    return () => clearTimeout(t);
+  }, [nextEnd, showing]);
 
   // Shown under "ใหม่" during this visit: stays there (spec 9.1).
   const sticky = useRef(new Set<string>());
@@ -226,7 +234,7 @@ function ActivityRow({ item, model, unseen, rooms }: { item: ActivityItem; model
         <Phrases text={model.tail} />
       </span>
       <span ref={detail} tabIndex={model.open ? undefined : -1} className="mt-[2px] self-start rounded-[4px] text-caption text-sub tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
-        <Phrases text={model.detail} />
+        {model.live ? <LiveLeft expiresAt={item.data.expiresAt!} /> : <Phrases text={model.detail} />}
       </span>
     </span>
   );
@@ -261,6 +269,12 @@ function ActivityRow({ item, model, unseen, rooms }: { item: ActivityItem; model
       {dot && <span className="flex shrink-0 pt-[7px]">{dot}</span>}
     </div>
   );
+}
+
+/** "เหลือ m:ss" of a live login request, ticking each second by itself (not a live region). */
+function LiveLeft({ expiresAt }: { expiresAt: number }) {
+  const now = useNow(1000);
+  return <>เหลือ {countdown(expiresAt - now)}</>;
 }
 
 /** A bare 48 slot (rem, as the avatar's circle is) with a line icon: no box behind it (spec 9.1, 10.4). */
@@ -308,6 +322,8 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
   const { settle, refresh } = useActivity();
   const confirm = useConfirm();
   const [busy, setBusy] = useState<FriendStep | null>(null);
+  // A second press before the first call returns sends nothing (state would only stop it a render later).
+  const running = useRef(false);
   const userId = item.actor!.userId;
   const name = personName(item);
 
@@ -318,6 +334,8 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
   };
 
   async function run(step: FriendStep): Promise<void> {
+    if (running.current) return;
+    running.current = true;
     const [call, outcome] = CALL[step];
     setBusy(step);
     try {
@@ -328,11 +346,13 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
     } catch (err) {
       answerFailed(err, () => void run(step), refresh);
     } finally {
+      running.current = false;
       setBusy(null);
     }
   }
 
   async function block() {
+    if (running.current) return;
     // Not a friend yet, so this page is not where it is undone (spec 6.5's list is).
     const hadRoom = roomsByPeer(rooms.current?.rooms ?? null).has(userId);
     const answer = await confirm({
@@ -385,9 +405,11 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
 /** [อนุญาต] [ปฏิเสธ] for a live sign-in request, sent the way the dialog sends them. */
 function LoginActions({ item, describedBy, onAnswered }: { item: ActivityItem; describedBy: string; onAnswered(): void }) {
   const { decideLogin } = useActivity();
+  const sent = useRef(false);
   const decide = (approve: boolean) => {
-    if (!item.refId) return;
-    if (decideLogin(item.refId, approve)) onAnswered();
+    if (!item.refId || sent.current) return;
+    sent.current = decideLogin(item.refId, approve);
+    if (sent.current) onAnswered();
     else toast('เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง');
   };
   return (

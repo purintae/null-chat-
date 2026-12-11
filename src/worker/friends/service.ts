@@ -216,8 +216,12 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
   if (!exists) return false;
   const [a, b] = orderedPair(me, other);
   const rel = await getRel(env, me, other);
-  // Already blocked by the other side: never take over their block, and say nothing.
-  if (rel?.status === 'blocked' && rel.blocked_by !== me) return true;
+  // Already blocked by the other side: never take over their block, and say nothing. Their old
+  // request still reads as blocked, as after any block, so my list does not tell the two apart.
+  if (rel?.status === 'blocked' && rel.blocked_by !== me) {
+    await resolveActivity(env, me, 'friend.request', other, 'blocked');
+    return true;
+  }
   // Close the room first: if this throws, D1 is untouched and a retry works.
   const roomId = await findRoomId(env, a, b);
   if (roomId) await setRoomCanSend(env, roomId, [a, b], false);

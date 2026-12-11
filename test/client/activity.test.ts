@@ -66,6 +66,22 @@ describe('mergeFirstPage', () => {
     expect(f.hasMore).toBe(false);
   });
 
+  it('restarts from the first page when it does not reach the items held (no hidden gap)', () => {
+    // Held [c, b]; since then a full page of newer items arrived and more lie between y and c.
+    const prev = feed([item('c', 30), item('b', 20)], { hasMore: false });
+    const f = mergeFirstPage(prev, page([item('z', 100), item('y', 90)], { hasMore: true }));
+    expect(ids(f.items)).toEqual(['z', 'y']);
+    expect(f.hasMore).toBe(true);
+    expect(cursorOf(f.items)).toEqual({ before: 90, beforeId: 'y' });
+  });
+
+  it('keeps the tail when the first page ends exactly at the newest item held', () => {
+    const prev = feed([item('c', 30), item('b', 20)], { hasMore: true });
+    const f = mergeFirstPage(prev, page([item('d', 40), item('c', 30)], { hasMore: true }));
+    expect(ids(f.items)).toEqual(['d', 'c', 'b']);
+    expect(f.hasMore).toBe(true);
+  });
+
   it('orders equal times by id, as the server does', () => {
     const prev = feed([item('x2', 10), item('x1', 10)], { hasMore: true });
     const f = mergeFirstPage(prev, page([item('x3', 10), item('x2', 10)], { hasMore: true }));

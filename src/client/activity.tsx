@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ActivityItem, ActivityResolution } from '@/shared/activity';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { appendOlder, applySeen, cursorOf, mergeFirstPage, outcomeKey, seenMark, settledOutcomes, withOutcomes, type Feed } from './lib/activity';
 import { useSession } from './session';
 import { ACK_TIMEOUT_MS } from './socket';
@@ -34,6 +34,9 @@ export interface Activity {
 
 const ActivityContext = createContext<Activity | null>(null);
 
+/** Waits before sending "seen" again after a failure: longer each time, from the last value on. */
+const SEEN_RETRY_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
+
 export function useActivity(): Activity {
   const a = useContext(ActivityContext);
   if (!a) throw new Error('useActivity must be used inside <ActivityProvider>');
@@ -59,6 +62,10 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   const loading = useRef<Promise<boolean> | null>(null);
   const loadAgain = useRef(false);
   const moreBusy = useRef(false);
+  /** "Seen up to" the server has not taken yet (0: none). It only grows, as the server's marker does. */
+  const seenOwed = useRef(0);
+  const seenTries = useRef(0);
+  const seenTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loginChecks = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   // The ref is the source of truth (computed here, not in a state updater), so code that awaits a
@@ -118,13 +125,42 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     }
   }, [setFeed]);
 
+  /**
+   * Sends what is owed. A failure that may pass (offline, busy, a server error) is sent again later,
+   * and at once after a reconnect, until the server takes it; then every device's count agrees.
+   */
+  const sendSeen = useCallback(function send() {
+    const at = seenOwed.current;
+    clearTimeout(seenTimer.current);
+    if (!at) return;
+    api.activitySeen(at).then(
+      () => {
+        seenTries.current = 0;
+        if (seenOwed.current === at) seenOwed.current = 0;
+      },
+      (err: unknown) => {
+        const passing = !(err instanceof ApiError) || err.status === 429 || err.status >= 500;
+        if (!passing) {
+          // Refused for good (the session is gone, or the value): nothing left to send.
+          if (seenOwed.current === at) seenOwed.current = 0;
+          return;
+        }
+        const wait = SEEN_RETRY_MS[Math.min(seenTries.current++, SEEN_RETRY_MS.length - 1)];
+        seenTimer.current = setTimeout(send, wait);
+      },
+    );
+  }, []);
+
+  // The count goes here at once; the server's marker follows (sendSeen), and until it has, a load
+  // keeps this device's later marker (mergeFirstPage), so the count does not come back here.
   const markSeen = useCallback(() => {
     const at = seenMark(feedRef.current);
     if (at === null) return;
     setFeed((f) => (f ? applySeen(f, at) : f));
-    // A failure leaves the server's count as it was; the next load shows it again.
-    api.activitySeen(at).catch(() => {});
-  }, [setFeed]);
+    seenOwed.current = Math.max(seenOwed.current, at);
+    seenTries.current = 0;
+    sendSeen();
+  }, [setFeed, sendSeen]);
 
   const settle = useCallback((item: Pick<ActivityItem, 'kind' | 'refId'>, resolution: ActivityResolution) => {
     setOutcomes((o) => ({ ...o, [outcomeKey(item.kind, item.refId)]: resolution }));
@@ -175,7 +211,14 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     () =>
       subscribe((m) => {
         if (m.t === 'activity.changed') void refresh();
-        else if (m.t === 'activity.seen') setFeed((f) => (f ? applySeen(f, m.seenAt) : f));
+        else if (m.t === 'activity.seen') {
+          setFeed((f) => (f ? applySeen(f, m.seenAt) : f));
+          // The server holds this marker (or a later one) now: nothing owed up to it.
+          if (seenOwed.current && m.seenAt >= seenOwed.current) {
+            seenOwed.current = 0;
+            clearTimeout(seenTimer.current);
+          }
+        }
       }),
     [subscribe, refresh, setFeed],
   );
@@ -189,13 +232,18 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
   const wasOpen = useRef(false);
   useEffect(() => {
     if (status !== 'open') return;
-    if (wasOpen.current) void refresh();
+    if (wasOpen.current) {
+      void refresh();
+      seenTries.current = 0;
+      sendSeen();
+    }
     wasOpen.current = true;
-  }, [status, refresh]);
+  }, [status, refresh, sendSeen]);
 
   useEffect(
     () => () => {
       for (const t of loginChecks.current.values()) clearTimeout(t);
+      clearTimeout(seenTimer.current);
     },
     [],
   );

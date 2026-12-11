@@ -59,13 +59,18 @@ function withSeen(feed: Feed, page: ActivityPage): Feed {
  * The first page came back (on open, `activity.changed`, a reconnect). It replaces what it covers;
  * older items loaded by scrolling stay under it, so a refresh never shortens the list the user is
  * reading. When the first page is the whole log (`hasMore` false), anything older is gone.
+ * The old items stay only when the first page reaches down to them: after a long sleep a full page
+ * of new items can end above the newest one held, and joining the two would hide what lies between
+ * (scrolling would carry on from the old tail). Then the list restarts from the first page.
  */
 export function mergeFirstPage(prev: Feed | null, page: ActivityPage): Feed {
   const fresh = page.items;
   if (!prev) return { items: fresh, hasMore: page.hasMore, seenAt: page.seenAt, unseen: page.unseen };
   const edge = cursorOf(fresh);
+  const top = prev.items[0];
+  const reaches = !!edge && !!top && !olderThan(top, edge);
   const ids = new Set(fresh.map((i) => i.id));
-  const tail = page.hasMore && edge ? prev.items.filter((i) => !ids.has(i.id) && olderThan(i, edge)) : [];
+  const tail = page.hasMore && edge && reaches ? prev.items.filter((i) => !ids.has(i.id) && olderThan(i, edge)) : [];
   const merged: Feed = {
     ...prev,
     items: tail.length ? [...fresh, ...tail] : fresh,
