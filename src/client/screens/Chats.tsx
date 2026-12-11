@@ -1,5 +1,6 @@
-import { BellOff, LoaderCircle, MessageCircle, Plus, RefreshCw, Share, WifiOff } from 'lucide-react';
+import { BellOff, MessageCircle, Plus, RefreshCw, Share } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
 import { chatRowLabel, previewText, roomPreview } from '../lib/roomPreview';
@@ -8,14 +9,12 @@ import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
 import { useSession } from '../session';
 import { Avatar } from '../ui/Avatar';
-import { Banner } from '../ui/Banner';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Screen } from '../ui/Screen';
 import { SearchField } from '../ui/SearchField';
 import { toast } from '../ui/toast';
 import { BarButton, LargeTitleBar } from '../ui/TopBar';
-import { useConnBanner } from '../useConnBanner';
 
 /** The chats tab's root (spec 7.1, Figma 01, D13, D16): newest room first, filtered by name. */
 export function Chats() {
@@ -34,7 +33,7 @@ export function Chats() {
   const needle = query.trim().toLocaleLowerCase();
   const shown = needle ? rows.filter((r) => r.name.toLocaleLowerCase().includes(needle)) : rows;
   const now = Date.now();
-  const notice = useConnectionNotice();
+  const { notice } = useConnectionNotice('ออฟไลน์อยู่');
 
   let body;
   if (rooms === null) {
@@ -141,27 +140,4 @@ function ChatRow(row: { name: string; online: boolean; preview: string; time: st
       </span>
     </button>
   );
-}
-
-/**
- * The connection notice under the title (spec 12, Figma D16), one at a time: offline, then can't
- * connect (with retry), then "connecting" (after 1 s, so it doesn't flash). Each is its own status
- * region (Banner is one already); null when the socket is fine, so the bar keeps its height.
- */
-function useConnectionNotice() {
-  const banner = useConnBanner();
-  const { reconnect } = useSession();
-  if (banner === 'connecting') {
-    return (
-      <p role="status" className="flex items-center justify-center gap-2 text-caption text-sub">
-        <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />
-        กำลังเชื่อมต่อ…
-      </p>
-    );
-  }
-  if (banner === 'failed') {
-    return <Banner action={<Button kind="secondary" size="sm" label="ลองใหม่" onClick={reconnect} />}>เชื่อมต่อกับเซิร์ฟเวอร์ไม่ได้ ข้อความใหม่อาจยังไม่ขึ้น</Banner>;
-  }
-  if (banner === 'offline') return <Banner icon={WifiOff}>ออฟไลน์อยู่</Banner>;
-  return null;
 }

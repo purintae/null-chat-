@@ -100,12 +100,28 @@ export function LargeTitleBar({ title, action, below }: { title: string; action?
  * A stacked page's header: back (GlassButton lg), the title in the middle and a line under it.
  * With `onTitleTap` the title is a button with a chevron (the room's name opens the friend).
  * The subtitle is a polite live region, so "กำลังพิมพ์…" is announced as it comes and goes.
+ * `below` (the room's connection notice, the password nudge) sits under it, on the same scroll edge.
  */
-export function NavBar({ onBack, title, subtitle, onTitleTap, muted = false }: { onBack(): void; title?: ReactNode; subtitle?: ReactNode; onTitleTap?(): void; muted?: boolean }) {
+export function NavBar({
+  onBack,
+  title,
+  subtitle,
+  onTitleTap,
+  muted = false,
+  below,
+}: {
+  onBack(): void;
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  onTitleTap?(): void;
+  muted?: boolean;
+  below?: ReactNode;
+}) {
   const bar = useBarChrome('top');
   const mutedMark = muted && (
     <>
-      <BellOff aria-hidden className="size-4 shrink-0 text-sub" />
+      {/* 14 px exactly (the root font is 17 px, so size-3.5 would be ~15) */}
+      <BellOff aria-hidden className="size-[14px] shrink-0 text-sub" />
       <span className="sr-only">ปิดแจ้งเตือนอยู่</span>
     </>
   );
@@ -134,6 +150,7 @@ export function NavBar({ onBack, title, subtitle, onTitleTap, muted = false }: {
           </p>
         </div>
       </div>
+      {below && <div className="relative mt-2">{below}</div>}
     </header>
   );
 }
