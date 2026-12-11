@@ -6,3 +6,12 @@ export interface Me {
   isAdmin: boolean;
   hasPassword: boolean;
 }
+
+/** Another user as shown in friend lists and direct rooms. */
+export interface Peer {
+  userId: string;
+  username: string;
+  profileName: string;
+  online: boolean;
+  roomId: string | null;
+}

@@ -1,3 +1,5 @@
+import type { Peer } from './types';
+
 export type Entity = {
   kind: 'link' | 'mention' | 'bold';
   offset: number;
@@ -57,3 +59,15 @@ export type ServerMsg =
 /** WebSocket close codes used by the server. */
 export const CLOSE_POLICY = 1008;
 export const CLOSE_SESSION_REVOKED = 4001;
+
+/** One row of the room list (`GET /api/rooms`). */
+export interface RoomSummary {
+  id: string;
+  kind: 'direct' | 'group' | 'channel';
+  peer: Peer | null;
+  lastCursor: number;
+  lastMessage: Message | null;
+  unread: number;
+  canSend: boolean;
+  members: { userId: string; lastReadSeq: number; lastDeliveredSeq: number; canSend: boolean }[];
+}

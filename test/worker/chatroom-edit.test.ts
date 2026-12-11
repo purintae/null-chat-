@@ -1,7 +1,7 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { RoomEvent, ServerMsg } from '../../src/shared/protocol';
-import { openSocket, post, signup, type TestSocket } from './helpers';
+import { collect, openSocket, post, signup, type TestSocket } from './helpers';
 
 const uuid = (): string => crypto.randomUUID();
 const room = (roomId: string) => env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
@@ -138,19 +138,6 @@ describe('ChatRoom.unsend', () => {
     expect(await stub.unsend('jean', uuid())).toEqual({ ok: false, reason: 'not_found' });
   });
 });
-
-/** Collects frames until both an ack/nack and an events frame were seen, in either order. */
-async function collect(s: TestSocket): Promise<{ reply: ServerMsg; events: ServerMsg }> {
-  let reply: ServerMsg | undefined;
-  let events: ServerMsg | undefined;
-  for (let i = 0; i < 10 && !(reply && events); i++) {
-    const m = await s.next();
-    if (m.t === 'ack' || m.t === 'nack') reply = m;
-    else if (m.t === 'events') events = m;
-  }
-  if (!reply || !events) throw new Error('missing reply or events');
-  return { reply, events };
-}
 
 async function nextOfType(s: TestSocket, t: ServerMsg['t']): Promise<ServerMsg> {
   for (let i = 0; i < 10; i++) {

@@ -20,6 +20,7 @@ interface SocketState {
 
 const WS_OPEN = 1;
 const isStr = (v: unknown): v is string => typeof v === 'string';
+const isCursor = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 /** Parses a raw frame into a ClientMsg, or null when it is not a valid one. */
 function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
@@ -34,7 +35,11 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
   const m = v as Record<string, unknown>;
   switch (m.t) {
     case 'hello':
-      return typeof m.cursors === 'object' && m.cursors !== null ? (v as ClientMsg) : null;
+      return typeof m.cursors === 'object' &&
+        m.cursors !== null &&
+        Object.values(m.cursors).every(isCursor)
+        ? (v as ClientMsg)
+        : null;
     case 'send':
       return isStr(m.roomId) && isStr(m.id) && isStr(m.text) ? (v as ClientMsg) : null;
     case 'edit':
@@ -43,7 +48,7 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
       return isStr(m.roomId) && isStr(m.id) ? (v as ClientMsg) : null;
     case 'read':
     case 'delivered':
-      return isStr(m.roomId) && typeof m.seq === 'number' ? (v as ClientMsg) : null;
+      return isStr(m.roomId) && isCursor(m.seq) ? (v as ClientMsg) : null;
     case 'typing':
       return isStr(m.roomId) ? (v as ClientMsg) : null;
     case 'presence':
@@ -128,7 +133,62 @@ export class UserHub extends DurableObject<Env> {
     if (msg.t === 'login.decide') await this.decideLogin(msg.requestId, msg.approve);
     if (msg.t === 'send') await this.routeSend(ws, msg);
     if (msg.t === 'edit' || msg.t === 'unsend') await this.routeChange(ws, msg);
-    // Other message types are routed by later tasks.
+    if (msg.t === 'hello') await this.routeHello(ws, msg.cursors);
+    if (msg.t === 'read' || msg.t === 'delivered') await this.routeMark(msg);
+    if (msg.t === 'typing') await this.routeTyping(msg.roomId);
+  }
+
+  /** Answers a hello with the missed events (or a reset) per room, on that socket only. */
+  private async routeHello(ws: WebSocket, cursors: Record<string, number>): Promise<void> {
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    if (!userId) return;
+    // Only rooms D1 lists for this user are asked, so unknown ids never spawn a room object.
+    const { results } = await this.env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?')
+      .bind(userId)
+      .all<{ room_id: string }>();
+    const mine = new Set(results.map((r) => r.room_id));
+    const replies = await Promise.all(
+      Object.entries(cursors)
+        .filter(([roomId]) => mine.has(roomId))
+        .map(async ([roomId, cursor]): Promise<ServerMsg | null> => {
+        try {
+          const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(roomId));
+          const r = await room.eventsSince(userId, cursor);
+          if (r.reset) return { t: 'reset', roomId };
+          return r.events.length > 0 ? { t: 'events', roomId, events: r.events } : null;
+        } catch {
+          return null; // not a member (or unknown room): say nothing
+        }
+      }),
+    );
+    for (const reply of replies) {
+      if (!reply) continue;
+      try {
+        ws.send(JSON.stringify(reply));
+      } catch {
+        return; // socket closed meanwhile
+      }
+    }
+  }
+
+  private async routeMark(msg: Extract<ClientMsg, { t: 'read' | 'delivered' }>): Promise<void> {
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    if (!userId) return;
+    try {
+      await this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(msg.roomId)).mark(userId, msg.t, msg.seq);
+    } catch {
+      // not a member: ignore
+    }
+  }
+
+  private async routeTyping(roomId: string): Promise<void> {
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    if (!userId) return;
+    try {
+      await this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(roomId)).typing(userId);
+    } catch {
+      // ignore
+    }
   }
 
   /** Forwards a send to its room and answers on the sending socket only. */

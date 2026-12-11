@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { MESSAGE_MAX } from '../../shared/limits';
+import { HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
 import type { Message, RoomEvent } from '../../shared/protocol';
 import type { Env } from '../env';
 
@@ -25,6 +25,32 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   seq: number;
   sender_id: string;
   created_at: number;
+}
+
+export type EventsSinceResult = { reset: true } | { reset: false; events: RoomEvent[] };
+
+export interface RoomSummaryData {
+  lastCursor: number;
+  lastMessage: Message | null;
+  unread: number;
+  members: { userId: string; lastReadSeq: number; lastDeliveredSeq: number; canSend: boolean }[];
+}
+
+interface FullMessageRow extends Record<string, SqlStorageValue> {
+  id: string;
+  seq: number;
+  sender_id: string;
+  type: string;
+  text: string | null;
+  entities: string | null;
+  attachment_ids: string | null;
+  reply_to_id: string | null;
+  forwarded_from: string | null;
+  thread_id: string | null;
+  flags: number | null;
+  created_at: number;
+  edited_at: number | null;
+  deleted_at: number | null;
 }
 
 export class ChatRoom extends DurableObject<Env> {
@@ -218,6 +244,173 @@ export class ChatRoom extends DurableObject<Env> {
       .exec<MessageRow>('SELECT id, seq, sender_id, created_at FROM messages WHERE id = ?', id)
       .toArray()[0];
     return row ? { seq: row.seq, createdAt: row.created_at } : null;
+  }
+
+  /**
+   * Events after `cursor`, ascending. More than SYNC_GAP_MAX of them means the
+   * device is too far behind to replay and must reload from scratch.
+   */
+  async eventsSince(userId: string, cursor: number): Promise<EventsSinceResult> {
+    const sql = this.ctx.storage.sql;
+    this.requireMember(userId);
+    const rows = sql
+      .exec('SELECT payload FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?', cursor, SYNC_GAP_MAX + 1)
+      .toArray();
+    if (rows.length > SYNC_GAP_MAX) return { reset: true };
+    return { reset: false, events: rows.map((r) => JSON.parse(r.payload as string) as RoomEvent) };
+  }
+
+  /**
+   * A page of messages, ascending by seq. `before` pages backwards, `around`
+   * returns half the page before that seq and half from it onwards, and with
+   * neither the latest messages are returned.
+   */
+  async history(userId: string, q: { before?: number; around?: number; limit?: number }): Promise<Message[]> {
+    const sql = this.ctx.storage.sql;
+    this.requireMember(userId);
+    const limit = Math.min(Math.max(Math.floor(q.limit ?? HISTORY_DEFAULT), 1), HISTORY_MAX);
+    let rows: FullMessageRow[];
+    if (q.around !== undefined) {
+      const half = Math.floor(limit / 2);
+      const older = sql
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', q.around, half)
+        .toArray();
+      const newer = sql
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', q.around, limit - half)
+        .toArray();
+      rows = [...older.reverse(), ...newer];
+    } else if (q.before !== undefined) {
+      rows = sql
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', q.before, limit)
+        .toArray()
+        .reverse();
+    } else {
+      rows = sql
+        .exec<FullMessageRow>('SELECT * FROM messages ORDER BY seq DESC LIMIT ?', limit)
+        .toArray()
+        .reverse();
+    }
+    const roomId = this.roomId();
+    return rows.map((r) => this.toMessage(roomId, r));
+  }
+
+  /**
+   * Moves a member's read or delivered cursor forward (clamped to the newest
+   * message, never backwards) and emits the matching event. Advancing `read`
+   * past `delivered` raises `delivered` too, so delivered is never below read.
+   */
+  async mark(userId: string, kind: 'read' | 'delivered', seq: number): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    const outcome = this.ctx.storage.transactionSync((): { roomId: string; events: RoomEvent[] } => {
+      const roomId = this.requireMember(userId).roomId;
+      const top = (sql.exec('SELECT MAX(seq) AS top FROM messages').one() as { top: number | null }).top ?? 0;
+      const target = Math.min(seq, top);
+      const cur = sql
+        .exec('SELECT last_read_seq, last_delivered_seq FROM members WHERE user_id = ?', userId)
+        .one() as { last_read_seq: number; last_delivered_seq: number };
+      const events: RoomEvent[] = [];
+      const advance = (k: 'read' | 'delivered', value: number): void => {
+        const column = k === 'read' ? 'last_read_seq' : 'last_delivered_seq';
+        sql.exec(`UPDATE members SET ${column} = ? WHERE user_id = ?`, value, userId);
+        const event: RoomEvent = { cursor: this.nextCursor(), kind: k === 'read' ? 'member.read' : 'member.delivered', userId, seq: value };
+        this.appendEvent(event);
+        events.push(event);
+      };
+      if (kind === 'read') {
+        if (target <= cur.last_read_seq) return { roomId, events };
+        advance('read', target);
+        if (target > cur.last_delivered_seq) advance('delivered', target);
+      } else if (target > cur.last_delivered_seq) {
+        advance('delivered', target);
+      }
+      return { roomId, events };
+    });
+    for (const event of outcome.events) this.publish(outcome.roomId, event);
+  }
+
+  /** Tells the other members this user is typing. Nothing is stored. */
+  async typing(userId: string): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    const roomId = this.roomId();
+    const me = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
+    if (!roomId || !me || me.can_send !== 1) return;
+    const others = sql
+      .exec('SELECT user_id FROM members WHERE user_id != ?', userId)
+      .toArray()
+      .map((r) => r.user_id as string);
+    this.ctx.waitUntil(
+      Promise.allSettled(
+        others.map((id) =>
+          this.env.USER_HUB.get(this.env.USER_HUB.idFromName(id)).deliver({ t: 'typing', roomId, userId }),
+        ),
+      ),
+    );
+  }
+
+  /** What the room list needs: newest cursor and message, my unread count, every member's cursors. */
+  async summary(userId: string): Promise<RoomSummaryData> {
+    const sql = this.ctx.storage.sql;
+    const { roomId, lastReadSeq } = this.requireMember(userId);
+    const last = sql.exec<FullMessageRow>('SELECT * FROM messages ORDER BY seq DESC LIMIT 1').toArray()[0];
+    const unread = (
+      sql
+        .exec(
+          'SELECT COUNT(*) AS n FROM messages WHERE sender_id != ? AND deleted_at IS NULL AND seq > ?',
+          userId,
+          lastReadSeq,
+        )
+        .one() as { n: number }
+    ).n;
+    const members = sql
+      .exec('SELECT user_id, last_read_seq, last_delivered_seq, can_send FROM members ORDER BY user_id')
+      .toArray()
+      .map((r) => ({
+        userId: r.user_id as string,
+        lastReadSeq: r.last_read_seq as number,
+        lastDeliveredSeq: r.last_delivered_seq as number,
+        canSend: r.can_send === 1,
+      }));
+    return {
+      lastCursor: this.nextCursor() - 1,
+      lastMessage: last ? this.toMessage(roomId, last) : null,
+      unread,
+      members,
+    };
+  }
+
+  private roomId(): string {
+    const v = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = 'room_id'").toArray()[0]?.value;
+    return typeof v === 'string' ? v : '';
+  }
+
+  /** Throws unless `userId` is a member of this (initialised) room. */
+  private requireMember(userId: string): { roomId: string; lastReadSeq: number } {
+    const roomId = this.roomId();
+    const m = this.ctx.storage.sql.exec('SELECT last_read_seq FROM members WHERE user_id = ?', userId).toArray()[0];
+    if (!roomId || !m) throw new Error('not a member');
+    return { roomId, lastReadSeq: m.last_read_seq as number };
+  }
+
+  /** The single row-to-Message mapping. */
+  private toMessage(roomId: string, r: FullMessageRow): Message {
+    return {
+      id: r.id,
+      roomId,
+      seq: r.seq,
+      senderId: r.sender_id,
+      type: r.type as Message['type'],
+      text: r.text,
+      entities: r.entities ? (JSON.parse(r.entities) as Message['entities']) : [],
+      attachmentIds: r.attachment_ids ? (JSON.parse(r.attachment_ids) as string[]) : [],
+      replyToId: r.reply_to_id,
+      forwardedFrom: r.forwarded_from,
+      threadId: r.thread_id,
+      flags: r.flags ?? 0,
+      linkPreview: null,
+      createdAt: r.created_at,
+      editedAt: r.edited_at,
+      deletedAt: r.deleted_at,
+    };
   }
 
   /**

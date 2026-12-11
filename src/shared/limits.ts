@@ -32,3 +32,9 @@ export const LOGIN_CODE_TTL_MS = 15 * 60 * 1000;
 /** Friend requests a user may send per window. */
 export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;
 export const MESSAGE_MAX = 4000;
+
+/** A device further behind than this many room events reloads instead of replaying. */
+export const SYNC_GAP_MAX = 500;
+/** History page size: default and ceiling. */
+export const HISTORY_DEFAULT = 50;
+export const HISTORY_MAX = 100;

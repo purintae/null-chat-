@@ -5,6 +5,7 @@ import { adminRoutes } from './http/admin';
 import { authRoutes } from './http/auth';
 import { friendRoutes } from './http/friends';
 import { loginRoutes } from './http/login';
+import { roomRoutes } from './http/rooms';
 import { sessionRoutes } from './http/sessions';
 import { socketRoutes } from './http/socket';
 
@@ -21,5 +22,6 @@ app.route('/', socketRoutes);
 app.route('/', sessionRoutes);
 app.route('/', adminRoutes);
 app.route('/', friendRoutes);
+app.route('/', roomRoutes);
 
 export default app;

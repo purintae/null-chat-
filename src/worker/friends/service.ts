@@ -1,13 +1,8 @@
 import type { ServerMsg } from '../../shared/protocol';
+import type { Peer } from '../../shared/types';
 import type { Env } from '../env';
 
-export interface Peer {
-  userId: string;
-  username: string;
-  profileName: string;
-  online: boolean;
-  roomId: string | null;
-}
+export type { Peer };
 
 export interface FriendLists {
   friends: Peer[];

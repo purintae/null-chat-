@@ -97,3 +97,16 @@ export async function openSocket(cookie: string): Promise<TestSocket> {
       }),
   };
 }
+
+/** Collects frames until both an ack/nack and an events frame were seen, in either order. */
+export async function collect(s: TestSocket): Promise<{ reply: ServerMsg; events: ServerMsg }> {
+  let reply: ServerMsg | undefined;
+  let events: ServerMsg | undefined;
+  for (let i = 0; i < 10 && !(reply && events); i++) {
+    const m = await s.next();
+    if (m.t === 'ack' || m.t === 'nack') reply = m;
+    else if (m.t === 'events') events = m;
+  }
+  if (!reply || !events) throw new Error('missing reply or events');
+  return { reply, events };
+}
