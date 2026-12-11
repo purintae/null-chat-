@@ -178,7 +178,7 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-neutral-200 pb-2">
         <button type="button" onClick={onBack} aria-label="กลับ" className="rounded-md p-2">
           <ChevronLeft size={20} aria-hidden="true" />
@@ -209,7 +209,7 @@ export function Room({ roomId, onBack }: { roomId: string; onBack(): void }) {
         </div>
       )}
 
-      <div ref={scroller} onScroll={onScroll} className="flex-1 overflow-y-auto py-3" aria-label="ข้อความ">
+      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-3" aria-label="ข้อความ">
         {roomMeta?.status === 'error' && (
           <div className="p-4 text-center">
             <p>โหลดข้อความไม่สำเร็จ</p>

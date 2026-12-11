@@ -45,3 +45,27 @@
 @theme {
   --font-sans: "Ekkamai Vibe", ui-sans-serif, system-ui, sans-serif;
 }
+
+/*
+  The app fills the screen and only inner lists scroll. Keep the page itself
+  from scrolling or rubber-banding on iOS, and fall back to 100vh where the
+  dynamic viewport unit (dvh, iOS 15.4+) isn't supported.
+*/
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+/* Signed-out screens (min-h-dvh) can still scroll inside #root on small phones. */
+#root {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}

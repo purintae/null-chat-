@@ -73,7 +73,7 @@ function Shell() {
   }
 
   return (
-    <div className="mx-auto flex h-dvh max-w-2xl flex-col">
+    <div className="app-shell mx-auto flex max-w-2xl flex-col">
       <header className="flex items-center justify-between border-b border-neutral-200 p-3">
         <div>
           <p className="font-medium">{me.profileName}</p>
@@ -102,7 +102,15 @@ function Shell() {
           </button>
         </div>
       )}
-      <main className="min-h-0 flex-1 overflow-y-auto p-4">
+      <main
+        className={
+          // An open chat scrolls only its message list, so <main> must not be a
+          // scroll container there (iOS would chain the scroll to the whole page).
+          tab === 'rooms' && roomId
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-4'
+            : 'min-h-0 flex-1 overflow-y-auto overscroll-y-contain p-4'
+        }
+      >
         {tab === 'friends' && <Friends onOpenRoom={openRoom} addedNotice={addedNotice} />}
         {tab === 'rooms' &&
           (roomId ? <Room key={roomId} roomId={roomId} onBack={() => setRoomId(null)} /> : <Rooms onOpen={setRoomId} />)}
