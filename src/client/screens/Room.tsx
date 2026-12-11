@@ -211,8 +211,12 @@ export function Room({ roomId }: { roomId: string }) {
     if (!el) return;
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
-    // The button goes away under a keyboard user's focus: hand it to the list instead.
-    if (event.currentTarget.matches(':focus-visible')) el.focus({ preventScroll: true });
+    // The button goes away under a keyboard user's focus: hand it on to the composer (the next
+    // thing to do at the latest message), or the list itself when the room is closed.
+    if (event.currentTarget.matches(':focus-visible')) {
+      const field = bottomBar.current?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)');
+      (field ?? el).focus({ preventScroll: true });
+    }
   }
 
   async function jumpTo(id: string) {
@@ -317,7 +321,7 @@ export function Room({ roomId }: { roomId: string }) {
         tabIndex={-1}
         data-chat-scroller
         style={LIST_SPACE}
-        className="absolute inset-0 overflow-y-auto overscroll-contain px-4 outline-none"
+        className="absolute inset-0 overflow-y-auto overscroll-contain px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
       >
         {body}
       </div>

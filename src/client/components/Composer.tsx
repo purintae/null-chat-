@@ -26,7 +26,7 @@ function finePointer(): boolean {
 
 /**
  * The composer (spec 7.2, Figma 02): a plain textarea (the kit has none) on `field` with a
- * `field-stroke` border, 48 px and growing to about five lines, and the tinted glass send button.
+ * `field-stroke` border, radius 24, 48 px and growing to about five lines, and the tinted glass send button.
  * Its text is at least 16 px, or iOS zooms the page when it takes focus.
  */
 export function Composer({ disabledReason, waiting, replyTo, editing, onSend, onEdit, onCancel, onTyping }: Props) {
@@ -117,7 +117,7 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
             if (e.target.value.trim() && !editing) onTyping();
           }}
           onKeyDown={onKeyDown}
-          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-3xl border border-field-stroke bg-field px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
+          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
         />
         <Button
           type="submit"

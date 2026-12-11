@@ -49,7 +49,8 @@ export function MessageItem({ message, mine, groupStart, showStatus, status, rep
   return (
     <div id={`msg-${message.id}`} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`} style={{ marginTop: messageGap(groupStart) }}>
       <div
-        className={`flex max-w-[75%] min-w-0 flex-col gap-[4px] rounded-[20px] px-[14px] py-[9px] transition-shadow ${bubble} ${failed ? 'opacity-55' : ''} ${
+        // A failed send fades to 75% (FAILED_BUBBLE_OPACITY): Figma's 55% left its text under AA.
+        className={`flex max-w-[75%] min-w-0 flex-col gap-[4px] rounded-[20px] px-[14px] py-[9px] transition-shadow ${bubble} ${failed ? 'opacity-75' : ''} ${
           highlighted ? 'ring-2 ring-ink ring-offset-2 ring-offset-bg' : ''
         }`}
       >
@@ -72,7 +73,8 @@ export function MessageItem({ message, mine, groupStart, showStatus, status, rep
         <button
           type="button"
           onClick={onRetry}
-          className={`mt-[2px] flex cursor-pointer items-center gap-[6px] rounded-full py-[4px] text-meta text-danger ${FOCUS_RING}`}
+          // A text line to the eye, a 32 px target to the finger (spec 13).
+          className={`flex min-h-[32px] cursor-pointer items-center gap-[6px] rounded-full text-meta text-danger ${FOCUS_RING}`}
         >
           <RefreshCw aria-hidden className="size-[14px] shrink-0" />
           ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง
@@ -103,7 +105,7 @@ function ReplyQuote({ reply, mine, onJump }: { reply: ReplyPreview; mine: boolea
       <span aria-hidden className={`w-[3px] shrink-0 self-stretch rounded-[2px] ${bar}`} />
       <span className="flex min-w-0 flex-col">
         <span className="font-bold">{reply.senderName}</span>
-        <span className="line-clamp-2 opacity-90 [overflow-wrap:anywhere]">{reply.deleted ? 'ยกเลิกข้อความแล้ว' : (reply.text ?? 'ข้อความต้นทาง')}</span>
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">{reply.deleted ? 'ยกเลิกข้อความแล้ว' : (reply.text ?? 'ข้อความต้นทาง')}</span>
       </span>
     </button>
   );

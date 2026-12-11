@@ -39,6 +39,16 @@ export function unseenCount(messages: Pick<LocalMessage, 'id' | 'senderId' | 'de
   return n;
 }
 
+/**
+ * How far a failed send's bubble fades (MessageItem's `opacity-75`; keep the two in step). Figma D11
+ * shows 55%, but faded text blends into the page: at 55% on-mine on bubble-mine is 3.5:1 (light).
+ * At 75% the text and a reply quote's text inside still pass AA in both themes (contrast test).
+ */
+export const FAILED_BUBBLE_OPACITY = 0.75;
+
+/** My bubble's reply quote: an `on-mine` inset at this alpha (MessageItem's `bg-on-mine/10`). */
+export const MINE_QUOTE_INSET = 0.1;
+
 /** Space above a message (spec 7.2): 12 px where a group starts, 4 px inside one. */
 export function messageGap(groupStart: boolean): 12 | 4 {
   return groupStart ? 12 : 4;

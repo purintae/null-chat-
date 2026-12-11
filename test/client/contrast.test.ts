@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import css from '../../src/client/styles.css?raw';
+import { FAILED_BUBBLE_OPACITY, MINE_QUOTE_INSET } from '@/client/lib/room';
 
 // Reads the real stylesheet so future token edits are guarded (no copied table).
 function blockBody(source: string, header: RegExp): string {
@@ -92,6 +93,30 @@ describe('design token contrast', () => {
           expect(contrast(palette[fg], palette[bg])).toBeGreaterThanOrEqual(3);
         });
       }
+    });
+  }
+});
+
+/** `fg` at `alpha` over `bg`, as one opaque colour (what an opacity or an /alpha token draws). */
+function over(fg: string, bg: string, alpha: number): string {
+  const ch = (hex: string, i: number) => parseInt(hex.slice(i, i + 2), 16);
+  return `#${[1, 3, 5]
+    .map((i) => Math.round(ch(fg, i) * alpha + ch(bg, i) * (1 - alpha)).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+// A failed send fades its whole bubble (MessageItem), so its text blends into the page too.
+describe('failed send bubble stays readable', () => {
+  for (const [mode, p] of [['light', light], ['dark', dark]] as const) {
+    it(`${mode}: its text >= 4.5`, () => {
+      const text = over(p['on-mine'], p.bg, FAILED_BUBBLE_OPACITY);
+      const bubble = over(p['bubble-mine'], p.bg, FAILED_BUBBLE_OPACITY);
+      expect(contrast(text, bubble)).toBeGreaterThanOrEqual(4.5);
+    });
+    it(`${mode}: a reply quote's text inside it >= 4.5`, () => {
+      const inset = over(p['on-mine'], p['bubble-mine'], MINE_QUOTE_INSET);
+      const text = over(p['on-mine'], p.bg, FAILED_BUBBLE_OPACITY);
+      expect(contrast(text, over(inset, p.bg, FAILED_BUBBLE_OPACITY))).toBeGreaterThanOrEqual(4.5);
     });
   }
 });
