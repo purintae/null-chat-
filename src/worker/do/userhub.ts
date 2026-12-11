@@ -142,33 +142,38 @@ export class UserHub extends DurableObject<Env> {
   private async routeHello(ws: WebSocket, cursors: Record<string, number>): Promise<void> {
     const userId = this.ctx.storage.kv.get<string>('userId');
     if (!userId) return;
-    // Only rooms D1 lists for this user are asked, so unknown ids never spawn a room object.
-    const { results } = await this.env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?')
-      .bind(userId)
-      .all<{ room_id: string }>();
-    const mine = new Set(results.map((r) => r.room_id));
-    const replies = await Promise.all(
+    // Only rooms D1 lists for this user are answered, so unknown ids never spawn a room object.
+    let mine: Set<string>;
+    try {
+      const { results } = await this.env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?')
+        .bind(userId)
+        .all<{ room_id: string }>();
+      mine = new Set(results.map((r) => r.room_id));
+    } catch {
+      ws.close(1011, 'sync failed'); // the client reconnects and says hello again
+      return;
+    }
+    // Every member room gets exactly one reply, sent as soon as that room resolves.
+    await Promise.all(
       Object.entries(cursors)
         .filter(([roomId]) => mine.has(roomId))
-        .map(async ([roomId, cursor]): Promise<ServerMsg | null> => {
-        try {
-          const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(roomId));
-          const r = await room.eventsSince(userId, cursor);
-          if (r.reset) return { t: 'reset', roomId };
-          return r.events.length > 0 ? { t: 'events', roomId, events: r.events } : null;
-        } catch {
-          return null; // not a member (or unknown room): say nothing
-        }
-      }),
+        .map(async ([roomId, cursor]) => {
+          let reply: ServerMsg;
+          try {
+            const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(roomId));
+            const r = await room.eventsSince(userId, cursor);
+            reply = r.reset ? { t: 'reset', roomId } : { t: 'events', roomId, events: r.events };
+          } catch {
+            reply = { t: 'reset', roomId };
+          }
+          if (ws.readyState !== WS_OPEN) return;
+          try {
+            ws.send(JSON.stringify(reply));
+          } catch {
+            // socket closed meanwhile
+          }
+        }),
     );
-    for (const reply of replies) {
-      if (!reply) continue;
-      try {
-        ws.send(JSON.stringify(reply));
-      } catch {
-        return; // socket closed meanwhile
-      }
-    }
   }
 
   private async routeMark(msg: Extract<ClientMsg, { t: 'read' | 'delivered' }>): Promise<void> {

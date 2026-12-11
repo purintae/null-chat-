@@ -245,6 +245,10 @@ describe('UserHub sync frames', () => {
     const m = await nextOfType(sb, 'events');
     expect(m).toMatchObject({ t: 'events', roomId, events: [{ kind: 'message.created', message: { text: 'hello bob' } }] });
 
+    // Up to date: an explicit empty reply, not silence.
+    sb.ws.send(JSON.stringify({ t: 'hello', cursors: { [roomId]: 1 } }));
+    expect(await nextOfType(sb, 'events')).toEqual({ t: 'events', roomId, events: [] });
+
     // Carol is not a member: she gets nothing.
     const sc = await openSocket(c.cookie);
     sc.ws.send(JSON.stringify({ t: 'hello', cursors: { [roomId]: 0 } }));
@@ -260,6 +264,41 @@ describe('UserHub sync frames', () => {
     expect(await nextOfType(sb, 'reset')).toEqual({ t: 'reset', roomId });
     sb.ws.close();
     sc.ws.close();
+  });
+
+  it('hello answers every member room once, per room; a failing room gets reset; non-member nothing', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const d = await signup('Dave');
+    await post('/api/friends/requests', { username: b.user.username }, a.cookie);
+    await post(`/api/friends/${a.user.id}/accept`, {}, b.cookie);
+    await post('/api/friends/requests', { username: d.user.username }, a.cookie);
+    await post(`/api/friends/${a.user.id}/accept`, {}, d.cookie);
+    const rows = await env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?')
+      .bind(a.user.id)
+      .all<{ room_id: string }>();
+    const [r1, r2] = rows.results.map((r) => r.room_id) as [string, string];
+    await room(r1).send(a.user.id, { id: uuid(), text: 'x' });
+    // D1 lists a room the room object does not know: eventsSince throws there.
+    const broken = uuid();
+    await env.DB.prepare("INSERT INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', 1)")
+      .bind(broken, a.user.id)
+      .run();
+
+    const sa = await openSocket(a.cookie);
+    const notMine = uuid();
+    sa.ws.send(JSON.stringify({ t: 'hello', cursors: { [r1]: 0, [r2]: 0, [broken]: 0, [notMine]: 0 } }));
+    const got = new Map<string, ServerMsg>();
+    for (let i = 0; i < 3; i++) {
+      const m = await sa.next();
+      if (m.t === 'events' || m.t === 'reset') got.set(m.roomId, m);
+    }
+    expect(got.size).toBe(3);
+    expect(got.get(r1)).toMatchObject({ t: 'events', events: [{ kind: 'message.created' }] });
+    expect(got.get(r2)).toEqual({ t: 'events', roomId: r2, events: [] });
+    expect(got.get(broken)).toEqual({ t: 'reset', roomId: broken });
+    await expect(sa.next()).rejects.toThrow(); // nothing for the room that is not mine
+    sa.ws.close();
   });
 
   it('read over a socket is clamped and fans out member.read; invalid seq closes 1008', async () => {
