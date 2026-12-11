@@ -3,9 +3,16 @@ import { CLOSE_POLICY, CLOSE_SESSION_REVOKED, type ClientMsg, type ServerMsg } f
 export type SocketStatus = 'connecting' | 'open' | 'closed';
 type SendMsg = Extract<ClientMsg, { t: 'send' }>;
 
+/** Why the socket closed. `permanent` means it will not reconnect (revoked session or policy close). */
+export interface CloseInfo {
+  code: number;
+  permanent: boolean;
+}
+
 export interface SocketHandlers {
   onMessage(m: ServerMsg): void;
-  onStatus(s: SocketStatus): void;
+  /** `info` is present only with 'closed'. */
+  onStatus(s: SocketStatus, info?: CloseInfo): void;
   /** A queued chat message got a nack or no ack within 10 s: show "send again". */
   onSendFailed?(id: string): void;
 }
@@ -120,11 +127,13 @@ export class ChatSocket {
       this.ws = null;
       this.stopPing();
       this.headOnWire = false;
-      // Offline rule: a head that cannot be sent for 10 s from now fails.
       this.clearAck();
-      this.pump();
-      this.handlers.onStatus('closed');
-      if (this.stopped || ev.code === CLOSE_SESSION_REVOKED || ev.code === CLOSE_POLICY) return;
+      const permanent = ev.code === CLOSE_SESSION_REVOKED || ev.code === CLOSE_POLICY;
+      // Offline rule: a head that cannot be sent for 10 s from now fails.
+      // After an explicit close() nothing more is sent, so no clock starts.
+      if (!this.stopped) this.pump();
+      this.handlers.onStatus('closed', { code: ev.code, permanent });
+      if (this.stopped || permanent) return;
       const delay = this.backoff[Math.min(this.attempt, this.backoff.length - 1)]!;
       this.attempt++;
       this.reconnectTimer = setTimeout(() => {

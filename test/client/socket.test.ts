@@ -44,14 +44,18 @@ const last = () => FakeWS.instances[FakeWS.instances.length - 1]!;
 function setup() {
   const received: ServerMsg[] = [];
   const statuses: string[] = [];
+  const infos: Array<{ code: number; permanent: boolean } | undefined> = [];
   const failed: string[] = [];
   const sock = new ChatSocket(
     'wss://x/api/socket',
-    { onMessage: (m) => received.push(m), onStatus: (s) => statuses.push(s), onSendFailed: (id) => failed.push(id) },
+    { onMessage: (m) => received.push(m), onStatus: (s, info) => {
+        statuses.push(s);
+        if (s === 'closed') infos.push(info);
+      }, onSendFailed: (id) => failed.push(id) },
     { getCursors: () => ({ r1: 7 }) },
   );
   sock.connect();
-  return { sock, received, statuses, failed };
+  return { sock, received, statuses, failed, infos };
 }
 
 beforeEach(() => {
@@ -189,6 +193,40 @@ describe('ChatSocket', () => {
     last().drop(4001);
     vi.advanceTimersByTime(60_000);
     expect(FakeWS.instances).toHaveLength(1);
+  });
+
+  it('reports the close code and whether it is permanent', () => {
+    const { infos } = setup();
+    last().open();
+    last().drop(1006);
+    vi.advanceTimersByTime(500);
+    last().open();
+    last().drop(4001);
+    vi.advanceTimersByTime(60_000);
+    expect(infos).toEqual([
+      { code: 1006, permanent: false },
+      { code: 4001, permanent: true },
+    ]);
+  });
+
+  it('policy close 1008 is permanent too', () => {
+    const { infos } = setup();
+    last().open();
+    last().drop(1008);
+    expect(infos).toEqual([{ code: 1008, permanent: true }]);
+  });
+
+  it('an explicit close() does not pump the outbox or start an ack timer', () => {
+    const { sock, failed } = setup();
+    last().open();
+    sock.sendChat(chat('m1'));
+    const sentBefore = last().sent.length;
+    const ws = last();
+    sock.close();
+    expect(ws.sent.length).toBe(sentBefore);
+    vi.advanceTimersByTime(60_000);
+    expect(failed).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('pings every 25 seconds while open', () => {

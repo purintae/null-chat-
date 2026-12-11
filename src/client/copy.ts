@@ -1,0 +1,30 @@
+import type { NameError } from '@/shared/names';
+import { PROFILE_NAME_MAX } from '@/shared/limits';
+import { ApiError } from './api';
+
+export const nameErrorText: Record<NameError, string> = {
+  not_english: 'ใช้ได้เฉพาะตัวอักษรภาษาอังกฤษ',
+  length: `ชื่อต้องยาว 1 ถึง ${PROFILE_NAME_MAX} ตัวอักษร`,
+  must_start_letter: 'ต้องขึ้นต้นด้วยตัวอักษร',
+};
+
+/** Short Thai message for a failed API call; `byError` maps known server error codes. */
+export function apiErrorText(e: unknown, byError: Record<string, string> = {}): string {
+  if (e instanceof ApiError) {
+    if (e.error && byError[e.error]) return byError[e.error]!;
+    if (e.status === 429) return 'ลองบ่อยเกินไป รอสักครู่แล้วลองใหม่';
+    return 'ทำไม่สำเร็จ ลองอีกครั้ง';
+  }
+  return 'เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง';
+}
+
+/** `/add/:username` → username, otherwise null. */
+export function parseAddPath(pathname: string): string | null {
+  const m = /^\/add\/([^/]+)\/?$/.exec(pathname);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return null;
+  }
+}
