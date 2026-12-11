@@ -4,6 +4,7 @@ import {
   NEAR_BOTTOM_PX,
   SKELETON_BUBBLES,
   canSubmit,
+  composerSlot,
   counterVisible,
   distanceFromBottom,
   enterSends,
@@ -133,5 +134,20 @@ describe('short', () => {
     expect(short('abcdef', 4)).toBe('abcd…');
     expect(short('abcd', 4)).toBe('abcd');
     expect(short(null)).toBe('');
+  });
+});
+
+describe('composerSlot (what stands where the composer goes)', () => {
+  it('the composer while the room is open, or not known yet and the rooms list is still coming', () => {
+    expect(composerSlot({ canSend: true }, false)).toBe('composer');
+    expect(composerSlot({ canSend: true }, true)).toBe('composer'); // a later refresh failed: the old list still says
+    expect(composerSlot(undefined, false)).toBe('composer'); // waiting (the field is disabled meanwhile)
+  });
+  it('the closed bar once the room no longer takes messages', () => {
+    expect(composerSlot({ canSend: false }, false)).toBe('closed');
+    expect(composerSlot({ canSend: false }, true)).toBe('closed');
+  });
+  it('the rooms error with a retry when the list failed and this room is not in it: never a field that never wakes', () => {
+    expect(composerSlot(undefined, true)).toBe('roomsError');
   });
 });

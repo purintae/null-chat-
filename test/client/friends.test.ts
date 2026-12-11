@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError, type FriendLists } from '@/client/api';
 import {
   filterPeople,
@@ -8,6 +8,7 @@ import {
   friendRowLabel,
   requestLooksSent,
   roomsByPeer,
+  sendAddLinkRequest,
   sortPeople,
   standingOf,
 } from '@/client/lib/friends';
@@ -115,6 +116,40 @@ describe('requestLooksSent (no username probing)', () => {
     expect(requestLooksSent(new ApiError(500))).toBe(false);
     expect(requestLooksSent(new ApiError(503))).toBe(false);
     expect(requestLooksSent(new TypeError('Failed to fetch'))).toBe(false);
+  });
+});
+
+describe('sendAddLinkRequest (the /add/ link, sent by the shell)', () => {
+  const run = async (outcome: () => Promise<unknown>) => {
+    const sent = vi.fn();
+    const failed = vi.fn();
+    await sendAddLinkRequest(outcome, { sent, failed });
+    return { sent, failed };
+  };
+
+  it('says "sent" for any answer the server gave, the same whether or not the account exists or blocked me', async () => {
+    for (const out of [() => Promise.resolve(null), () => Promise.reject(new ApiError(404)), () => Promise.reject(new ApiError(403)), () => Promise.reject(new ApiError(400))]) {
+      const r = await run(out);
+      expect(r.sent).toHaveBeenCalledTimes(1);
+      expect(r.failed).not.toHaveBeenCalled();
+    }
+  });
+
+  it('says it failed, with a retry that sends the same request again, when no answer came', async () => {
+    for (const err of [new TypeError('Failed to fetch'), new ApiError(500), new ApiError(503), new ApiError(429)]) {
+      let calls = 0;
+      const request = () => (++calls === 1 ? Promise.reject(err) : Promise.resolve(null));
+      const sent = vi.fn();
+      const failed = vi.fn();
+      await sendAddLinkRequest(request, { sent, failed });
+      expect(sent).not.toHaveBeenCalled();
+      expect(failed).toHaveBeenCalledTimes(1);
+      const [given, retry] = failed.mock.calls[0]!;
+      expect(given).toBe(err);
+      await retry();
+      expect(calls).toBe(2);
+      expect(sent).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

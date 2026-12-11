@@ -32,15 +32,15 @@ export function FriendPicker() {
   let body;
   if (friends === null) {
     body = failed ? (
-      <div className="flex flex-col items-center px-8 py-12 text-center">
+      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
         <h2 className="text-title font-bold text-ink">โหลดรายชื่อเพื่อนไม่สำเร็จ</h2>
-        <p className="mt-1 text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-6">
+        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
+        <div className="mt-[24px]">
           <Button kind="secondary" size="md" label="ลองใหม่" onClick={reload} />
         </div>
       </div>
     ) : (
-      <p role="status" className="px-4 py-12 text-center text-secondary text-sub">
+      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
         กำลังโหลด…
       </p>
     );
@@ -56,11 +56,11 @@ export function FriendPicker() {
       </div>
     );
   } else if (shown.length === 0) {
-    body = <p className="px-8 py-12 text-center text-secondary text-sub">ไม่พบเพื่อนที่ตรงกับคำค้นหา</p>;
+    body = <p className="px-[32px] py-[48px] text-center text-secondary text-sub">ไม่พบเพื่อนที่ตรงกับคำค้นหา</p>;
   } else {
     body = (
       <>
-        <h2 className="px-4 pt-3 pb-1 text-caption font-bold text-sub">เพื่อน {friends.length} คน</h2>
+        <h2 className="px-[16px] pt-[12px] pb-[4px] text-caption font-bold text-sub">เพื่อน {friends.length} คน</h2>
         <ul>
           {shown.map((p) => {
             const online = isOnline(byPeer.get(p.userId)?.peer ?? p);
@@ -85,7 +85,7 @@ export function FriendPicker() {
   return (
     <Screen bar={<NavBar onBack={nav.back} title="แชทใหม่" />}>
       {friends !== null && friends.length > 0 && (
-        <div className="px-4 py-2">
+        <div className="px-[16px] py-[8px]">
           <SearchField value={query} onChange={setQuery} label="ค้นหาเพื่อน" />
         </div>
       )}

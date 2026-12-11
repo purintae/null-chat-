@@ -15,6 +15,11 @@ export interface ConfirmOptions {
   focus?: 'cancel' | 'confirm';
   /** Aborting closes the dialog (or drops the queued question) and answers `null`. */
   signal?: AbortSignal;
+  /**
+   * Presses on the confirm button are ignored this long (ms) after the question comes on screen, so
+   * a tap meant for what was under it, or a double tap's second, cannot confirm it (the login approval).
+   */
+  confirmDelay?: number;
 }
 
 export type { ConfirmAnswer } from './confirmQueue';
@@ -54,6 +59,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       close() {
         setOpen(false);
       },
+      confirmDelay: (question) => question.confirmDelay ?? 0,
     }),
   );
 
@@ -90,7 +96,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         alert
         open={open}
         onOpenChange={(next, details) => {
-          if (!next) queue.answer(answerOf(details.returnValue));
+          // A confirm within its `confirmDelay` is refused: the dialog stays open.
+          if (!next && !queue.answer(answerOf(details.returnValue))) details.cancel();
         }}
         // The next question opens once this one has finished closing.
         onOpenChangeComplete={(isOpen) => {

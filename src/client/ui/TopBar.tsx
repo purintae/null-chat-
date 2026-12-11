@@ -86,13 +86,13 @@ export function BarButton({ icon: Icon, label, onClick }: { icon: LucideIcon; la
 export function LargeTitleBar({ title, action, below }: { title: string; action?: ReactNode; below?: ReactNode }) {
   const bar = useBarChrome('top');
   return (
-    <header className={`relative px-4 pt-[calc(env(safe-area-inset-top)_+_8px)] pb-2 ${bar.className}`}>
+    <header className={`relative px-[16px] pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[8px] ${bar.className}`}>
       {bar.backdrop}
-      <div className="relative flex min-h-12 items-center gap-2">
+      <div className="relative flex min-h-12 items-center gap-[8px]">
         <h1 className="min-w-0 flex-1 text-title-xl font-bold text-ink">{title}</h1>
         {action}
       </div>
-      {below && <div className="relative mt-2">{below}</div>}
+      {below && <div className="relative mt-[8px]">{below}</div>}
     </header>
   );
 }
@@ -127,16 +127,16 @@ export function NavBar({
     </>
   );
   return (
-    <header className={`relative px-4 pt-[calc(env(safe-area-inset-top)_+_8px)] pb-2 ${bar.className}`}>
+    <header className={`relative px-[16px] pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[8px] ${bar.className}`}>
       {bar.backdrop}
       {/* The empty third column keeps the title centred on the screen, as iOS centres it. */}
-      <div className="relative grid min-h-12 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-2">
+      <div className="relative grid min-h-12 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-[8px]">
         <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />
         <div className="flex min-w-0 flex-col items-center text-center">
           {title !== undefined && title !== null && (
-            <h1 className="flex max-w-full min-w-0 items-center gap-1 text-body font-bold text-ink">
+            <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
               {onTitleTap ? (
-                <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center gap-0.5 rounded-lg ${FOCUS_RING}`}>
+                <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center gap-[2px] rounded-[8px] ${FOCUS_RING}`}>
                   <span className="truncate">{title}</span>
                   <ChevronRight aria-hidden className="size-4 shrink-0 text-sub" />
                 </button>
@@ -151,7 +151,7 @@ export function NavBar({
           </p>
         </div>
       </div>
-      {below && <div className="relative mt-2">{below}</div>}
+      {below && <div className="relative mt-[8px]">{below}</div>}
     </header>
   );
 }

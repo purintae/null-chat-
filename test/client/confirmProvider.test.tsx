@@ -43,3 +43,53 @@ it('a question asked as the provider mounts survives StrictMode, and is answered
   expect(onAnswer).toHaveBeenCalled();
   expect(onAnswer.mock.calls.every(([a]) => a === null)).toBe(true);
 });
+
+/** Asks the login approval's question as it mounts and records the answer. */
+function AsksWithDelay({ onAnswer }: { onAnswer(a: ConfirmAnswer): void }) {
+  const confirm = useConfirm();
+  useEffect(() => {
+    void confirm({ title: 'iPhone ขอเข้าบัญชีของคุณ', confirmLabel: 'อนุญาต', cancelLabel: 'ปฏิเสธ', confirmDelay: 600 }).then(onAnswer);
+  }, [confirm, onAnswer]);
+  return null;
+}
+
+const settle = () =>
+  act(async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  });
+
+it('a press on อนุญาต in its first moments on screen is ignored, and the dialog stays open', async () => {
+  let clock = 0;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const onAnswer = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ConfirmProvider>
+          <AsksWithDelay onAnswer={onAnswer} />
+        </ConfirmProvider>,
+      ),
+    );
+    await settle();
+    const button = () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'อนุญาต');
+    expect(button()).toBeDefined();
+
+    clock = 100;
+    await act(async () => button()!.click());
+    await settle();
+    expect(onAnswer).not.toHaveBeenCalled();
+    expect(button()).toBeDefined();
+
+    clock = 700;
+    await act(async () => button()!.click());
+    await settle();
+    expect(onAnswer).toHaveBeenCalledWith(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    now.mockRestore();
+  }
+});

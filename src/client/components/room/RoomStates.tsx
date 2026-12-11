@@ -37,6 +37,22 @@ export function RoomLoadError({ onRetry }: { onRetry(): unknown }) {
 }
 
 /**
+ * In the composer's place while the rooms list failed to load and this room is not in it yet: what
+ * happened and a retry (spec 12), on the same `surface` sheet as the closed-room bar. The words are a
+ * status region, so they are read out when they take the field's place.
+ */
+export function RoomInfoError({ onRetry }: { onRetry(): unknown }) {
+  return (
+    <div className="flex items-center gap-[12px] rounded-[20px] bg-surface py-[8px] pr-[8px] pl-[16px]">
+      <p role="status" className="min-w-0 flex-1 text-secondary text-ink">
+        โหลดข้อมูลห้องไม่สำเร็จ
+      </p>
+      <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={onRetry} />
+    </div>
+  );
+}
+
+/**
  * Back to the latest message (spec 7.2): a small glass button over the composer, once the reader is
  * a screen or more above the end, with how many new messages came meanwhile (a token pill, since
  * GlassBadge does not carry numbers).

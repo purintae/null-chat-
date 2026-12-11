@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BOOT_SETTLE_MS, injectStaleGuard, settleBoot, STALE_GUARD_BODY, STALE_GUARD_SCRIPT, STALE_RELOAD_KEY } from '@/client/lib/staleChunk';
+import type { SafeStorage } from '@/client/lib/storage';
+
+function memoryStorage(): SafeStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => void data.set(k, v),
+    removeItem: (k) => void data.delete(k),
+  };
+}
+
+/**
+ * Runs the guard as index.html does, over this test window's events, with its own storage and a
+ * reload spy. Returns the spy and a way to take its listeners off again.
+ */
+function install(storage: SafeStorage | (() => never)) {
+  const reload = vi.fn();
+  const added: [string, EventListener, boolean | undefined][] = [];
+  const w = {
+    get sessionStorage() {
+      return typeof storage === 'function' ? storage() : storage;
+    },
+    location: { href: 'https://chat.test/', reload },
+    addEventListener: (type: string, fn: EventListener, capture?: boolean) => {
+      added.push([type, fn, capture]);
+      window.addEventListener(type, fn, capture);
+    },
+  };
+  new Function('w', STALE_GUARD_BODY)(w);
+  return { reload, remove: () => added.forEach(([t, fn, c]) => window.removeEventListener(t, fn, c)) };
+}
+
+/**
+ * A build script that failed to load (a 404 for an old chunk). Error events on elements don't bubble,
+ * so only a capture listener on the window hears it. (A type the test DOM never fetches.)
+ */
+function failScript(src: string) {
+  const s = document.createElement('script');
+  s.type = 'text/x-not-fetched';
+  s.src = src;
+  document.head.append(s);
+  s.dispatchEvent(new Event('error'));
+  s.remove();
+}
+
+const preloadError = () => {
+  const e = new Event('vite:preloadError', { cancelable: true });
+  window.dispatchEvent(e);
+  return e;
+};
+
+describe('stale chunk guard (inline in index.html)', () => {
+  let cleanup: (() => void) | undefined;
+  afterEach(() => cleanup?.());
+
+  it('reloads once when a build script fails to load, never twice in a row', () => {
+    const storage = memoryStorage();
+    const g = install(storage);
+    cleanup = g.remove;
+    failScript('https://chat.test/assets/index-OLD.js');
+    expect(g.reload).toHaveBeenCalledTimes(1);
+    expect(storage.data.get(STALE_RELOAD_KEY)).toBeTruthy();
+    // The reloaded page fails again before booting: no loop.
+    failScript('https://chat.test/assets/index-OLD.js');
+    expect(g.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a lazy chunk (vite:preloadError) reloads once, and is prevented only when it does', () => {
+    const g = install(memoryStorage());
+    cleanup = g.remove;
+    expect(preloadError().defaultPrevented).toBe(true);
+    expect(g.reload).toHaveBeenCalledTimes(1);
+    // Already reloaded: the error goes on to the page (the admin page's "โหลดไม่สำเร็จ").
+    expect(preloadError().defaultPrevented).toBe(false);
+    expect(g.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores scripts that are not build files', () => {
+    const g = install(memoryStorage());
+    cleanup = g.remove;
+    failScript('https://chat.test/src/client/main.tsx');
+    expect(g.reload).not.toHaveBeenCalled();
+  });
+
+  it('never reloads without storage to remember it by (it could not stop a loop)', () => {
+    const g = install(() => {
+      throw new DOMException('blocked', 'SecurityError');
+    });
+    cleanup = g.remove;
+    failScript('https://chat.test/assets/index-OLD.js');
+    expect(preloadError().defaultPrevented).toBe(false);
+    expect(g.reload).not.toHaveBeenCalled();
+  });
+
+  it('the inline script runs the same body on the page window', () => {
+    expect(STALE_GUARD_SCRIPT).toContain(STALE_GUARD_BODY);
+    expect(STALE_GUARD_SCRIPT.trim().endsWith('(window);')).toBe(true);
+  });
+});
+
+describe('injectStaleGuard (vite.config.ts, after Vite has processed the HTML)', () => {
+  it('goes right after <meta charset>, ahead of the entry module script', () => {
+    const html = '<head><meta charset="UTF-8" /><style>x</style><script type="module" crossorigin src="/assets/index-A.js"></script></head><body></body>';
+    const out = injectStaleGuard(html);
+    const guard = out.indexOf('data-stale-chunk-guard');
+    expect(guard).toBeGreaterThan(out.indexOf('<meta charset'));
+    expect(guard).toBeLessThan(out.indexOf('<style>'));
+    expect(guard).toBeLessThan(out.indexOf('<script type="module"'));
+    expect(out).toContain(STALE_GUARD_SCRIPT);
+  });
+
+  it('without a charset meta: before the first module script, or else closing the head', () => {
+    const withEntry = injectStaleGuard('<head><script type="module" src="/assets/a.js"></script></head>');
+    expect(withEntry.indexOf('data-stale-chunk-guard')).toBeLessThan(withEntry.indexOf('<script type="module"'));
+    const bare = injectStaleGuard('<head><title>x</title></head><body></body>');
+    expect(bare.indexOf('data-stale-chunk-guard')).toBeLessThan(bare.indexOf('</head>'));
+  });
+});
+
+describe('settleBoot', () => {
+  it('clears the flag once the booted app has run a while, so a later stale chunk can reload again', () => {
+    vi.useFakeTimers();
+    try {
+      const storage = memoryStorage();
+      storage.setItem(STALE_RELOAD_KEY, '1');
+      settleBoot(storage);
+      vi.advanceTimersByTime(BOOT_SETTLE_MS - 1);
+      // A lazy chunk of the opening page failing right after the reload must not reload again.
+      expect(storage.getItem(STALE_RELOAD_KEY)).toBe('1');
+      vi.advanceTimersByTime(1);
+      expect(storage.getItem(STALE_RELOAD_KEY)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -19,7 +19,7 @@ import { Waiting } from './screens/Waiting';
 import { SessionProvider, type PendingAdd } from './session';
 import { AuthFrame, AuthScreen } from './ui/AuthScreen';
 import { Button } from './ui/Button';
-import { AppToaster } from './ui/toast';
+import { AppToaster, toast } from './ui/toast';
 
 type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me } | { state: 'error' };
 
@@ -114,6 +114,8 @@ export function App() {
     clearCreated(session());
     setCreated(null);
     setSignedUpHere(false);
+    // The toasts are one queue for the page: none of the old session's (or its actions) shows over sign-in.
+    toast.dismiss();
     setAuth({ state: 'out' });
     reset(CHATS);
   }, [reset]);

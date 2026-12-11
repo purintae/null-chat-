@@ -70,8 +70,8 @@ function animate(dir: NavDir, update: () => void) {
  * Tab + stack navigator on the History API (spec 5.3). Its own NavState is the source of truth
  * and is mirrored into history. back() only calls history.back(): system back, the in-page back
  * button and the iOS edge swipe all arrive as popstate and share one path.
- * back() and the switch to chats are ignored while a traversal is pending, and back() does
- * nothing on the chats root, so a double tap can never leave the app.
+ * back(), push() and switchTab() are ignored while a traversal is pending, and back() does
+ * nothing on the chats root, so a double tap can never leave the app and no tap is lost under a back.
  * `initial` is read once, at mount.
  */
 export function NavProvider({ initial, children }: { initial: Route; children: ReactNode }) {
@@ -108,7 +108,7 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     const back = () => {
       if (!model.back(cur.current).exit) traverseBack();
     };
-    const switchTab = (t: Tab) => {
+    const toTab = (t: Tab) => {
       const s = cur.current;
       const next = model.switchTab(s, t);
       if (next === s) return;
@@ -117,11 +117,20 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       if (op === 'back') traverseBack();
       else go(next, op);
     };
-    const push = (r: Route) => (r.name === 'tab' ? switchTab(r.tab) : go(model.push(cur.current, r), 'push'));
+    const open = (r: Route) => (r.name === 'tab' ? toTab(r.tab) : go(model.push(cur.current, r), 'push'));
+    // A tap while a traversal is in flight is ignored, as a back tap is: its entry would be written
+    // under the traversal, whose popstate then undoes it (the tap lost, or a page left half-closed).
+    const switchTab = (t: Tab) => {
+      if (pending === undefined) toTab(t);
+    };
+    const push = (r: Route) => {
+      if (pending === undefined) open(r);
+    };
     const replace = (r: Route) => {
       const s = cur.current;
       // On a tab root a tab route is a tab switch (its own history rule) and a page opens like push.
-      if (!s.stack.length) return push(r);
+      // (Code calls replace, not a tap: it is not held back.)
+      if (!s.stack.length) return open(r);
       // Over a stack the top entry is swapped in place: the new state has the same history index.
       go(model.replace(s, r), 'replace');
     };

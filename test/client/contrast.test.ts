@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import css from '../../src/client/styles.css?raw';
 import { FAILED_BUBBLE_OPACITY, MINE_QUOTE_INSET } from '@/client/lib/room';
+import { TAB_ICON } from '@/client/ui/TabBar';
 
 // Reads the real stylesheet so future token edits are guarded (no copied table).
 function blockBody(source: string, header: RegExp): string {
@@ -117,6 +118,23 @@ describe('failed send bubble stays readable', () => {
       const inset = over(p['on-mine'], p['bubble-mine'], MINE_QUOTE_INSET);
       const text = over(p['on-mine'], p.bg, FAILED_BUBBLE_OPACITY);
       expect(contrast(text, over(inset, p.bg, FAILED_BUBBLE_OPACITY))).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+});
+
+// The tab bar's selected tab is told apart by more than the lens colour (spec 13, WCAG 1.4.11).
+describe('tab bar: the selected icon', () => {
+  const token = (className: string) => /\btext-([a-z-]+)/.exec(className)?.[1] ?? '';
+  it('is heavier than the others and in another token', () => {
+    expect(TAB_ICON.selected.strokeWidth).toBeGreaterThan(TAB_ICON.idle.strokeWidth);
+    expect(token(TAB_ICON.selected.className)).not.toBe(token(TAB_ICON.idle.className));
+  });
+  for (const [mode, p] of [['light', light], ['dark', dark]] as const) {
+    it(`${mode}: selected >= 3 on its lens (chip), the bar (field) and the page (bg); the others >= 3 on the bar and the page`, () => {
+      const selected = p[token(TAB_ICON.selected.className)]!;
+      const idle = p[token(TAB_ICON.idle.className)]!;
+      for (const under of ['chip', 'field', 'bg']) expect(contrast(selected, p[under]!), `selected on ${under}`).toBeGreaterThanOrEqual(3);
+      for (const under of ['field', 'bg']) expect(contrast(idle, p[under]!), `idle on ${under}`).toBeGreaterThanOrEqual(3);
     });
   }
 });

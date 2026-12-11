@@ -38,15 +38,15 @@ export function Chats() {
   let body;
   if (rooms === null) {
     body = roomsError ? (
-      <div className="flex flex-col items-center px-8 py-12 text-center">
+      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
         <h2 className="text-title font-bold text-ink">โหลดรายการแชทไม่สำเร็จ</h2>
-        <p className="mt-1 text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-6">
+        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
+        <div className="mt-[24px]">
           <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={() => refreshRooms()} />
         </div>
       </div>
     ) : (
-      <p role="status" className="px-4 py-12 text-center text-secondary text-sub">
+      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
         กำลังโหลด…
       </p>
     );
@@ -74,7 +74,7 @@ export function Chats() {
       </div>
     );
   } else if (shown.length === 0) {
-    body = <p className="px-8 py-12 text-center text-secondary text-sub">ไม่พบแชทที่ตรงกับคำค้นหา</p>;
+    body = <p className="px-[32px] py-[48px] text-center text-secondary text-sub">ไม่พบแชทที่ตรงกับคำค้นหา</p>;
   } else {
     body = (
       <ul>
@@ -103,7 +103,7 @@ export function Chats() {
       bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice} />}
     >
       {rows.length > 0 && (
-        <div className="px-4 py-2">
+        <div className="px-[16px] py-[8px]">
           <SearchField value={query} onChange={setQuery} label="ค้นหาแชท" />
         </div>
       )}
@@ -124,19 +124,19 @@ function ChatRow(row: { name: string; online: boolean; preview: string; time: st
       type="button"
       onClick={onOpen}
       aria-label={chatRowLabel(row)}
-      className="flex min-h-20 w-full cursor-pointer items-start gap-3 px-4 py-3 text-left hover:bg-chip/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink active:bg-chip"
+      className="flex min-h-20 w-full cursor-pointer items-start gap-[12px] px-[16px] py-[12px] text-left hover:bg-chip/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink active:bg-chip"
     >
       <Avatar name={name} size={56} online={online} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
+        <span className="flex min-w-0 items-center gap-[6px]">
           <span className="truncate text-body font-bold text-ink">{name}</span>
           {muted && <BellOff aria-hidden className="size-[14px] shrink-0 text-sub" />}
         </span>
         <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">{preview}</span>
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-2">
+      <span className="flex shrink-0 flex-col items-end gap-[8px]">
         <span className="text-caption text-sub">{time}</span>
-        {unread > 0 && <span className="min-w-[22px] rounded-full bg-primary px-1.5 py-0.5 text-center text-caption font-bold text-on-primary">{countLabel(unread)}</span>}
+        {unread > 0 && <span className="min-w-[22px] rounded-full bg-primary px-[6px] py-[2px] text-center text-caption font-bold text-on-primary">{countLabel(unread)}</span>}
       </span>
     </button>
   );

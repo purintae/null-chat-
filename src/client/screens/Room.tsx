@@ -5,12 +5,12 @@ import { useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
 import { usePasswordNudge } from '../components/room/PasswordNudge';
 import { useComposerTarget } from '../components/room/useComposerTarget';
-import { RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
+import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
 import { Timeline } from '../components/room/Timeline';
 import { useMessageMenu } from '../components/room/useMessageMenu';
 import { peerDisplayName } from '../copy';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
-import { isNearBottom, short, showScrollDown, unseenCount } from '../lib/room';
+import { composerSlot, isNearBottom, short, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
@@ -43,7 +43,7 @@ const LIST_SPACE: CSSProperties = {
 export function Room({ roomId }: { roomId: string }) {
   const nav = useNav();
   const { me } = useSession();
-  const { rooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
+  const { rooms, roomsError, refreshRooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
     useRooms();
   const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
   const bottomChrome = useBarChrome('bottom');
@@ -57,6 +57,7 @@ export function Room({ roomId }: { roomId: string }) {
   const loadFailed = roomMeta?.status === 'error';
   // Blocked or unfriended (spec 7.2, D12): no composer, no presence in the header.
   const closed = summary !== undefined && !summary.canSend;
+  const slot = composerSlot(summary, roomsError);
   /** Known to take messages: reply, edit and unsend need it. */
   const roomOpen = summary?.canSend === true;
 
@@ -273,7 +274,7 @@ export function Room({ roomId }: { roomId: string }) {
 
   const below =
     notice || nudge ? (
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-[8px]">
         {notice}
         {nudge}
       </div>
@@ -285,12 +286,12 @@ export function Room({ roomId }: { roomId: string }) {
   } else if (!ready) {
     body = <RoomSkeleton />;
   } else if (messages.length === 0) {
-    body = <p className="px-4 py-12 text-center text-secondary text-sub">ยังไม่มีข้อความ ทักทายกันได้เลย</p>;
+    body = <p className="px-[16px] py-[48px] text-center text-secondary text-sub">ยังไม่มีข้อความ ทักทายกันได้เลย</p>;
   } else {
     body = (
       <>
         {roomMeta?.hasMore && (
-          <div className="flex justify-center pt-2">
+          <div className="flex justify-center pt-[8px]">
             <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={() => fetchOlder(true)} />
           </div>
         )}
@@ -339,13 +340,13 @@ export function Room({ roomId }: { roomId: string }) {
         data-chat-scroller
         style={LIST_SPACE}
         // overflow-x-clip: a swiped bubble (up to 72 px past its edge) must not make the list scroll sideways.
-        className="absolute inset-0 overflow-x-clip overflow-y-auto overscroll-contain px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
+        className="absolute inset-0 overflow-x-clip overflow-y-auto overscroll-contain px-[16px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink"
       >
         {body}
       </div>
 
       {showDown && (
-        <div className="absolute right-4 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
+        <div className="absolute right-[16px] z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
           <ScrollDownButton count={unseen} onClick={scrollToEnd} />
         </div>
       )}
@@ -353,12 +354,14 @@ export function Room({ roomId }: { roomId: string }) {
       <div
         ref={bottomBar}
         style={{ bottom: 'var(--kb, 0px)' }}
-        className={`absolute inset-x-0 z-10 px-4 pt-2 pb-[max(8px,calc(var(--safe-b,env(safe-area-inset-bottom))_+_4px))] ${bottomChrome.className}`}
+        className={`absolute inset-x-0 z-10 px-[16px] pt-[8px] pb-[max(8px,calc(var(--safe-b,env(safe-area-inset-bottom))_+_4px))] ${bottomChrome.className}`}
       >
         {bottomChrome.backdrop}
         <div className="relative">
-          {closed ? (
+          {slot === 'closed' && summary ? (
             <ClosedRoomBar peer={peer} peerName={peerName} blockedByMe={summary.blockedByMe} />
+          ) : slot === 'roomsError' ? (
+            <RoomInfoError onRetry={refreshRooms} />
           ) : (
             <Composer
               disabledReason={banner === 'offline' ? 'offline' : null}

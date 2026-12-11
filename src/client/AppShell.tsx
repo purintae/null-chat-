@@ -4,6 +4,7 @@ import { api } from './api';
 import { FriendPicker } from './components/FriendPicker';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
 import { peerDisplayName } from './copy';
+import { sendAddLinkRequest } from './lib/friends';
 import { otherRoomToast } from './lib/otherRoomToast';
 import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
@@ -25,7 +26,7 @@ import { Room } from './screens/Room';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
 import { TabBar } from './ui/TabBar';
-import { AppToaster, toast } from './ui/toast';
+import { AppToaster, failedToast, toast } from './ui/toast';
 
 /** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
 export function AppShell() {
@@ -167,11 +168,14 @@ function InstallPage() {
   return <Install reader="signedIn" onBack={nav.back} />;
 }
 
+const ADD_LINK_TOAST = 'add-link';
+
 /**
  * A `/add/:username` link (spec 6.3): the friends tab replaces the link's page at once, so no
  * stale /add/ URL is left behind. A user who was already signed in confirms first (false or a
- * dismissed dialog sends nothing); one who signed up from the link sends at once. Either way the
- * answer is the same "ส่งคำขอแล้ว", so nobody can probe which usernames exist.
+ * dismissed dialog sends nothing); one who signed up from the link sends at once. Any answer from
+ * the server reads the same "ส่งคำขอแล้ว", so nobody can probe which usernames exist; only a request
+ * that got no answer (offline, a server error, rate limited) says so, with ลองใหม่.
  * A signed-out screen's URL while signed in (/signin, a stale /add/) goes back to the chats list.
  */
 function usePendingAdd() {
@@ -193,12 +197,11 @@ function usePendingAdd() {
           return;
         }
       }
-      try {
-        await api.requestFriend(username);
-      } catch {
-        /* the same answer either way */
-      }
-      toast('ส่งคำขอแล้ว');
+      // The retry keeps the username; one toast for the link, updated in place by a retry.
+      await sendAddLinkRequest(() => api.requestFriend(username), {
+        sent: () => toast('ส่งคำขอแล้ว', { id: ADD_LINK_TOAST }),
+        failed: (err, retry) => failedToast(err, ADD_LINK_TOAST, () => void retry()),
+      });
       clearPendingAdd();
     })();
   }, [pendingAdd, clearPendingAdd, confirm, replace]);

@@ -14,13 +14,15 @@ interface Req {
 
 /** A request with less time left than this is not asked about (it would close before it could be read). */
 const MIN_LEFT_MS = 2000;
+/** อนุญาต ignores presses this long after the dialog comes on screen: a tap meant for the page under it, or a double tap. */
+const APPROVE_DELAY_MS = 600;
 
 /**
  * Another device asks to sign in (spec 6.2 D7): a GlassDialog alert from `useConfirm`, one request
- * at a time (several devices wait in the confirm queue). Focus starts on "ปฏิเสธ"; อนุญาต approves,
- * ปฏิเสธ or Escape denies. It closes by itself, sending nothing, when the request expires (the server
- * marks it expired) or is answered elsewhere: from its row in the activity tab, or on another of my
- * devices (the row's `activity.changed`).
+ * at a time (several devices wait in the confirm queue). Focus starts on "ปฏิเสธ"; อนุญาต approves
+ * (presses in its first APPROVE_DELAY_MS on screen are ignored), ปฏิเสธ or Escape denies. It closes by
+ * itself, sending nothing, when the request expires (the server marks it expired) or is answered
+ * elsewhere: from its row in the activity tab, or on another of my devices (the row's `activity.changed`).
  * Asked when the socket says so (`login.request`), and for a live request the activity list holds that
  * this device has not asked about yet: the socket's frame is lost while the app sleeps (iOS), and
  * the list is reloaded when it wakes.
@@ -49,6 +51,7 @@ export function LoginApprovalDialog() {
         cancelLabel: 'ปฏิเสธ',
         focus: 'cancel',
         signal: stop.signal,
+        confirmDelay: APPROVE_DELAY_MS,
       }).then((answer) => {
         clearTimeout(expiry);
         if (open.current.get(req.requestId) === stop) open.current.delete(req.requestId);

@@ -62,13 +62,22 @@ reads is Thai; identifiers and commit messages are English.
 - Type: Ekkamai Vibe 400 and 700 only. Sizes are `text-title-xl`, `text-title-lg`, `text-title`,
   `text-body`, `text-secondary`, `text-caption`, `text-meta` (and `text-display`), in rem: on iOS the
   root follows the user's text size (`font: -apple-system-body`).
-- Spacing is px on a 4/8 grid (`px-[16px]`, `gap-[12px]`): the root is 17 px, so Tailwind's rem steps
-  land off the grid.
+- Spacing is px on a 4/8 grid (`px-[16px]`, `gap-[12px]`, `rounded-[16px]`): the root is 17 px, so
+  Tailwind's rem steps land off the grid (a `px-4` gutter is 17 px next to a 16 px one). The
+  deliberate rem exceptions are measures that should grow with the iOS text size: the tab bar's
+  height (its top padding, the capsule's padding and its 2.5rem tabs) and the room `ui/Screen.tsx`
+  leaves under it; sizes that match the kit's rem-sized glass buttons (the 48 px bar rows and the
+  NavBar's `3rem` side columns); avatar circles and the 48 slots beside them; and type.
 - Icons: `lucide-react` only. An icon-only button needs a Thai `aria-label`.
 - Focus: controls show the `ink` ring (`FOCUS_RING` / `GLASS_FOCUS_RING` in `ui/Button.tsx`). Page
   titles the shell focuses on navigation (`h1[tabindex="-1"]`) show none.
 - `index.html` repeats the `bg` colour inline (first paint) and in the two `theme-color` metas;
   `lib/themeColor.ts` keeps Safari's bars in step when the appearance changes while the app is open.
+- After a deploy, a page that still names an old chunk reloads itself once (`lib/staleChunk.ts`,
+  inlined before the entry by `vite.config.ts`); a missing `/assets/*` file is a real 404
+  (`src/worker/assets.ts`), not the SPA page. `npm run build` ends with `scripts/check-dist.mjs`, which
+  fails the build unless the built `index.html` holds the inline first-paint background (both
+  appearances) and the guard before the entry script.
 
 ### Liquid Glass
 

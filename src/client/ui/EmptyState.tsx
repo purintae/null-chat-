@@ -7,12 +7,12 @@ import { Fragment, type ReactNode } from 'react';
  */
 export function EmptyState({ icon: Icon, title, body, actions }: { icon: LucideIcon; title: string; body: string; actions?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center px-8 py-12 text-center">
+    <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
       <Icon aria-hidden className="size-8 text-sub" />
-      <h2 className="mt-4 text-title font-bold text-ink">{title}</h2>
+      <h2 className="mt-[16px] text-title font-bold text-ink">{title}</h2>
       {/* Thai lines break between the copy's space-separated phrases only (the browser would also
           break inside a phrase, leaving a one-word line), balanced across the lines. */}
-      <p className="mt-1 max-w-[20rem] text-secondary text-balance text-sub">
+      <p className="mt-[4px] max-w-[20rem] text-secondary text-balance text-sub">
         {body.split(' ').map((phrase, i) => (
           <Fragment key={i}>
             {i > 0 && ' '}
@@ -20,7 +20,7 @@ export function EmptyState({ icon: Icon, title, body, actions }: { icon: LucideI
           </Fragment>
         ))}
       </p>
-      {actions && <div className="mt-6 flex flex-wrap justify-center gap-2">{actions}</div>}
+      {actions && <div className="mt-[24px] flex flex-wrap justify-center gap-[8px]">{actions}</div>}
     </div>
   );
 }

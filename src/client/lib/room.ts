@@ -84,6 +84,17 @@ export function canSubmit(i: { text: string; offline: boolean; waiting: boolean 
   return !i.offline && !i.waiting && i.text.trim().length > 0 && i.text.length <= MESSAGE_MAX;
 }
 
+/**
+ * What stands in the composer's place: the closed-room bar once the room takes no messages; the
+ * rooms list's load error with a retry while that list failed and this room is not in it (the
+ * messages may have loaded, but whether the room takes messages is unknown, and the field would wait
+ * forever); otherwise the composer (disabled while the room is not known yet).
+ */
+export function composerSlot(summary: { canSend: boolean } | undefined, roomsError: boolean): 'composer' | 'closed' | 'roomsError' {
+  if (summary) return summary.canSend ? 'composer' : 'closed';
+  return roomsError ? 'roomsError' : 'composer';
+}
+
 /** The character counter shows once fewer than 200 characters are left (as before). */
 export function counterVisible(length: number): boolean {
   return length > MESSAGE_MAX - 200;

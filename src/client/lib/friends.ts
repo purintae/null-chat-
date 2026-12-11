@@ -89,6 +89,29 @@ export function requestLooksSent(err: unknown): boolean {
   return err instanceof ApiError && err.status !== 429 && err.status < 500;
 }
 
+/**
+ * The `/add/:username` request the shell sends (spec 6.3): `sent` for any answer the server gave
+ * (`requestLooksSent`, so it reads the same whether or not the account exists or blocked me);
+ * `failed` with the error and a retry that sends the same request again when no answer came.
+ */
+export async function sendAddLinkRequest(
+  request: () => Promise<unknown>,
+  on: { sent(): void; failed(err: unknown, retry: () => Promise<void>): void },
+): Promise<void> {
+  const attempt = async (): Promise<void> => {
+    try {
+      await request();
+    } catch (err) {
+      if (!requestLooksSent(err)) {
+        on.failed(err, attempt);
+        return;
+      }
+    }
+    on.sent();
+  };
+  await attempt();
+}
+
 /** The first word of a profile name: how a sentence names someone (Figma 05: "บล็อกแล้ว Mint จะ…"). */
 export function firstName(profileName: string): string {
   return profileName.trim().split(/\s+/)[0] ?? '';

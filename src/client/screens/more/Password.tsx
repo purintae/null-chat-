@@ -31,6 +31,7 @@ export function Password() {
   const [done, setDone] = useState<string | null>(null);
   const busy = useRef(false);
   const othersId = useId();
+  const othersNoteId = useId();
 
   async function readBack() {
     try {
@@ -113,6 +114,7 @@ export function Password() {
             <input
               id={othersId}
               type="checkbox"
+              aria-describedby={othersNoteId}
               checked={logoutOthers}
               onChange={(event) => setLogoutOthers(event.target.checked)}
               className="peer size-[22px] cursor-pointer appearance-none rounded-[6px] border-2 border-sub bg-field checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
@@ -121,7 +123,7 @@ export function Password() {
           </span>
           ออกจากระบบเครื่องอื่นทั้งหมด
         </label>
-        <p className="pl-[34px] text-caption text-sub">
+        <p id={othersNoteId} className="pl-[34px] text-caption text-sub">
           <Phrases text="เครื่องอื่นต้องเข้าใหม่ด้วยรหัสผ่านนี้" />
         </p>
 

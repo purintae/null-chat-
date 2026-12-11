@@ -346,6 +346,33 @@ describe('NavProvider back guard', () => {
     expect([location.pathname, history.state]).toEqual(['/', OUR_BASE]);
   });
 
+  it('a tab tap while a back is in flight is ignored, so the back lands where it was going', async () => {
+    await act(async () => nav.switchTab('friends'));
+    const held = holdBack();
+    await act(async () => nav.back()); // friends root → chats: a traversal
+    const before = [location.pathname, history.length, history.state];
+    await act(async () => nav.switchTab('activity'));
+    // Nothing changed meanwhile (a replaceState here would be undone by the traversal's popstate).
+    expect([location.pathname, history.length, history.state, nav.tab]).toEqual([...before, 'friends']);
+    await held.release();
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, OUR_BASE]);
+  });
+
+  it('a push while a back is in flight is ignored (it would land under the traversal)', async () => {
+    await act(async () => nav.push(room('z')));
+    const held = holdBack();
+    await act(async () => nav.back());
+    const len = history.length;
+    await act(async () => nav.push(friend('u')));
+    expect([location.pathname, history.length, nav.route]).toEqual(['/r/z', len, room('z')]);
+    await held.release();
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, OUR_BASE]);
+    // Once it has landed, input works again.
+    await act(async () => nav.push(friend('u')));
+    expect(nav.route).toEqual(friend('u'));
+    await act(async () => nav.back());
+  });
+
   it('a double tap on the chats tab from another tab makes one traversal', async () => {
     await act(async () => nav.switchTab('activity'));
     const held = holdBack();

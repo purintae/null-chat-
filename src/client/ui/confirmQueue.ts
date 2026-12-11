@@ -12,13 +12,23 @@ export interface ConfirmView<T> {
   show(question: T | null): void;
   /** Close the question on screen without an answer from it (its signal aborted). */
   close(): void;
+  /**
+   * How long (ms) after a question comes on screen a confirm is ignored: a tap meant for what was
+   * under the dialog, or the second tap of a double tap landing on the next question. None by default.
+   */
+  confirmDelay?(question: T): number;
+  /** The clock, in ms (tests set it). */
+  now?(): number;
 }
 
 export interface ConfirmQueue<T> {
   /** Ask; resolves once with the answer. An aborted `signal` answers null (and drops or closes the question). */
   ask(question: T, signal?: AbortSignal): Promise<ConfirmAnswer>;
-  /** The question on screen answered (also while it animates out it stays current). */
-  answer(answer: ConfirmAnswer): void;
+  /**
+   * The question on screen answered (also while it animates out it stays current). False when a
+   * confirm came within its `confirmDelay`: it is ignored and the question stays on screen.
+   */
+  answer(answer: ConfirmAnswer): boolean;
   /** The dialog finished closing: the next question, if any, is shown. */
   closed(): void;
   /** The question on screen, or null. */
@@ -37,9 +47,13 @@ type Entry<T> = { question: T; settle(answer: ConfirmAnswer): void };
 export function createConfirmQueue<T>(view: ConfirmView<T>): ConfirmQueue<T> {
   let waiting: Entry<T>[] = [];
   let current: Entry<T> | null = null;
+  const now = view.now ?? (() => performance.now());
+  /** When `current` came on screen. */
+  let shownAt = 0;
 
   const advance = () => {
     current = waiting.shift() ?? null;
+    shownAt = now();
     view.show(current ? current.question : null);
   };
 
@@ -68,8 +82,10 @@ export function createConfirmQueue<T>(view: ConfirmView<T>): ConfirmQueue<T> {
       });
     },
     answer(answer) {
+      if (answer === true && current && now() - shownAt < (view.confirmDelay?.(current.question) ?? 0)) return false;
       current?.settle(answer);
       view.close();
+      return true;
     },
     closed() {
       // Closed some other way than an answer or an abort: it still gets one.

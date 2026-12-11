@@ -113,14 +113,14 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
   }
 
   return (
-    <form ref={form} onSubmit={submit} className="flex flex-col gap-2">
+    <form ref={form} onSubmit={submit} className="flex flex-col gap-[8px]">
       <ComposerBar replyTo={replyTo} editing={editing !== null} onCancel={cancel} />
       {counterVisible(text.length) && (
-        <p className={`self-end px-2 text-meta ${tooLong ? 'text-danger' : 'text-sub'}`}>
+        <p className={`self-end px-[8px] text-meta ${tooLong ? 'text-danger' : 'text-sub'}`}>
           {text.length}/{MESSAGE_MAX}
         </p>
       )}
-      <div className="flex items-end gap-2">
+      <div className="flex items-end gap-[8px]">
         <label htmlFor="composer" className="sr-only">
           ข้อความ
         </label>
@@ -152,7 +152,7 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
         />
       </div>
       {error && (
-        <p role="alert" className="px-2 text-caption text-danger">
+        <p role="alert" className="px-[8px] text-caption text-danger">
           {error}
         </p>
       )}
