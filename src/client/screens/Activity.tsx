@@ -1,6 +1,8 @@
 import { Ban, Bell, ChevronRight, Ellipsis, Laptop, RefreshCw, ShieldCheck, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
+import { GlassCard } from '@/components/liquid-glass/glass-card';
+import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
 import type { ActivityItem, ActivityResolution } from '@/shared/activity';
 import { useActivity, useNow } from '../activity';
 import { api, ApiError } from '../api';
@@ -11,7 +13,7 @@ import { roomsByPeer } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
 import { useRooms, type Rooms } from '../rooms';
 import { Avatar } from '../ui/Avatar';
-import { Button, GLASS_FOCUS_RING } from '../ui/Button';
+import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
 import { EmptyState } from '../ui/EmptyState';
 import { ROW_PRESSABLE } from '../ui/ListRow';
@@ -211,7 +213,12 @@ function ActivityRow({ item, model, unseen, rooms }: { item: ActivityItem; model
       }
       if (dialogOpen()) return; // another question is on screen: its focus stays
       const active = document.activeElement;
-      if (fromDialog || !active || active === document.body || row.current?.contains(active)) detail.current?.focus({ preventScroll: true });
+      if (!(fromDialog || !active || active === document.body || row.current?.contains(active))) return;
+      detail.current?.focus({ preventScroll: true });
+      // A popup that finishes closing a moment later can still drop focus to the page: put it back.
+      waiting.current = requestAnimationFrame(() => {
+        if (document.activeElement === document.body && !dialogOpen()) detail.current?.focus({ preventScroll: true });
+      });
     };
     land();
   });
@@ -324,6 +331,7 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
   const [busy, setBusy] = useState<FriendStep | null>(null);
   // A second press before the first call returns sends nothing (state would only stop it a render later).
   const running = useRef(false);
+  const box = useRef<HTMLDivElement>(null);
   const userId = item.actor!.userId;
   const name = personName(item);
 
@@ -351,8 +359,13 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
     }
   }
 
+  // "…" stays enabled while its own block runs (`running` stops a second one): the dialog hands
+  // focus back to it, and a disabled button would drop focus to another row.
   async function block() {
     if (running.current) return;
+    // The choice is made inside the menu, which is going away: the question is asked from "…", so
+    // focus has somewhere to go back to when it is dismissed.
+    box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true });
     // Not a friend yet, so this page is not where it is undone (spec 6.5's list is).
     const hadRoom = roomsByPeer(rooms.current?.rooms ?? null).has(userId);
     const answer = await confirm({
@@ -372,32 +385,37 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
 
   const off = (step: FriendStep) => busy !== null && busy !== step;
   return (
-    <div className="mt-[8px] flex flex-wrap items-center gap-[8px]">
+    <div ref={box} className="mt-[8px] flex flex-wrap items-center gap-[8px]">
       <Button size="sm" label="รับ" aria-describedby={describedBy} disabled={off('accept')} onClick={() => run('accept')} />
       <Button size="sm" kind="secondary" label="ปฏิเสธ" aria-describedby={describedBy} disabled={off('decline')} onClick={() => run('decline')} />
-      <GlassDropdownMenu>
-        {/* The kit's own trigger, as the row's 32 px chip: `data-glass-fill` makes its glass (and the
-            list that grows out of it) take its `bg-chip`, as a tinted button does. Its height is set
-            the way the kit's own demo sets it, by class: the trigger has no `size`. */}
-        <GlassDropdownMenuTrigger
-          data-glass-fill=""
-          aria-label={`ตัวเลือกเพิ่มเติม ${name}`}
-          disabled={busy !== null}
-          className={`h-8! w-8! border-0! bg-chip! px-0! text-ink! ${GLASS_FOCUS_RING}`}
+      {/* Spec 11.2 step 2 as R20 (the message menu): the kit's GlassButton sm is the trigger, so its
+          `size` sets the row's 32 px; the list is UI SDK's menu drawn as the kit's surface card. */}
+      <Menu>
+        <MenuTrigger render={<Button size="sm" kind="secondary" iconOnly icon={Ellipsis} label={`ตัวเลือกเพิ่มเติม ${name}`} disabled={busy !== null && busy !== 'block'} />} />
+        <MenuContent
+          side="bottom"
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          data-glass-skip=""
+          render={
+            <GlassCard
+              {...SURFACE_CARD}
+              className="min-w-[176px] overflow-visible! rounded-[24px] p-1.5 text-ink! outline-none origin-(--transform-origin) transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:duration-100 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 motion-reduce:scale-100!"
+            />
+          }
         >
-          <Ellipsis aria-hidden />
-        </GlassDropdownMenuTrigger>
-        <GlassDropdownMenuContent className="min-w-[160px]! text-ink!">
-          <GlassDropdownMenuItem
+          <MenuItem
+            label="บล็อก"
             destructive
             onSelect={() => void block()}
-            className="text-body! data-[destructive]:text-danger! data-[highlighted]:bg-ink/10! focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink [&_svg]:size-[18px]!"
+            className="relative flex min-h-[44px] cursor-pointer items-center justify-between gap-6 rounded-[16px] px-[14px] py-2 text-body whitespace-nowrap text-danger outline-none select-none data-[highlighted]:bg-ink/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink [&_svg]:size-5 [&_svg]:shrink-0"
           >
+            <span>บล็อก</span>
             <Ban aria-hidden />
-            บล็อก
-          </GlassDropdownMenuItem>
-        </GlassDropdownMenuContent>
-      </GlassDropdownMenu>
+          </MenuItem>
+        </MenuContent>
+      </Menu>
     </div>
   );
 }
