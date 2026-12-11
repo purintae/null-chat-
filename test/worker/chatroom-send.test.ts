@@ -1,6 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import type { RoomEvent } from '../../src/shared/protocol';
+import type { RoomEvent, ServerMsg } from '../../src/shared/protocol';
 import { openSocket, post, signup } from './helpers';
 
 const uuid = (): string => crypto.randomUUID();
@@ -142,10 +142,17 @@ describe('ChatRoom.send', () => {
       }
       throw new Error(`no ${t}`);
     };
-    const ack = await wanted(sa, 'ack');
+    // `ack` and `events` may reach the sender in either order: collect until both were seen.
+    let ack: ServerMsg | undefined;
+    let evA: ServerMsg | undefined;
+    for (let i = 0; i < 10 && !(ack && evA); i++) {
+      const m = await sa.next();
+      if (m.t === 'ack') ack = m;
+      else if (m.t === 'events') evA = m;
+    }
     expect(ack).toMatchObject({ t: 'ack', id, seq: 1 });
+    if (!evA) throw new Error('sender got no events');
     const evB = await wanted(sb, 'events');
-    const evA = await wanted(sa, 'events');
     for (const ev of [evA, evB]) {
       expect(ev).toMatchObject({ t: 'events', roomId });
       if (ev.t !== 'events') throw new Error();
