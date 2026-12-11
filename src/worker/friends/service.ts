@@ -1,0 +1,246 @@
+import type { ServerMsg } from '../../shared/protocol';
+import type { Env } from '../env';
+
+export interface Peer {
+  userId: string;
+  username: string;
+  profileName: string;
+  online: boolean;
+  roomId: string | null;
+}
+
+export interface FriendLists {
+  friends: Peer[];
+  incoming: Peer[];
+  outgoing: Peer[];
+  blocked: Peer[];
+}
+
+interface Rel {
+  status: 'pending' | 'friends' | 'blocked';
+  requested_by: string | null;
+  blocked_by: string | null;
+  declined_at: number | null;
+}
+
+/** Relationship rows always store the smaller id first. */
+export const orderedPair = (x: string, y: string): [string, string] => (x < y ? [x, y] : [y, x]);
+const directKey = (x: string, y: string): string => orderedPair(x, y).join(':');
+
+const roomStub = (env: Env, roomId: string) => env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+const hubStub = (env: Env, userId: string) => env.USER_HUB.get(env.USER_HUB.idFromName(userId));
+
+/** Best-effort fan-out: D1 has already committed, so a hub failure must not fail the request. */
+export async function notify(env: Env, userIds: string[], msg: ServerMsg): Promise<void> {
+  await Promise.allSettled(userIds.map((id) => hubStub(env, id).deliver(msg)));
+}
+
+async function getRel(env: Env, me: string, other: string): Promise<Rel | null> {
+  const [a, b] = orderedPair(me, other);
+  return env.DB.prepare(
+    'SELECT status, requested_by, blocked_by, declined_at FROM relationships WHERE user_a = ? AND user_b = ?',
+  )
+    .bind(a, b)
+    .first<Rel>();
+}
+
+async function findRoomId(env: Env, x: string, y: string): Promise<string | null> {
+  const row = await env.DB.prepare('SELECT id FROM rooms WHERE direct_key = ?')
+    .bind(directKey(x, y))
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}
+
+async function setRoomCanSend(env: Env, roomId: string, users: string[], canSend: boolean): Promise<void> {
+  const room = roomStub(env, roomId);
+  for (const u of users) await room.setCanSend(u, canSend);
+}
+
+/** Turns a pending/friends row into friends and makes sure the direct room exists and is open. */
+async function makeFriends(env: Env, me: string, other: string): Promise<void> {
+  const [a, b] = orderedPair(me, other);
+  const now = Date.now();
+  await env.DB.prepare(
+    `UPDATE relationships SET status = 'friends', declined_at = NULL, updated_at = ?
+      WHERE user_a = ? AND user_b = ?`,
+  )
+    .bind(now, a, b)
+    .run();
+
+  let roomId = await findRoomId(env, a, b);
+  const created = roomId === null;
+  if (created) {
+    const id = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT OR IGNORE INTO rooms (id, kind, direct_key, created_at) VALUES (?, 'direct', ?, ?)",
+      ).bind(id, directKey(a, b), now),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO room_members (room_id, user_id, role, joined_at)
+         SELECT id, ?2, 'member', ?4 FROM rooms WHERE direct_key = ?1
+         UNION ALL SELECT id, ?3, 'member', ?4 FROM rooms WHERE direct_key = ?1`,
+      ).bind(directKey(a, b), a, b, now),
+    ]);
+    roomId = await findRoomId(env, a, b);
+  }
+  if (roomId) {
+    // init is idempotent and creates members with can_send = 1; re-open for the re-friend case.
+    await roomStub(env, roomId).init(roomId, [
+      { userId: a, role: 'member' },
+      { userId: b, role: 'member' },
+    ]);
+    if (!created) await setRoomCanSend(env, roomId, [a, b], true);
+  }
+  await notify(env, [a, b], { t: 'friends.changed' });
+  if (created) await notify(env, [a, b], { t: 'rooms.changed' });
+}
+
+async function activeUserId(env: Env, username: string): Promise<string | null> {
+  const row = await env.DB.prepare('SELECT id FROM users WHERE username = ? AND disabled_at IS NULL')
+    .bind(username)
+    .first<{ id: string }>();
+  return row?.id ?? null;
+}
+
+/** Sends a request. Every outcome looks the same to the caller; only real changes notify. */
+export async function sendRequest(env: Env, me: string, username: string): Promise<void> {
+  const target = await activeUserId(env, username);
+  if (!target || target === me) return;
+  const rel = await getRel(env, me, target);
+  if (!rel) {
+    const [a, b] = orderedPair(me, target);
+    const now = Date.now();
+    const res = await env.DB.prepare(
+      `INSERT OR IGNORE INTO relationships (user_a, user_b, status, requested_by, created_at, updated_at)
+       VALUES (?, ?, 'pending', ?, ?, ?)`,
+    )
+      .bind(a, b, me, now, now)
+      .run();
+    if (res.meta.changes > 0) await notify(env, [me, target], { t: 'friends.changed' });
+    return;
+  }
+  if (rel.status === 'pending' && rel.requested_by === target) await makeFriends(env, me, target);
+}
+
+export async function acceptRequest(env: Env, me: string, other: string): Promise<boolean> {
+  const rel = await getRel(env, me, other);
+  if (!rel) return false;
+  const ok =
+    (rel.status === 'pending' && rel.requested_by === other) || rel.status === 'friends';
+  if (!ok) return false;
+  await makeFriends(env, me, other);
+  return true;
+}
+
+export async function declineRequest(env: Env, me: string, other: string): Promise<boolean> {
+  const [a, b] = orderedPair(me, other);
+  const res = await env.DB.prepare(
+    `UPDATE relationships SET declined_at = COALESCE(declined_at, ?), updated_at = ?
+      WHERE user_a = ? AND user_b = ? AND status = 'pending' AND requested_by = ?`,
+  )
+    .bind(Date.now(), Date.now(), a, b, other)
+    .run();
+  if (res.meta.changes === 0) return false;
+  await notify(env, [me, other], { t: 'friends.changed' });
+  return true;
+}
+
+export async function blockUser(env: Env, me: string, other: string): Promise<boolean> {
+  if (me === other) return false;
+  const exists = await env.DB.prepare('SELECT 1 AS x FROM users WHERE id = ?').bind(other).first();
+  if (!exists) return false;
+  const [a, b] = orderedPair(me, other);
+  const now = Date.now();
+  await env.DB.prepare(
+    `INSERT INTO relationships (user_a, user_b, status, requested_by, blocked_by, created_at, updated_at)
+     VALUES (?1, ?2, 'blocked', NULL, ?3, ?4, ?4)
+     ON CONFLICT(user_a, user_b) DO UPDATE SET
+       status = 'blocked', blocked_by = ?3, requested_by = NULL, declined_at = NULL, updated_at = ?4`,
+  )
+    .bind(a, b, me, now)
+    .run();
+  const roomId = await findRoomId(env, a, b);
+  if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
+  await notify(env, [a, b], { t: 'friends.changed' });
+  return true;
+}
+
+/** Only the blocker can lift a block. */
+export async function unblockUser(env: Env, me: string, other: string): Promise<boolean> {
+  const [a, b] = orderedPair(me, other);
+  const res = await env.DB.prepare(
+    "DELETE FROM relationships WHERE user_a = ? AND user_b = ? AND status = 'blocked' AND blocked_by = ?",
+  )
+    .bind(a, b, me)
+    .run();
+  if (res.meta.changes === 0) return false;
+  await notify(env, [a, b], { t: 'friends.changed' });
+  return true;
+}
+
+export async function unfriend(env: Env, me: string, other: string): Promise<boolean> {
+  const [a, b] = orderedPair(me, other);
+  const res = await env.DB.prepare(
+    "DELETE FROM relationships WHERE user_a = ? AND user_b = ? AND status = 'friends'",
+  )
+    .bind(a, b)
+    .run();
+  if (res.meta.changes === 0) return false;
+  const roomId = await findRoomId(env, a, b);
+  if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
+  await notify(env, [a, b], { t: 'friends.changed' });
+  return true;
+}
+
+interface ListRow {
+  user_id: string;
+  username: string;
+  profile_name: string;
+  status: Rel['status'];
+  requested_by: string | null;
+  blocked_by: string | null;
+  declined_at: number | null;
+  room_id: string | null;
+}
+
+export async function listFriends(env: Env, me: string): Promise<FriendLists> {
+  const { results } = await env.DB.prepare(
+    `SELECT u.id AS user_id, u.username, u.profile_name, r.status, r.requested_by, r.blocked_by,
+            r.declined_at, rm.id AS room_id
+       FROM relationships r
+       JOIN users u ON u.id = CASE WHEN r.user_a = ?1 THEN r.user_b ELSE r.user_a END
+       LEFT JOIN rooms rm ON rm.direct_key = r.user_a || ':' || r.user_b
+      WHERE r.user_a = ?1 OR r.user_b = ?1
+      ORDER BY u.profile_name COLLATE NOCASE, u.id`,
+  )
+    .bind(me)
+    .all<ListRow>();
+
+  const online = new Map<string, boolean>();
+  await Promise.all(
+    results.map(async (r) => {
+      try {
+        online.set(r.user_id, await hubStub(env, r.user_id).isOnline());
+      } catch {
+        online.set(r.user_id, false);
+      }
+    }),
+  );
+  const peer = (r: ListRow): Peer => ({
+    userId: r.user_id,
+    username: r.username,
+    profileName: r.profile_name,
+    online: online.get(r.user_id) ?? false,
+    roomId: r.room_id,
+  });
+
+  const out: FriendLists = { friends: [], incoming: [], outgoing: [], blocked: [] };
+  for (const r of results) {
+    if (r.status === 'friends') out.friends.push(peer(r));
+    else if (r.status === 'pending') {
+      if (r.requested_by === me) out.outgoing.push(peer(r));
+      else if (r.declined_at === null) out.incoming.push(peer(r));
+    } else if (r.blocked_by === me) out.blocked.push(peer(r));
+  }
+  return out;
+}

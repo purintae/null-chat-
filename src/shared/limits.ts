@@ -28,3 +28,6 @@ export const LOGIN_CODE_PER_IP = { limit: 10, windowSec: 900 } as const;
 export const LOGIN_REQUEST_TTL_MS = 5 * 60 * 1000;
 /** How long an admin one-time login code stays valid. */
 export const LOGIN_CODE_TTL_MS = 15 * 60 * 1000;
+
+/** Friend requests a user may send per window. */
+export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;

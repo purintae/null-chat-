@@ -3,6 +3,7 @@ import { checkOrigin } from './auth/origin';
 import type { AppEnv } from './env';
 import { adminRoutes } from './http/admin';
 import { authRoutes } from './http/auth';
+import { friendRoutes } from './http/friends';
 import { loginRoutes } from './http/login';
 import { sessionRoutes } from './http/sessions';
 import { socketRoutes } from './http/socket';
@@ -19,5 +20,6 @@ app.route('/', loginRoutes);
 app.route('/', socketRoutes);
 app.route('/', sessionRoutes);
 app.route('/', adminRoutes);
+app.route('/', friendRoutes);
 
 export default app;

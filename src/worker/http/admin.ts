@@ -4,6 +4,7 @@ import { LOGIN_CODE_TTL_MS } from '../../shared/limits';
 import { normalizeUsername } from '../../shared/names';
 import { requireSession } from '../auth/session';
 import type { AppEnv } from '../env';
+import { notify } from '../friends/service';
 import { loginCodeHash } from './login';
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -73,5 +74,47 @@ adminRoutes.post('/admin/users/:id/disable', requireSession, requireAdmin, async
   } catch {
     // The revoke has committed; sockets will fail on their next request anyway.
   }
+  return c.body(null, 204);
+});
+
+/**
+ * Deletes the account. Chat history lives in the ChatRoom DOs and keeps the
+ * user id (shown as "deleted account"); rooms stay readable but closed to them.
+ */
+adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  if (id === c.get('user').id) return c.json({ error: 'cannot_delete_self' }, 400);
+  const found = await c.env.DB.prepare('SELECT id FROM users WHERE id = ?')
+    .bind(id)
+    .first<{ id: string }>();
+  if (!found) return c.json({ error: 'not_found' }, 404);
+
+  const [sessions, rooms, peers] = await Promise.all([
+    c.env.DB.prepare('SELECT id FROM sessions WHERE user_id = ?').bind(id).all<{ id: string }>(),
+    c.env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?').bind(id).all<{ room_id: string }>(),
+    c.env.DB.prepare(
+      `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS peer_id
+         FROM relationships WHERE user_a = ?1 OR user_b = ?1`,
+    )
+      .bind(id)
+      .all<{ peer_id: string }>(),
+  ]);
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM relationships WHERE user_a = ?1 OR user_b = ?1').bind(id),
+    c.env.DB.prepare('DELETE FROM room_members WHERE user_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM login_codes WHERE user_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM login_requests WHERE user_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id),
+  ]);
+
+  // D1 has committed; the rest is best effort.
+  await Promise.allSettled([
+    c.env.USER_HUB.get(c.env.USER_HUB.idFromName(id)).kickSessions(sessions.results.map((r) => r.id)),
+    ...rooms.results.map((r) =>
+      c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(r.room_id)).setCanSend(id, false),
+    ),
+    notify(c.env, peers.results.map((p) => p.peer_id), { t: 'friends.changed' }),
+  ]);
   return c.body(null, 204);
 });

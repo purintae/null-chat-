@@ -24,6 +24,16 @@ export function post(
   });
 }
 
+/** GET or DELETE (no body) with an optional session cookie. */
+export function call(method: 'GET' | 'DELETE', path: string, cookie?: string): Promise<Response> {
+  return SELF.fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: { Origin: ORIGIN, ...(cookie ? { Cookie: cookie } : {}) },
+  });
+}
+export const get = (path: string, cookie?: string): Promise<Response> => call('GET', path, cookie);
+export const del = (path: string, cookie?: string): Promise<Response> => call('DELETE', path, cookie);
+
 /** Signs up a new user; `cookie` is a `name=value` pair for a Cookie header. */
 export async function signup(name: string): Promise<{ cookie: string; user: Me }> {
   const res = await post('/api/signup', { profileName: name });
