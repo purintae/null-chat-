@@ -1,6 +1,6 @@
 import { act, createElement, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { NavProvider, useNav } from '@/client/nav/NavProvider';
 import { parsePath, TAB_PATH, toPath, type Route } from '@/client/nav/routes';
 import {
@@ -178,30 +178,34 @@ describe('afterPop', () => {
     expect(afterPop({ tab: 'chats', stack: [room('x')] }, 0, '/friends')).toEqual(FRIENDS));
 });
 
-describe('NavProvider', () => {
-  type Nav = ReturnType<typeof useNav>;
-  const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  let nav: Nav;
-  function Probe() {
-    nav = useNav();
-    return null;
-  }
-  const host = document.createElement('div');
-  const root = createRoot(host);
-  let base = 0;
+let nav: ReturnType<typeof useNav>;
+function Probe() {
+  nav = useNav();
+  return null;
+}
 
+/** Opens the app at `path` (a cold start: the entry is not ours yet) under StrictMode, which runs the seeding effect twice. */
+function mountAt(path: string) {
+  const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const root = createRoot(document.createElement('div'));
   beforeAll(async () => {
     g.IS_REACT_ACT_ENVIRONMENT = true;
-    history.replaceState(null, '', '/r/x');
-    base = history.length;
-    // StrictMode runs the seeding effect twice; history must still be seeded once.
-    const app = createElement(NavProvider, { initial: parsePath('/r/x'), children: createElement(Probe) });
+    history.replaceState(null, '', path);
+    const app = createElement(NavProvider, { initial: parsePath(path), children: createElement(Probe) });
     await act(async () => root.render(createElement(StrictMode, null, app)));
   });
   afterAll(async () => {
     await act(async () => root.unmount());
     g.IS_REACT_ACT_ENVIRONMENT = false;
   });
+}
+
+describe('NavProvider', () => {
+  let base = 0;
+  beforeAll(() => {
+    base = history.length;
+  });
+  mountAt('/r/x');
 
   it('seeds the chats list under a deep-linked room', () => {
     expect(history.length).toBe(base + 1);
@@ -253,5 +257,56 @@ describe('NavProvider', () => {
     expect([location.pathname, history.length, nav.depth]).toEqual(['/signin/wait', len, 1]);
     await act(async () => nav.back());
     expect([location.pathname, nav.depth]).toEqual(['/', 0]);
+  });
+});
+
+describe('NavProvider back guard', () => {
+  /** happy-dom traverses at once; hold history.back() calls to model a traversal still in flight. */
+  function holdBack() {
+    const real = history.back.bind(history);
+    let held = 0;
+    const spy = vi.spyOn(history, 'back').mockImplementation(() => void held++);
+    return {
+      spy,
+      release: () =>
+        act(async () => {
+          spy.mockRestore();
+          for (; held > 0; held--) real();
+        }),
+    };
+  }
+  const OUR_BASE = { nullChatNav: 0 };
+
+  mountAt('/r/x');
+
+  it('a double in-page back on a deep link makes one traversal and stays in the app', async () => {
+    const held = holdBack();
+    await act(async () => {
+      nav.back();
+      nav.back();
+    });
+    expect(held.spy).toHaveBeenCalledTimes(1);
+    await held.release();
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, OUR_BASE]);
+  });
+
+  it('back() on the chats root does nothing (a back button still on screen after the popstate)', async () => {
+    const spy = vi.spyOn(history, 'back');
+    await act(async () => nav.back());
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    expect([location.pathname, history.state]).toEqual(['/', OUR_BASE]);
+  });
+
+  it('a double tap on the chats tab from another tab makes one traversal', async () => {
+    await act(async () => nav.switchTab('activity'));
+    const held = holdBack();
+    await act(async () => {
+      nav.switchTab('chats');
+      nav.switchTab('chats');
+    });
+    expect(held.spy).toHaveBeenCalledTimes(1);
+    await held.release();
+    expect([location.pathname, nav.tab, history.state]).toEqual(['/', 'chats', OUR_BASE]);
   });
 });

@@ -11,6 +11,7 @@ export interface Nav {
   /** Stacked pages over the tab root (the tab bar shows only at 0). */
   depth: number;
   push(r: Route): void;
+  /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
   switchTab(t: Tab): void;
   replace(r: Route): void;
@@ -26,6 +27,9 @@ function entryIndex(state: unknown): number | null {
   return typeof idx === 'number' ? idx : null;
 }
 
+/** Fallback that unblocks back() if a traversal's popstate never arrives (it always should). */
+const TRAVERSAL_TIMEOUT_MS = 1000;
+
 /** Applies a state change inside a view transition when the browser has one and motion is allowed. */
 function animate(update: () => void) {
   if (typeof document.startViewTransition !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) update();
@@ -36,6 +40,8 @@ function animate(update: () => void) {
  * Tab + stack navigator on the History API (spec 5.3). Its own NavState is the source of truth
  * and is mirrored into history. back() only calls history.back(): system back, the in-page back
  * button and the iOS edge swipe all arrive as popstate and share one path.
+ * back() and the switch to chats are ignored while a traversal is pending, and back() does
+ * nothing on the chats root, so a double tap can never leave the app.
  * `initial` is read once, at mount.
  */
 export function NavProvider({ initial, children }: { initial: Route; children: ReactNode }) {
@@ -57,22 +63,37 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       else history.replaceState(entry(model.historyIndex(next)), '', path);
       commit(next);
     };
+    // A history.back() still in flight. Repeat taps until its popstate are ignored: a double tap
+    // would otherwise traverse twice and could go below the chats base, leaving the app.
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const traverseBack = () => {
+      if (pending !== undefined) return;
+      pending = setTimeout(() => (pending = undefined), TRAVERSAL_TIMEOUT_MS);
+      history.back();
+    };
+    // On the chats root only system back (which never calls this) may leave the app.
+    const back = () => {
+      if (!model.back(cur.current).exit) traverseBack();
+    };
     const switchTab = (t: Tab) => {
       const s = cur.current;
       const next = model.switchTab(s, t);
       if (next === s) return;
       const op = model.historyOp(s.tab, t);
       // Back to chats: the popstate handler commits back(s) when the base entry is shown.
-      if (op === 'back') history.back();
+      if (op === 'back') traverseBack();
       else go(next, op);
     };
     const push = (r: Route) => (r.name === 'tab' ? switchTab(r.tab) : go(model.push(cur.current, r), 'push'));
     const replace = (r: Route) =>
       r.name === 'tab' || !cur.current.stack.length ? push(r) : go(model.replace(cur.current, r), 'replace');
-    const onPop = (e: PopStateEvent) =>
+    const onPop = (e: PopStateEvent) => {
+      clearTimeout(pending);
+      pending = undefined;
       // The browser already animated an edge swipe; a view transition on top would play twice.
       commit(model.afterPop(cur.current, entryIndex(e.state), location.pathname), !e.hasUAVisualTransition);
-    return { push, replace, switchTab, back: () => history.back(), onPop };
+    };
+    return { push, replace, switchTab, back, onPop };
   }, []);
 
   useEffect(() => {
