@@ -7,7 +7,18 @@ export type SendResult =
   | { ok: true; seq: number; createdAt: number }
   | { ok: false; reason: 'not_allowed' | 'too_long' | 'invalid' | 'not_found' };
 
+export type EditResult =
+  | { ok: true }
+  | { ok: false; reason: 'not_allowed' | 'not_found' | 'too_long' | 'invalid' };
+
+export type UnsendResult = { ok: true } | { ok: false; reason: 'not_allowed' | 'not_found' };
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface OwnMessageRow extends Record<string, SqlStorageValue> {
+  sender_id: string;
+  deleted_at: number | null;
+}
 
 interface MessageRow extends Record<string, SqlStorageValue> {
   id: string;
@@ -104,7 +115,7 @@ export class ChatRoom extends DurableObject<Env> {
         if (parent.length === 0) return { ok: false, reason: 'not_found' };
       }
 
-      const cursor = Number(sql.exec("SELECT value FROM meta WHERE key = 'next_cursor'").toArray()[0]?.value ?? 1);
+      const cursor = this.nextCursor();
       const createdAt = Date.now();
       sql.exec(
         `INSERT INTO messages (id, seq, sender_id, type, text, entities, attachment_ids, reply_to_id,
@@ -136,21 +147,138 @@ export class ChatRoom extends DurableObject<Env> {
         deletedAt: null,
       };
       const created: RoomEvent = { cursor, kind: 'message.created', message };
-      sql.exec('INSERT INTO events (cursor, kind, payload) VALUES (?, ?, ?)', cursor, created.kind, JSON.stringify(created));
-      sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_cursor', ?)", String(cursor + 1));
+      this.appendEvent(created);
       return { ok: true, seq: cursor, createdAt, created };
     });
 
     const { created, ...result } = outcome;
-    if (created && created.kind === 'message.created') {
-      const roomId = created.message.roomId;
-      const memberIds = sql
-        .exec('SELECT user_id FROM members')
-        .toArray()
-        .map((r) => r.user_id as string);
-      this.ctx.waitUntil(this.fanOut(roomId, memberIds, created));
-    }
+    if (created && created.kind === 'message.created') this.publish(created.message.roomId, created);
     return result as SendResult;
+  }
+
+  /** Edits the sender's own, still-visible message. */
+  async edit(userId: string, id: string, text: string): Promise<EditResult> {
+    const sql = this.ctx.storage.sql;
+    const outcome = this.ctx.storage.transactionSync((): EditResult & { event?: RoomEvent; roomId?: string } => {
+      const own = this.checkOwn(userId, id);
+      if (!own.ok) return own;
+      if (own.row.deleted_at !== null) return { ok: false, reason: 'not_found' };
+      if (text.trim() === '') return { ok: false, reason: 'invalid' };
+      if (text.length > MESSAGE_MAX) return { ok: false, reason: 'too_long' };
+
+      const editedAt = Date.now();
+      sql.exec('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?', text, editedAt, id);
+      const event: RoomEvent = {
+        cursor: this.nextCursor(),
+        kind: 'message.edited',
+        id,
+        text,
+        entities: [],
+        editedAt,
+      };
+      this.appendEvent(event);
+      return { ok: true, event, roomId: own.roomId };
+    });
+    const { event, roomId, ...result } = outcome;
+    if (event && roomId) this.publish(roomId, event);
+    return result as EditResult;
+  }
+
+  /**
+   * Unsends the sender's own message and scrubs its content everywhere on the
+   * server, including every stored event. Event rows are kept so cursors stay
+   * contiguous. Repeating an unsend is a no-op.
+   */
+  async unsend(userId: string, id: string): Promise<UnsendResult> {
+    const sql = this.ctx.storage.sql;
+    const outcome = this.ctx.storage.transactionSync((): UnsendResult & { event?: RoomEvent; roomId?: string } => {
+      const own = this.checkOwn(userId, id);
+      if (!own.ok) return own;
+      if (own.row.deleted_at !== null) return { ok: true };
+
+      const deletedAt = Date.now();
+      sql.exec(
+        "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', deleted_at = ? WHERE id = ?",
+        deletedAt,
+        id,
+      );
+      this.scrubEvents(id, deletedAt);
+      const event: RoomEvent = { cursor: this.nextCursor(), kind: 'message.deleted', id, deletedAt };
+      this.appendEvent(event);
+      return { ok: true, event, roomId: own.roomId };
+    });
+    const { event, roomId, ...result } = outcome;
+    if (event && roomId) this.publish(roomId, event);
+    return result as UnsendResult;
+  }
+
+  /** Original seq and createdAt of a message, for acking an edit or unsend. */
+  async messageInfo(id: string): Promise<{ seq: number; createdAt: number } | null> {
+    const row = this.ctx.storage.sql
+      .exec<MessageRow>('SELECT id, seq, sender_id, created_at FROM messages WHERE id = ?', id)
+      .toArray()[0];
+    return row ? { seq: row.seq, createdAt: row.created_at } : null;
+  }
+
+  /**
+   * Shared gate for edit/unsend: the caller must still be a sendable member and
+   * the sender of an existing message. Membership is checked first so outsiders
+   * cannot probe which ids exist.
+   */
+  private checkOwn(
+    userId: string,
+    id: string,
+  ): { ok: true; roomId: string; row: OwnMessageRow } | { ok: false; reason: 'not_allowed' | 'not_found' } {
+    const sql = this.ctx.storage.sql;
+    const roomId = sql.exec("SELECT value FROM meta WHERE key = 'room_id'").toArray()[0]?.value;
+    if (typeof roomId !== 'string') return { ok: false, reason: 'not_allowed' };
+    const member = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
+    if (!member || member.can_send !== 1) return { ok: false, reason: 'not_allowed' };
+    const row = sql.exec<OwnMessageRow>('SELECT sender_id, deleted_at FROM messages WHERE id = ?', id).toArray()[0];
+    if (!row) return { ok: false, reason: 'not_found' };
+    if (row.sender_id !== userId) return { ok: false, reason: 'not_allowed' };
+    return { ok: true, roomId, row };
+  }
+
+  /** Removes the content of every stored created/edited event of a message. */
+  private scrubEvents(id: string, deletedAt: number): void {
+    const sql = this.ctx.storage.sql;
+    const rows = sql
+      .exec("SELECT cursor, payload FROM events WHERE kind IN ('message.created', 'message.edited') AND instr(payload, ?) > 0", id)
+      .toArray();
+    for (const r of rows) {
+      const ev = JSON.parse(r.payload as string) as RoomEvent;
+      if (ev.kind === 'message.created' && ev.message.id === id) {
+        ev.message = { ...ev.message, text: null, entities: [], attachmentIds: [], deletedAt };
+      } else if (ev.kind === 'message.edited' && ev.id === id) {
+        ev.text = '';
+        ev.entities = [];
+      } else {
+        continue;
+      }
+      sql.exec('UPDATE events SET payload = ? WHERE cursor = ?', JSON.stringify(ev), r.cursor as number);
+    }
+  }
+
+  /** The next free cursor. Call inside the transaction that appends the event. */
+  private nextCursor(): number {
+    return Number(this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = 'next_cursor'").toArray()[0]?.value ?? 1);
+  }
+
+  /** Stores an event at its cursor and advances `next_cursor`. */
+  private appendEvent(event: RoomEvent): void {
+    const sql = this.ctx.storage.sql;
+    sql.exec('INSERT INTO events (cursor, kind, payload) VALUES (?, ?, ?)', event.cursor, event.kind, JSON.stringify(event));
+    sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_cursor', ?)", String(event.cursor + 1));
+  }
+
+  /** Fans an already-stored event out to every member without blocking the caller. */
+  private publish(roomId: string, event: RoomEvent): void {
+    const memberIds = this.ctx.storage.sql
+      .exec('SELECT user_id FROM members')
+      .toArray()
+      .map((r) => r.user_id as string);
+    this.ctx.waitUntil(this.fanOut(roomId, memberIds, event));
   }
 
   /** Best effort: one unreachable hub must not stop the others. */

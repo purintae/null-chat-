@@ -127,6 +127,7 @@ export class UserHub extends DurableObject<Env> {
     ws.serializeAttachment(state);
     if (msg.t === 'login.decide') await this.decideLogin(msg.requestId, msg.approve);
     if (msg.t === 'send') await this.routeSend(ws, msg);
+    if (msg.t === 'edit' || msg.t === 'unsend') await this.routeChange(ws, msg);
     // Other message types are routed by later tasks.
   }
 
@@ -143,6 +144,32 @@ export class UserHub extends DurableObject<Env> {
       reply = r.ok
         ? { t: 'ack', id: msg.id, seq: r.seq, createdAt: r.createdAt }
         : { t: 'nack', id: msg.id, reason: r.reason };
+    } catch {
+      reply = { t: 'nack', id: msg.id, reason: 'invalid' };
+    }
+    try {
+      ws.send(JSON.stringify(reply));
+    } catch {
+      // socket closed meanwhile
+    }
+  }
+
+  /** Forwards an edit or unsend; the ack carries the message's original seq and createdAt. */
+  private async routeChange(
+    ws: WebSocket,
+    msg: Extract<ClientMsg, { t: 'edit' | 'unsend' }>,
+  ): Promise<void> {
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    let reply: ServerMsg;
+    try {
+      if (!userId) throw new Error('no user');
+      const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(msg.roomId));
+      const r = msg.t === 'edit' ? await room.edit(userId, msg.id, msg.text) : await room.unsend(userId, msg.id);
+      const info = r.ok ? await room.messageInfo(msg.id) : null;
+      reply =
+        r.ok && info
+          ? { t: 'ack', id: msg.id, seq: info.seq, createdAt: info.createdAt }
+          : { t: 'nack', id: msg.id, reason: r.ok ? 'not_found' : r.reason };
     } catch {
       reply = { t: 'nack', id: msg.id, reason: 'invalid' };
     }
