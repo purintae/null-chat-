@@ -7,3 +7,6 @@ export const PROFILE_NAME_MAX = 40;
 export const USERNAME_BASE_MAX = 20;
 /** Random suffix length appended to a username base. */
 export const USERNAME_SUFFIX_LENGTH = 6;
+
+/** Signup attempts allowed per client IP per window. */
+export const SIGNUP_PER_IP = { limit: 5, windowSec: 3600 } as const;

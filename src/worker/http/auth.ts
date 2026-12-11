@@ -1,0 +1,94 @@
+import { Hono } from 'hono';
+import { v7 as uuidv7 } from 'uuid';
+import { SIGNUP_PER_IP } from '../../shared/limits';
+import { validateProfileName } from '../../shared/names';
+import type { Me } from '../../shared/types';
+import { hit } from '../auth/ratelimit';
+import {
+  clearSessionCookie,
+  createSession,
+  deviceLabel,
+  requireSession,
+  sessionCookie,
+} from '../auth/session';
+import { generateUsername } from '../auth/username';
+import type { AppEnv } from '../env';
+
+export const authRoutes = new Hono<AppEnv>();
+
+async function readProfileName(req: Request): Promise<string | null> {
+  try {
+    const body: unknown = await req.json();
+    if (typeof body === 'object' && body !== null && 'profileName' in body) {
+      const { profileName } = body as { profileName: unknown };
+      if (typeof profileName === 'string') return profileName;
+    }
+  } catch {
+    // fall through: unparseable body
+  }
+  return null;
+}
+
+authRoutes.post('/signup', async (c) => {
+  const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
+  if (!(await hit(c.env, `signup:${ip}`, SIGNUP_PER_IP.limit, SIGNUP_PER_IP.windowSec))) {
+    return c.json({ error: 'rate_limited' }, 429);
+  }
+
+  const raw = await readProfileName(c.req.raw);
+  if (raw === null) return c.json({ error: 'invalid_body' }, 400);
+  const name = validateProfileName(raw);
+  if (!name.ok) return c.json({ error: name.error }, 400);
+
+  const id = uuidv7();
+  const now = Date.now();
+  let username = '';
+  for (let attempt = 0; ; attempt++) {
+    username = await generateUsername(c.env, name.value);
+    try {
+      await c.env.DB.prepare(
+        'INSERT INTO users (id, username, profile_name, created_at) VALUES (?, ?, ?, ?)',
+      )
+        .bind(id, username, name.value, now)
+        .run();
+      break;
+    } catch (err) {
+      // A concurrent signup took the same username between SELECT and INSERT.
+      if (attempt < 2 && String(err).includes('UNIQUE')) continue;
+      throw err;
+    }
+  }
+
+  const { token } = await createSession(c.env, id, deviceLabel(c.req.raw));
+  const user: Me = {
+    id,
+    username,
+    profileName: name.value,
+    isAdmin: false,
+    hasPassword: false,
+  };
+  c.header('Set-Cookie', sessionCookie(token), { append: true });
+  return c.json({ user }, 201);
+});
+
+authRoutes.get('/me', requireSession, (c) => c.json({ user: c.get('user') }));
+
+authRoutes.patch('/me', requireSession, async (c) => {
+  const raw = await readProfileName(c.req.raw);
+  if (raw === null) return c.json({ error: 'invalid_body' }, 400);
+  const name = validateProfileName(raw);
+  if (!name.ok) return c.json({ error: name.error }, 400);
+  const user = c.get('user');
+  await c.env.DB.prepare('UPDATE users SET profile_name = ? WHERE id = ?')
+    .bind(name.value, user.id)
+    .run();
+  return c.json({ user: { ...user, profileName: name.value } });
+});
+
+authRoutes.post('/logout', requireSession, async (c) => {
+  await c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
+    .bind(Date.now(), c.get('sessionId'))
+    .run();
+  c.header('Set-Cookie', clearSessionCookie(), { append: true });
+  return c.json({ ok: true });
+});

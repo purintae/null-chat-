@@ -1,0 +1,20 @@
+import { applyD1Migrations, env } from 'cloudflare:test';
+import { beforeEach } from 'vitest';
+
+const TABLES = [
+  'room_members',
+  'rooms',
+  'relationships',
+  'login_codes',
+  'login_requests',
+  'sessions',
+  'users',
+  'rate_limits',
+];
+
+await applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+// Every test starts from empty tables.
+beforeEach(async () => {
+  await env.DB.batch(TABLES.map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+});
