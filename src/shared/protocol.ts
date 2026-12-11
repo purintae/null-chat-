@@ -71,5 +71,9 @@ export interface RoomSummary {
   lastMessage: Message | null;
   unread: number;
   canSend: boolean;
+  /** My own notification setting for this room. */
+  notify: 'all' | 'none';
+  /** True only when I blocked the peer; never reveals that the other side blocked me. */
+  blockedByMe: boolean;
   members: { userId: string; lastReadSeq: number; lastDeliveredSeq: number; canSend: boolean }[];
 }
