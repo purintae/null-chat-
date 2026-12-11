@@ -34,8 +34,12 @@ export function fromRoute(r: Route): { state: NavState; seed: string[] } {
     r.name === 'tab'
       ? { tab: r.tab, stack: [] }
       : { tab: HOME_TAB[r.name], stack: r.name === 'signinWait' ? [{ name: 'signin' }, r] : [r] };
-  const seed = ['/', ...(state.tab === 'chats' ? [] : [TAB_PATH[state.tab]]), ...state.stack.map(toPath)];
-  return { state, seed };
+  return { state, seed: seedOf(state) };
+}
+
+/** The history paths that show a state, the chats base first: '/', the tab's root unless chats, then each page. */
+export function seedOf(s: NavState): string[] {
+  return ['/', ...(s.tab === 'chats' ? [] : [TAB_PATH[s.tab]]), ...s.stack.map(toPath)];
 }
 
 /** Position of the state's top entry in our slice of history (the chats base is 0). */

@@ -14,6 +14,7 @@ import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
 import { FriendPage } from './screens/FriendPage';
 import { Friends } from './screens/Friends';
+import { Install } from './screens/Install';
 import { More } from './screens/More';
 import { Admin } from './screens/more/Admin';
 import { Blocked } from './screens/more/Blocked';
@@ -23,10 +24,8 @@ import { Profile } from './screens/more/Profile';
 import { Room } from './screens/Room';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
-import { Screen } from './ui/Screen';
 import { TabBar } from './ui/TabBar';
 import { AppToaster, toast } from './ui/toast';
-import { NavBar } from './ui/TopBar';
 
 /** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
 export function AppShell() {
@@ -155,21 +154,17 @@ function Page({ route }: { route: Route }) {
       return <FriendPage key={route.userId} userId={route.userId} />;
     case 'more':
       return MORE_PAGE[route.page]();
-    // TEMPORARY (R4): the install guide comes in Task 14.
+    // From เพิ่มเติม: the guide as a page, without "ใช้ใน Safari ต่อ" (spec 6.1, 14).
     case 'install':
-      return <Placeholder title="ติดตั้งบนหน้าจอโฮม" />;
+      return <InstallPage />;
     default:
       return null;
   }
 }
 
-function Placeholder({ title }: { title: ReactNode }) {
+function InstallPage() {
   const nav = useNav();
-  return (
-    <Screen bar={<NavBar onBack={nav.back} title={title} />}>
-      <p className="px-8 py-12 text-center text-secondary text-sub">หน้านี้ยังไม่พร้อม</p>
-    </Screen>
-  );
+  return <Install reader="signedIn" onBack={nav.back} />;
 }
 
 /**

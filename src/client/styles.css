@@ -52,6 +52,8 @@
   --color-danger: #b3261e;
 
   /* Type scale: px / 17 in rem (1rem = the user's body size on iOS). */
+  --text-display: 2.353rem;
+  --text-display--line-height: 1.2; /* 48/40: the waiting screen's countdown */
   --text-title-xl: 2rem;
   --text-title-xl--line-height: 1.294; /* 44/34 */
   --text-title-lg: 1.647rem;
@@ -119,7 +121,7 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
 }
-/* Signed-out screens (min-h-dvh) can still scroll inside #root on small phones. */
+/* A fallback only: every screen fills .app-shell and scrolls inside itself, so #root never does. */
 #root {
   overflow-y: auto;
   overscroll-behavior: contain;

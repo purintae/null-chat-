@@ -1,6 +1,17 @@
-import { GlassToast, GlassToastAction, GlassToastClose, GlassToastDescription, GlassToastTitle, GlassToaster } from '@/components/liquid-glass/glass-toast';
+import { GlassToast, GlassToastAction, GlassToastClose, GlassToastDescription, GlassToastTitle, GlassToaster, toast } from '@/components/liquid-glass/glass-toast';
+import { ApiError } from '../api';
+import { apiErrorText } from '../copy';
 
-export { toast } from '@/components/liquid-glass/glass-toast';
+export { toast };
+
+/**
+ * A call that failed through no fault of a field (spec 12): a toast saying so, with "ลองใหม่" unless
+ * the server said to wait (a retry right away would be refused again). `id` keeps one per action.
+ */
+export function failedToast(err: unknown, id: string, retry: () => void) {
+  const wait = err instanceof ApiError && err.status === 429;
+  toast(apiErrorText(err), { id, ...(wait ? {} : { action: { label: 'ลองใหม่', onAction: retry } }) });
+}
 
 /**
  * The page's one toaster (GlassToaster, spec 11.1): top centre, Thai words on the open list's

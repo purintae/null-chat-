@@ -24,6 +24,11 @@ export interface Nav {
    * A tab route on a lone page over the chats root swaps that page for the tab's root.
    */
   replace(r: Route): void;
+  /**
+   * Starts over on r, as if the app had been opened at its URL (after signing in or out): the
+   * whole stack goes, and so do its history entries, so back never returns to a screen of before.
+   */
+  reset(r: Route): void;
 }
 
 const NavContext = createContext<Nav | null>(null);
@@ -120,13 +125,42 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       // Over a stack the top entry is swapped in place: the new state has the same history index.
       go(model.replace(s, r), 'replace');
     };
+    // History shows exactly this state: the chats base, then one entry per screen above it.
+    const rewrite = (s: NavState) => {
+      const seed = model.seedOf(s);
+      history.replaceState(entry(0), '', seed[0]);
+      seed.slice(1).forEach((path, i) => history.pushState(entry(i + 1), '', path));
+    };
+    // A reset's walk back to the base, still in flight: its popstate rewrites history, nothing more.
+    let resetting = false;
+    const reset = (r: Route) => {
+      const s = cur.current;
+      const next = model.fromRoute(r).state;
+      if (model.seedOf(next).join('\n') === model.seedOf(s).join('\n')) return;
+      // The new screen shows at once (no slide: it is a new start, not a step), and the entries
+      // over the base go: walking back first means none of them is left under the new state.
+      // Back taps in the meantime are ignored, as during any traversal.
+      commit(next, false);
+      const above = model.historyIndex(s);
+      if (above === 0) return rewrite(next);
+      clearTimeout(pending);
+      pending = setTimeout(() => (pending = undefined), TRAVERSAL_TIMEOUT_MS);
+      resetting = true;
+      history.go(-above);
+    };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);
       pending = undefined;
+      if (resetting) {
+        resetting = false;
+        // Whatever is current now: a child may already have navigated from the reset state.
+        rewrite(cur.current);
+        return;
+      }
       // The browser already animated an edge swipe; a view transition on top would play twice.
       commit(model.afterPop(cur.current, entryIndex(e.state), location.pathname), !e.hasUAVisualTransition);
     };
-    return { push, replace, switchTab, back, onPop };
+    return { push, replace, switchTab, back, reset, onPop };
   }, []);
 
   // A layout effect: it runs before any child's useEffect, so a child that navigates as it mounts
@@ -159,6 +193,7 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       back: api.back,
       switchTab: api.switchTab,
       replace: api.replace,
+      reset: api.reset,
     }),
     [state, api],
   );
