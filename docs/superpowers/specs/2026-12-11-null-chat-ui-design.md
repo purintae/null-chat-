@@ -56,6 +56,7 @@
 ## 3. ข้อจำกัด
 
 - **Liquid Glass UI** (https://liquidglass.onemorethink.dev/llms.txt และ `docs/layout.md`)
+  - ก่อนเลือก component ให้อ่าน https://liquidglass.onemorethink.dev/llms-full.txt ซึ่งมีทุกหน้า ทุกตัวอย่าง และทุก prop ในไฟล์เดียว ส่วน `llms.txt` เป็นแค่สารบัญ อาจพลาด component ที่ตรงงานกว่า เช่น `GlassActionButton` ที่มีสถานะ "กำลังทำ" และ "เสร็จแล้ว" ในตัว
   - ติดตั้งด้วย `npx shadcn@4.24.1 add …` เท่านั้น (ห้ามใช้ `@latest`) หรือคัดลอกไฟล์ตรงตัว ห้ามเขียน engine หรือ shader ใหม่ และปรับได้แค่ผ่าน props กับ class ที่ kit ระบุ
   - กระจกใช้กับ control เท่านั้น ส่วน panel เป็น element ธรรมดา
   - แถวของ control สูง 40 หรือ 48 ห้ามใช้ `h-*` หรือ `scale-*` กับ control ที่เป็นกระจก ปุ่มกระจกต้องห่างกันอย่างน้อย 8 px

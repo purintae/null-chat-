@@ -31,6 +31,7 @@
 
 - **Liquid Glass:**
   - ติดตั้งด้วย `npx shadcn@4.24.1 add https://liquidglass.onemorethink.dev/r/<name>.json` เท่านั้น ห้ามใช้ `@latest` ห้ามแก้ไฟล์ใน `src/components/liquid-glass/` และปรับได้แค่ผ่าน props กับ class ที่ kit ระบุ
+  - ก่อนเลือก component ให้อ่าน https://liquidglass.onemorethink.dev/llms-full.txt (ทุกหน้า ทุกตัวอย่าง และทุก prop) ถ้าเครื่องติดตั้ง skill `liquid-glass` ไว้ ให้โหลด skill นั้นด้วย
   - ถ้า kit ทำไม่ได้ ให้ไล่ตามลำดับในข้อ 11.2 ของ spec ก่อนจะคิดทางอื่น
 - **กระจกใช้กับ control เท่านั้น:**
   - แถวสูง 40 หรือ 48 ส่วนแถว compact 32 ใช้ได้เฉพาะปุ่ม sm
