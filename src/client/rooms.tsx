@@ -4,7 +4,7 @@ import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
-import { notifySettle, notifySettled, notifyShown, notifyStart, type NotifyTrack } from './lib/notifyTrack';
+import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { totalUnread as sumUnread, withNotify } from './lib/roomPreview';
 import { useSession } from './session';
@@ -188,6 +188,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     const listValue = roomsRef.current?.find((r) => r.id === roomId)?.notify;
     if (listValue === undefined) return; // not a room of mine (yet): nothing on screen to change
     const call = ++notifyCalls.current;
+    // A new choice makes any failure toast for the room out of date.
+    toast.dismiss(`notify:${roomId}`);
     const started = notifyStart(notifyTracks.current.get(roomId), listValue, call, notify);
     notifyTracks.current.set(roomId, started);
     show(started);
@@ -202,8 +204,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     if (notifySettled(settled)) notifyTracks.current.delete(roomId);
     else notifyTracks.current.set(roomId, settled);
     show(settled);
-    // One toast per room (a second failure updates it); its retry asks for the same value again.
-    if (!ok) toast('ทำไม่สำเร็จ ลองอีกครั้ง', { id: `notify:${roomId}`, action: { label: 'ลองใหม่', onAction: () => void change(roomId, notify) } });
+    // One toast per room, only for the newest choice; its retry sends that choice again (lib/notifyTrack).
+    const next = notifyToastAfter(settled, call, ok);
+    if (next === 'dismiss') toast.dismiss(`notify:${roomId}`);
+    else if (next === 'show') toast('ทำไม่สำเร็จ ลองอีกครั้ง', { id: `notify:${roomId}`, action: { label: 'ลองใหม่', onAction: () => void change(roomId, notify) } });
   }, []);
 
   // ---- delivered / read -----------------------------------------------------

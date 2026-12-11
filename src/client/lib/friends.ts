@@ -61,16 +61,18 @@ export function standingOf(peer: Peer, room: Pick<RoomSummary, 'canSend' | 'bloc
 export type FriendAction = 'remove' | 'block' | 'unblock' | 'request';
 
 /**
- * The rows under the mute switch, in order. A closed room swaps "ลบเพื่อน" for "ส่งคำขออีกครั้ง"
- * and keeps "บล็อก" (someone no longer a friend can still be blocked); a block I made offers only
- * its undo; a deleted account offers nothing.
+ * The rows under the mute switch, in order. A closed room offers only "ส่งคำขออีกครั้ง": no
+ * "บล็อก", because a block on someone who already blocked me changes nothing on the server (it
+ * keeps their block and says so to no one), so the page would stay as it was where an unfriended
+ * peer's page turns to "ยกเลิกการบล็อก", and that difference would tell me I was blocked.
+ * A block I made offers only its undo; a deleted account offers nothing.
  */
 export function friendActions(standing: Standing): FriendAction[] {
   switch (standing) {
     case 'friend':
       return ['remove', 'block'];
     case 'closed':
-      return ['request', 'block'];
+      return ['request'];
     case 'blocked':
       return ['unblock'];
     case 'deleted':

@@ -15,12 +15,14 @@ export interface NotifyTrack {
   confirmedCall: number;
   /** Calls still in flight, by number. */
   pending: ReadonlyMap<number, Notify>;
+  /** The newest call started: the user's latest choice, whether it is in flight, accepted or refused. */
+  latest: number;
 }
 
 /** A change starts. Without a track the list's value (no change in flight, so the server's) is the confirmed one. */
 export function notifyStart(track: NotifyTrack | undefined, listValue: Notify, call: number, value: Notify): NotifyTrack {
-  const base = track ?? { confirmed: listValue, confirmedCall: 0, pending: new Map() };
-  return { ...base, pending: new Map(base.pending).set(call, value) };
+  const base = track ?? { confirmed: listValue, confirmedCall: 0, pending: new Map(), latest: 0 };
+  return { ...base, pending: new Map(base.pending).set(call, value), latest: Math.max(base.latest, call) };
 }
 
 /** A change's answer: accepted, it becomes the confirmed value unless a newer call was already accepted. */
@@ -29,7 +31,7 @@ export function notifySettle(track: NotifyTrack, call: number, ok: boolean): Not
   if (value === undefined) return track;
   const pending = new Map(track.pending);
   pending.delete(call);
-  if (ok && call > track.confirmedCall) return { confirmed: value, confirmedCall: call, pending };
+  if (ok && call > track.confirmedCall) return { ...track, confirmed: value, confirmedCall: call, pending };
   return { ...track, pending };
 }
 
@@ -49,4 +51,16 @@ export function notifyShown(track: NotifyTrack): Notify {
 /** Nothing in flight: the track can go (the list now holds the confirmed value). */
 export function notifySettled(track: NotifyTrack): boolean {
   return track.pending.size === 0;
+}
+
+/**
+ * The room's failure toast after a call settles. Only the latest choice speaks:
+ * - refused, it shows the toast (its retry sends that same choice: any newer choice would have
+ *   closed the toast when it started, see rooms.tsx);
+ * - accepted, it closes a toast still on screen;
+ * - an older call says nothing either way (the latest one decides, and may still be in flight).
+ */
+export function notifyToastAfter(track: NotifyTrack, call: number, ok: boolean): 'show' | 'dismiss' | 'none' {
+  if (call !== track.latest) return 'none';
+  return ok ? 'dismiss' : 'show';
 }

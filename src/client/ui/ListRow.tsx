@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
 
+/** A row's box: at least 52 px tall (spec 13 asks 48+). Shared with SwitchRow. */
+export const ROW_BOX = 'flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left';
+/** A pressable row. The outline is drawn inside the row: a group with rounded corners clips what is outside. */
+export const ROW_PRESSABLE = 'cursor-pointer hover:bg-chip/60 active:bg-chip focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink';
+/** The leading slot: an avatar, or a 20 px icon. */
+export const ROW_LEADING = 'flex shrink-0 items-center [&>svg]:size-5';
+
 /**
  * One row of a list (not glass, spec 11.1): leading (avatar or 20 px icon), title, subtitle, trailing.
  * At least 52 px tall (spec 13 asks 48+). A row with a subtitle is a person or a chat, so its title is
@@ -30,7 +37,7 @@ export function ListRow({
   const hasSubtitle = subtitle !== undefined && subtitle !== null && subtitle !== '';
   const body = (
     <>
-      {leading !== undefined && <span className="flex shrink-0 items-center [&>svg]:size-5">{leading}</span>}
+      {leading !== undefined && <span className={ROW_LEADING}>{leading}</span>}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={`text-body ${hasSubtitle ? 'font-bold' : ''}`}>{title}</span>
         {hasSubtitle && <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">{subtitle}</span>}
@@ -38,15 +45,14 @@ export function ListRow({
       {trailing !== undefined && <span className="flex shrink-0 items-center gap-1 text-secondary text-sub [&>svg]:size-[18px]">{trailing}</span>}
     </>
   );
-  const look = `flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left ${danger ? 'text-danger' : 'text-ink'}`;
+  const look = `${ROW_BOX} ${danger ? 'text-danger' : 'text-ink'}`;
   if (!onClick) return <div className={look}>{body}</div>;
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
-      // The outline is drawn inside the row: a group with rounded corners clips what is outside.
-      className={`${look} cursor-pointer hover:bg-chip/60 active:bg-chip focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink`}
+      className={`${look} ${ROW_PRESSABLE}`}
     >
       {body}
     </button>

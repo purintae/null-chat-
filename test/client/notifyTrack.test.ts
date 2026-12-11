@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { notifySettle, notifySettled, notifyShown, notifyStart, type Notify, type NotifyTrack } from '@/client/lib/notifyTrack';
+import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type Notify, type NotifyTrack } from '@/client/lib/notifyTrack';
 
 /** Starts calls 1..n on a room whose list said `server`, each asking for the given value. */
 function start(server: Notify, ...values: Notify[]): NotifyTrack {
@@ -79,5 +79,41 @@ describe('notifyTrack (setNotify rollback)', () => {
   it('settling an unknown call changes nothing', () => {
     const t = start('all', 'none');
     expect(notifySettle(t, 9, false)).toBe(t);
+  });
+});
+
+describe('notifyToastAfter (the failure toast and its retry)', () => {
+  it('the latest choice refused shows the toast; accepted, it closes one', () => {
+    const t = start('all', 'none');
+    expect(notifyToastAfter(notifySettle(t, 1, false), 1, false)).toBe('show');
+    expect(notifyToastAfter(notifySettle(t, 1, true), 1, true)).toBe('dismiss');
+  });
+
+  it('call 1 fails, then a later toggle is accepted: the old toast closes, nothing retries call 1', () => {
+    let t = notifySettle(start('all', 'none'), 1, false);
+    expect(notifyToastAfter(t, 1, false)).toBe('show');
+    // The track went (nothing in flight); the next toggle starts a new one from the list's value.
+    t = notifyStart(undefined, 'all', 2, 'none');
+    t = notifySettle(t, 2, true);
+    expect(notifyToastAfter(t, 2, true)).toBe('dismiss');
+    expect(notifyShown(t)).toBe('none');
+  });
+
+  it('an older call never speaks for the room: its failure is not the latest choice', () => {
+    let t = start('all', 'none', 'all');
+    t = notifySettle(t, 1, false);
+    expect(notifyToastAfter(t, 1, false)).toBe('none');
+    t = notifySettle(t, 2, false);
+    expect(notifyToastAfter(t, 2, false)).toBe('show');
+  });
+
+  it("the latest choice refused while an older call is in flight keeps its toast when the older one lands", () => {
+    let t = start('all', 'none', 'all');
+    t = notifySettle(t, 2, false);
+    expect(notifyToastAfter(t, 2, false)).toBe('show');
+    t = notifySettle(t, 1, true);
+    // Call 1 is in, so the room shows 'none'; the toast still offers the latest choice ('all').
+    expect(notifyToastAfter(t, 1, true)).toBe('none');
+    expect(notifyShown(t)).toBe('none');
   });
 });

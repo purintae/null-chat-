@@ -32,15 +32,15 @@ export function Friends() {
   let body;
   if (lists === null) {
     body = failed ? (
-      <div className="flex flex-col items-center px-8 py-12 text-center">
+      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
         <h2 className="text-title font-bold text-ink">โหลดรายชื่อเพื่อนไม่สำเร็จ</h2>
-        <p className="mt-1 text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-6">
+        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
+        <div className="mt-[24px]">
           <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={reload} />
         </div>
       </div>
     ) : (
-      <p role="status" className="px-4 py-12 text-center text-secondary text-sub">
+      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
         กำลังโหลด…
       </p>
     );
@@ -62,7 +62,7 @@ export function Friends() {
           เพื่อน {friends.length} คน
         </h2>
         {shown.length === 0 ? (
-          <p className="px-8 py-12 text-center text-secondary text-sub">ไม่พบเพื่อนที่ตรงกับคำค้นหา</p>
+          <p className="px-[32px] py-[48px] text-center text-secondary text-sub">ไม่พบเพื่อนที่ตรงกับคำค้นหา</p>
         ) : (
           <ul>
             {shown.map((p) => {

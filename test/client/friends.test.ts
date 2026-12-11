@@ -85,9 +85,10 @@ describe('standingOf / friendActions (closed rooms)', () => {
     expect(standingOf(mint, room('r', mint, { canSend: false, blockedByMe: true }), null)).toBe('blocked');
     expect(friendActions('blocked')).toEqual(['unblock']);
   });
-  it('any other closed room (unfriended, or blocked by them: the summary looks the same) asks again and can still block', () => {
+  it('any other closed room (unfriended, or blocked by them: the summary looks the same) only asks again', () => {
     expect(standingOf(mint, room('r', mint, { canSend: false, blockedByMe: false }), lists())).toBe('closed');
-    expect(friendActions('closed')).toEqual(['request', 'block']);
+    // No "บล็อก": pressed on someone who blocked me it would change nothing, unlike on someone who unfriended me.
+    expect(friendActions('closed')).toEqual(['request']);
   });
   it('a deleted account (no username) has no actions, room or not', () => {
     const gone = peer('u9', '', '');

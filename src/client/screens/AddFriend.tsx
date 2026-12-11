@@ -147,7 +147,7 @@ export function AddFriend() {
         {/* Always in the page, so the answer is read out when it appears. */}
         <p role="status" className="text-caption text-ink">
           {sentTo && (
-            <span className="mt-[8px] flex items-start gap-[6px]">
+            <span className="mt-[8px] flex items-start gap-[8px]">
               <Check aria-hidden className="mt-px size-[16px] shrink-0" />
               <span className="[overflow-wrap:anywhere]">ส่งคำขอถึง {sentTo} แล้ว</span>
             </span>
