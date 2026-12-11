@@ -1,5 +1,6 @@
 import { SELF } from 'cloudflare:test';
 import type { Me } from '../../src/shared/types';
+import type { ServerMsg } from '../../src/shared/protocol';
 
 export const ORIGIN = 'https://chat.test';
 
@@ -31,4 +32,58 @@ export async function signup(name: string): Promise<{ cookie: string; user: Me }
   const cookie = setCookie.split(';')[0] ?? '';
   const { user } = (await res.json()) as { user: Me };
   return { cookie, user };
+}
+
+export interface TestSocket {
+  ws: WebSocket;
+  next(): Promise<ServerMsg>;
+  /** Resolves with the close code/reason once the server closes the socket. */
+  closed: Promise<{ code: number; reason: string }>;
+}
+
+/** Opens `/api/socket` as the user behind `cookie`; messages are queued for `next()`. */
+export async function openSocket(cookie: string): Promise<TestSocket> {
+  const res = await SELF.fetch(`${ORIGIN}/api/socket`, {
+    headers: { Upgrade: 'websocket', Origin: ORIGIN, Cookie: cookie },
+  });
+  const ws = res.webSocket;
+  if (res.status !== 101 || !ws) throw new Error(`socket upgrade failed: ${res.status}`);
+  ws.accept();
+
+  const queue: ServerMsg[] = [];
+  const waiters: Array<(m: ServerMsg) => void> = [];
+  ws.addEventListener('message', (ev) => {
+    if (ev.data === 'pong') return; // auto-response, not a ServerMsg
+    const msg = JSON.parse(ev.data as string) as ServerMsg;
+    const w = waiters.shift();
+    if (w) w(msg);
+    else queue.push(msg);
+  });
+  const closed = new Promise<{ code: number; reason: string }>((resolve) => {
+    ws.addEventListener('close', (ev) => {
+      // Complete the close handshake so the DO sees the close.
+      ws.close(ev.code === 1005 ? 1000 : ev.code, ev.reason);
+      resolve({ code: ev.code, reason: ev.reason });
+    });
+  });
+
+  return {
+    ws,
+    closed,
+    next: () =>
+      new Promise<ServerMsg>((resolve, reject) => {
+        const queued = queue.shift();
+        if (queued) return resolve(queued);
+        const timer = setTimeout(() => {
+          const i = waiters.indexOf(waiter);
+          if (i !== -1) waiters.splice(i, 1);
+          reject(new Error('timed out waiting for socket message'));
+        }, 2000);
+        const waiter = (m: ServerMsg): void => {
+          clearTimeout(timer);
+          resolve(m);
+        };
+        waiters.push(waiter);
+      }),
+  };
 }

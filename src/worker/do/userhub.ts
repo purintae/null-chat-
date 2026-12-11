@@ -1,10 +1,69 @@
 import { DurableObject } from 'cloudflare:workers';
 import { PBKDF2_ITERATIONS } from '../../shared/limits';
+import {
+  CLOSE_POLICY,
+  CLOSE_SESSION_REVOKED,
+  type ClientMsg,
+  type ServerMsg,
+} from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { Env } from '../env';
 
+/** Per-socket state, kept in the hibernation-safe attachment. */
+interface SocketState {
+  sessionId: string;
+  deviceLabel: string;
+  visible: boolean;
+  roomId: string | null;
+  beatAt: number;
+}
+
+const WS_OPEN = 1;
+const isStr = (v: unknown): v is string => typeof v === 'string';
+
+/** Parses a raw frame into a ClientMsg, or null when it is not a valid one. */
+function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
+  if (typeof data !== 'string') return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (typeof v !== 'object' || v === null) return null;
+  const m = v as Record<string, unknown>;
+  switch (m.t) {
+    case 'hello':
+      return typeof m.cursors === 'object' && m.cursors !== null ? (v as ClientMsg) : null;
+    case 'send':
+      return isStr(m.roomId) && isStr(m.id) && isStr(m.text) ? (v as ClientMsg) : null;
+    case 'edit':
+      return isStr(m.roomId) && isStr(m.id) && isStr(m.text) ? (v as ClientMsg) : null;
+    case 'unsend':
+      return isStr(m.roomId) && isStr(m.id) ? (v as ClientMsg) : null;
+    case 'read':
+    case 'delivered':
+      return isStr(m.roomId) && typeof m.seq === 'number' ? (v as ClientMsg) : null;
+    case 'typing':
+      return isStr(m.roomId) ? (v as ClientMsg) : null;
+    case 'presence':
+      return typeof m.visible === 'boolean' && (m.roomId === null || isStr(m.roomId))
+        ? (v as ClientMsg)
+        : null;
+    case 'login.decide':
+      return isStr(m.requestId) && typeof m.approve === 'boolean' ? (v as ClientMsg) : null;
+    default:
+      return null;
+  }
+}
+
 export class UserHub extends DurableObject<Env> {
   private dummyHash: Promise<string> | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
 
   /**
    * PBKDF2 at 100k iterations costs ~20-30 ms CPU, over the 10 ms/request
@@ -26,5 +85,129 @@ export class UserHub extends DurableObject<Env> {
     this.dummyHash ??= hashPassword('dummy-password-never-matches', PBKDF2_ITERATIONS);
     await verifyPassword(password, await this.dummyHash);
     return false;
+  }
+
+  /** Accepts a device socket. The Worker has already checked session and Origin. */
+  override async fetch(req: Request): Promise<Response> {
+    if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket', { status: 426 });
+    }
+    const userId = req.headers.get('X-User-Id');
+    const sessionId = req.headers.get('X-Session-Id');
+    if (!userId || !sessionId) return new Response('Bad request', { status: 400 });
+
+    const pair = new WebSocketPair();
+    const [client, server] = [pair[0], pair[1]];
+    this.ctx.acceptWebSocket(server);
+    const state: SocketState = {
+      sessionId,
+      deviceLabel: req.headers.get('X-Device-Label') ?? 'Unknown device',
+      visible: false,
+      roomId: null,
+      beatAt: Date.now(),
+    };
+    server.serializeAttachment(state);
+    this.ctx.storage.kv.put('userId', userId);
+    await this.syncOnline();
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    const msg = parseClientMsg(data);
+    if (!msg) {
+      ws.close(CLOSE_POLICY, 'invalid message');
+      return;
+    }
+    const state = ws.deserializeAttachment() as SocketState;
+    state.beatAt = Date.now();
+    if (msg.t === 'presence') {
+      state.visible = msg.visible;
+      state.roomId = msg.roomId;
+    }
+    // Other message types are routed by later tasks.
+    ws.serializeAttachment(state);
+  }
+
+  override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try {
+      // 1005/1006 are reserved and cannot be sent in a Close frame.
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, reason);
+    } catch {
+      // already closed
+    }
+    await this.syncOnline(new Set([ws]));
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    try {
+      ws.close(1011, 'error');
+    } catch {
+      // already closed
+    }
+    await this.syncOnline(new Set([ws]));
+  }
+
+  /** Sends to every open socket of this user. */
+  async deliver(msg: ServerMsg): Promise<void> {
+    const payload = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(payload);
+      } catch {
+        // socket is going away; its close handler cleans up
+      }
+    }
+  }
+
+  async isOnline(): Promise<boolean> {
+    return this.openSockets().length > 0;
+  }
+
+  /** Closes the sockets of the given (revoked) sessions with code 4001. */
+  async kickSessions(sessionIds: string[]): Promise<void> {
+    const ids = new Set(sessionIds);
+    const kicked = new Set<WebSocket>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as SocketState | null;
+      if (state && ids.has(state.sessionId)) {
+        ws.close(CLOSE_SESSION_REVOKED, 'session revoked');
+        kicked.add(ws);
+      }
+    }
+    if (kicked.size > 0) await this.syncOnline(kicked);
+  }
+
+  private openSockets(exclude: ReadonlySet<WebSocket> = new Set()): WebSocket[] {
+    return this.ctx.getWebSockets().filter((ws) => ws.readyState === WS_OPEN && !exclude.has(ws));
+  }
+
+  /**
+   * Compares "has an open socket" with the last value announced (kept in
+   * storage so it survives hibernation) and fans out only real transitions.
+   */
+  private async syncOnline(closing: ReadonlySet<WebSocket> = new Set()): Promise<void> {
+    const online = this.openSockets(closing).length > 0;
+    const announced = this.ctx.storage.kv.get<boolean>('online') ?? false;
+    if (online === announced) return;
+    this.ctx.storage.kv.put('online', online);
+
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    if (!userId) return;
+    const { results } = await this.env.DB.prepare(
+      `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS friend_id
+         FROM relationships
+        WHERE status = 'friends' AND (user_a = ?1 OR user_b = ?1)`,
+    )
+      .bind(userId)
+      .all<{ friend_id: string }>();
+    await Promise.allSettled(
+      results.map((r) =>
+        this.env.USER_HUB.get(this.env.USER_HUB.idFromName(r.friend_id)).deliver({
+          t: 'online',
+          userId,
+          online,
+        }),
+      ),
+    );
   }
 }

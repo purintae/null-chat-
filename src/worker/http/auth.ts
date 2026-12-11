@@ -86,9 +86,12 @@ authRoutes.patch('/me', requireSession, async (c) => {
 });
 
 authRoutes.post('/logout', requireSession, async (c) => {
+  const sessionId = c.get('sessionId');
   await c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
-    .bind(Date.now(), c.get('sessionId'))
+    .bind(Date.now(), sessionId)
     .run();
+  const hub = c.env.USER_HUB.get(c.env.USER_HUB.idFromName(c.get('user').id));
+  await hub.kickSessions([sessionId]);
   c.header('Set-Cookie', clearSessionCookie(), { append: true });
   return c.json({ ok: true });
 });
@@ -111,12 +114,13 @@ authRoutes.post('/me/password', requireSession, async (c) => {
   const hash = await hub.hashPassword(password);
   await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(hash, user.id).run();
   if (logoutOthers) {
-    // Open sockets of these sessions are closed by the UserHub (Task 6).
-    await c.env.DB.prepare(
-      'UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL',
+    const { results } = await c.env.DB.prepare(
+      `UPDATE sessions SET revoked_at = ?
+        WHERE user_id = ? AND id != ? AND revoked_at IS NULL RETURNING id`,
     )
       .bind(Date.now(), user.id, c.get('sessionId'))
-      .run();
+      .all<{ id: string }>();
+    await hub.kickSessions(results.map((r) => r.id));
   }
   return c.body(null, 204);
 });
