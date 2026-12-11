@@ -55,7 +55,16 @@ const TEXT_PAIRS: [string, string][] = [
   ['ink', 'attention'],
   ['sub', 'surface'],
 ];
-const GRAPHIC_PAIRS: [string, string][] = [['online', 'bg']];
+const GRAPHIC_PAIRS: [string, string][] = [
+  ['online', 'bg'],
+  // Switch (src/client/ui/Switch.tsx): the off track's edge on the page and in list groups,
+  // the off knob on the off track's fill, and the on track on the page and in list groups.
+  ['sub', 'bg'],
+  ['sub', 'surface'],
+  ['sub', 'field'],
+  ['primary', 'bg'],
+  ['primary', 'surface'],
+];
 
 const TOKENS = [
   'bg', 'surface', 'chip', 'bubble-peer', 'bubble-mine', 'on-mine', 'mine-meta', 'peer-meta',

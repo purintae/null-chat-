@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog';
+import { answerOf, createConfirmQueue, type ConfirmAnswer } from './confirmQueue';
 
 export interface ConfirmOptions {
   /** Two lines at most (spec 11.1). */
@@ -16,15 +17,12 @@ export interface ConfirmOptions {
   signal?: AbortSignal;
 }
 
-/** true = confirm pressed · false = cancel pressed · null = dismissed (Escape, ⌘., abort). */
-export type ConfirmAnswer = boolean | null;
+export type { ConfirmAnswer } from './confirmQueue';
 
-type Ask = ConfirmOptions & { opener: HTMLElement | null; settle(answer: ConfirmAnswer): void };
+/** A question on screen: its options and where focus goes back to. */
+type Ask = ConfirmOptions & { opener: HTMLElement | null };
 
 const ConfirmContext = createContext<((options: ConfirmOptions) => Promise<ConfirmAnswer>) | null>(null);
-
-/** The Close part's `value` → the answer. Escape and other dismissals report none. */
-const answerOf = (returnValue: unknown): ConfirmAnswer => (returnValue === 'confirm' ? true : returnValue === 'cancel' ? false : null);
 
 // Our colours over the kit's alert (its own buttons are Apple's blue and red): the main answer in
 // `primary`, a destructive one in `danger` words, and the token focus ring. (The kit's ring never
@@ -42,60 +40,36 @@ const LOOK = {
  * closes, focus goes back to what had it when it was asked.
  */
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const queue = useRef<Ask[]>([]);
-  // The question on screen, also while it animates out; read by the callbacks below.
-  const current = useRef<Ask | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [open, setOpen] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
-
-  const advance = useCallback(() => {
-    const next = queue.current.shift() ?? null;
-    current.current = next;
-    setAsk(next);
-    setOpen(next !== null);
-  }, []);
+  // The rules (one at a time, abort, answers) live in confirmQueue.ts; this only shows them.
+  const [queue] = useState(() =>
+    createConfirmQueue<Ask>({
+      show(question) {
+        setAsk(question);
+        setOpen(question !== null);
+      },
+      close() {
+        setOpen(false);
+      },
+    }),
+  );
 
   const confirm = useCallback(
-    (options: ConfirmOptions) =>
-      new Promise<ConfirmAnswer>((resolve) => {
-        if (options.signal?.aborted) return resolve(null);
-        const active = document.activeElement;
-        const insideDialog = active instanceof Element && active.closest('[data-slot="alert-dialog-content"]') !== null;
-        let settled = false;
-        const item: Ask = {
-          ...options,
-          // Asked from inside the open question: focus goes back where that one's goes.
-          opener: insideDialog ? (current.current?.opener ?? null) : active instanceof HTMLElement && active !== document.body ? active : null,
-          settle(answer) {
-            if (settled) return;
-            settled = true;
-            options.signal?.removeEventListener('abort', onAbort);
-            resolve(answer);
-          },
-        };
-        function onAbort() {
-          item.settle(null);
-          if (current.current === item) setOpen(false);
-          else queue.current = queue.current.filter((q) => q !== item);
-        }
-        options.signal?.addEventListener('abort', onAbort, { once: true });
-        queue.current.push(item);
-        if (current.current === null) advance();
-      }),
-    [advance],
+    (options: ConfirmOptions) => {
+      const active = document.activeElement;
+      const insideDialog = active instanceof Element && active.closest('[data-slot="alert-dialog-content"]') !== null;
+      // Asked from inside the open question: focus goes back where that one's goes.
+      const opener = insideDialog ? (queue.current()?.opener ?? null) : active instanceof HTMLElement && active !== document.body ? active : null;
+      return queue.ask({ ...options, opener }, options.signal);
+    },
+    [queue],
   );
 
   // Leaving the page answers whatever is still waiting.
-  useEffect(
-    () => () => {
-      current.current?.settle(null);
-      for (const q of queue.current) q.settle(null);
-      queue.current = [];
-    },
-    [],
-  );
+  useEffect(() => () => queue.dispose(), [queue]);
 
   const destructive = ask?.destructive;
   return (
@@ -105,20 +79,18 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         alert
         open={open}
         onOpenChange={(next, details) => {
-          if (next) return;
-          current.current?.settle(answerOf(details.returnValue));
-          setOpen(false);
+          if (!next) queue.answer(answerOf(details.returnValue));
         }}
         // The next question opens once this one has finished closing.
         onOpenChangeComplete={(isOpen) => {
-          if (!isOpen) advance();
+          if (!isOpen) queue.closed();
         }}
       >
         {ask && (
           <GlassDialogContent
-            initialFocus={() => (current.current?.focus === 'confirm' ? confirmRef.current : cancelRef.current)}
+            initialFocus={() => (queue.current()?.focus === 'confirm' ? confirmRef.current : cancelRef.current)}
             finalFocus={() => {
-              const opener = current.current?.opener;
+              const opener = queue.current()?.opener;
               return opener?.isConnected ? opener : undefined;
             }}
           >

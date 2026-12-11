@@ -5,6 +5,9 @@
   The TTF files are served unmodified (no conversion/subsetting), so the OFL
   Reserved Font Name rules for modified versions don't come into play.
   Only Regular (400) and Bold (700) are declared; Thin, Light and Heavy stay in public/ (OFL) but are not loaded.
+  `unicode-range` leaves out two code points the font maps to legacy glyphs: U+00B7 "·" draws as
+  an "n" and U+203A "›" draws nothing. The browser takes those two from the next font in the stack
+  (the files themselves are untouched).
 */
 @font-face {
   font-family: "Ekkamai Vibe";
@@ -12,6 +15,7 @@
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00B6, U+00B8-2039, U+203B-10FFFF;
 }
 @font-face {
   font-family: "Ekkamai Vibe";
@@ -19,6 +23,7 @@
   font-weight: 700;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00B6, U+00B8-2039, U+203B-10FFFF;
 }
 
 @theme {
