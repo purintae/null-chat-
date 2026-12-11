@@ -77,25 +77,28 @@ export class ChatRoom extends DurableObject<Env> {
     input: { id: string; text: string; replyToId?: string },
   ): Promise<SendResult> {
     const sql = this.ctx.storage.sql;
-    const roomId = sql.exec("SELECT value FROM meta WHERE key = 'room_id'").toArray()[0]?.value;
-    if (typeof roomId !== 'string') return { ok: false, reason: 'not_allowed' };
-
-    const member = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
-    if (!member || member.can_send !== 1) return { ok: false, reason: 'not_allowed' };
-
-    if (!UUID_RE.test(input.id)) return { ok: false, reason: 'invalid' };
-    if (input.text.trim() === '') return { ok: false, reason: 'invalid' };
-    if (input.text.length > MESSAGE_MAX) return { ok: false, reason: 'too_long' };
-
     const outcome = this.ctx.storage.transactionSync((): SendResult & { created?: RoomEvent } => {
+      // 1. A retry by the original sender returns the stored result even if they
+      //    have since lost permission (the message is already in the room).
       const existing = sql
         .exec<MessageRow>('SELECT id, seq, sender_id, created_at FROM messages WHERE id = ?', input.id)
         .toArray()[0];
-      if (existing) {
-        return existing.sender_id === userId
-          ? { ok: true, seq: existing.seq, createdAt: existing.created_at }
-          : { ok: false, reason: 'invalid' };
+      if (existing && existing.sender_id === userId) {
+        return { ok: true, seq: existing.seq, createdAt: existing.created_at };
       }
+
+      // 2. Permission, before anything that could reveal whether an id exists.
+      const roomId = sql.exec("SELECT value FROM meta WHERE key = 'room_id'").toArray()[0]?.value;
+      if (typeof roomId !== 'string') return { ok: false, reason: 'not_allowed' };
+      const member = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
+      if (!member || member.can_send !== 1) return { ok: false, reason: 'not_allowed' };
+
+      // 3. Someone else's id, then input validation.
+      if (existing) return { ok: false, reason: 'invalid' };
+      if (!UUID_RE.test(input.id)) return { ok: false, reason: 'invalid' };
+      if (input.text.trim() === '') return { ok: false, reason: 'invalid' };
+      if (input.text.length > MESSAGE_MAX) return { ok: false, reason: 'too_long' };
+
       if (input.replyToId !== undefined) {
         const parent = sql.exec('SELECT 1 FROM messages WHERE id = ?', input.replyToId).toArray();
         if (parent.length === 0) return { ok: false, reason: 'not_found' };
@@ -139,7 +142,8 @@ export class ChatRoom extends DurableObject<Env> {
     });
 
     const { created, ...result } = outcome;
-    if (created) {
+    if (created && created.kind === 'message.created') {
+      const roomId = created.message.roomId;
       const memberIds = sql
         .exec('SELECT user_id FROM members')
         .toArray()

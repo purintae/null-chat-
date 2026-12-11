@@ -61,6 +61,22 @@ describe('ChatRoom.send', () => {
     expect(text).toBe('mine');
   });
 
+  it('retrying a stored id after losing can_send returns the original result', async () => {
+    const stub = await newRoom('jean', 'bob');
+    const id = uuid();
+    const first = await stub.send('jean', { id, text: 'hi' });
+    await stub.setCanSend('jean', false);
+    expect(await stub.send('jean', { id, text: 'hi' })).toEqual(first);
+    expect(await countRows(stub, 'events')).toBe(1);
+  });
+
+  it('a non-member resending someone else\'s id gets not_allowed, not invalid', async () => {
+    const stub = await newRoom('jean', 'bob');
+    const id = uuid();
+    await stub.send('jean', { id, text: 'hi' });
+    expect(await stub.send('mallory', { id, text: 'hi' })).toEqual({ ok: false, reason: 'not_allowed' });
+  });
+
   it('non-member and can_send=0 get not_allowed and nothing is stored', async () => {
     const stub = await newRoom('jean', 'bob');
     expect(await stub.send('mallory', { id: uuid(), text: 'x' })).toEqual({ ok: false, reason: 'not_allowed' });
