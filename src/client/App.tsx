@@ -3,9 +3,10 @@ import type { Me } from '@/shared/types';
 import { api, ApiError } from './api';
 import { AppShell } from './AppShell';
 import { parseAddPath } from './copy';
-import { clearCreated, loadCreated, saveCreated, signedInView, signedOutView, type CreatedFlag } from './lib/onboarding';
+import { clearCreated, initialAddUsername, loadCreated, saveCreated, signedInView, signedOutView, type CreatedFlag } from './lib/onboarding';
 import { currentPlatform, installSkipped, skipInstall } from './lib/platform';
 import { clearSignin } from './lib/signin';
+import { safeStorage } from './lib/storage';
 import { useNav } from './nav/NavProvider';
 import type { Route } from './nav/routes';
 import { AddLanding } from './screens/AddLanding';
@@ -25,6 +26,7 @@ import { AppToaster } from './ui/toast';
 type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me } | { state: 'error' };
 
 const CHATS: Route = { name: 'tab', tab: 'chats' };
+const session = () => safeStorage('session');
 
 export function App() {
   // TEMPORARY glass spike (spec 11.3); opens signed in or out, outside the navigator. Removed in Task 15.
@@ -46,12 +48,12 @@ function Main() {
   const [auth, setAuth] = useState<Auth>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // Just signed up, not in yet (sessionStorage: it survives a reload of that screen).
-  const [created, setCreated] = useState<CreatedFlag | null>(() => loadCreated(sessionStorage));
+  const [created, setCreated] = useState<CreatedFlag | null>(() => loadCreated(session()));
   // A directly opened /add/:username survives sign-up (and that screen's reload); the shell sends it.
-  const [addUsername, setAddUsername] = useState<string | null>(() => created?.addUsername ?? parseAddPath(location.pathname));
+  const [addUsername, setAddUsername] = useState<string | null>(() => initialAddUsername(created, parseAddPath(location.pathname)));
   // Sent without asking only when the account was created after opening the link (spec 7.1).
   const [signedUpHere, setSignedUpHere] = useState(() => created !== null);
-  const [skipped, setSkipped] = useState(() => installSkipped(localStorage));
+  const [skipped, setSkipped] = useState(() => installSkipped(safeStorage('local')));
   const [platform] = useState(currentPlatform);
   // Signed up on this page (not a reload of the screen after it): that screen takes focus.
   const [signedUpNow, setSignedUpNow] = useState(false);
@@ -68,15 +70,15 @@ function Main() {
       .then(({ user }) => {
         if (cancelled) return;
         // Signed in (a sign-in that finished as the page reloaded included): no request to wait on.
-        clearSignin(sessionStorage);
+        clearSignin(session());
         setAuth({ state: 'in', me: user });
       })
       .catch((err) => {
         if (cancelled) return;
         const out = err instanceof ApiError && err.status === 401;
-        if (out && loadCreated(sessionStorage)) {
+        if (out && loadCreated(session())) {
           // The new account's session is gone (signed out elsewhere, or site data cleared).
-          clearCreated(sessionStorage);
+          clearCreated(session());
           setCreated(null);
           setSignedUpHere(false);
         }
@@ -94,36 +96,39 @@ function Main() {
   const signedUp = useCallback(
     (me: Me) => {
       const flag = { addUsername };
-      saveCreated(sessionStorage, flag);
+      saveCreated(session(), flag);
       setCreated(flag);
       setSignedUpHere(true);
       setSignedUpNow(true);
       setAuth({ state: 'in', me });
+      // Created first, on the app's start (a stale signed-in URL such as /more/password would
+      // otherwise open over it); its password page then stacks on that.
+      reset(home());
     },
-    [addUsername],
+    [addUsername, reset, home],
   );
   const enter = useCallback(() => {
-    clearCreated(sessionStorage);
+    clearCreated(session());
     setCreated(null);
     reset(home());
   }, [reset, home]);
   const signedIn = useCallback(
     (me: Me) => {
-      clearSignin(sessionStorage);
+      clearSignin(session());
       setAuth({ state: 'in', me });
       reset(home());
     },
     [reset, home],
   );
   const signedOut = useCallback(() => {
-    clearCreated(sessionStorage);
+    clearCreated(session());
     setCreated(null);
     setSignedUpHere(false);
     setAuth({ state: 'out' });
     reset(CHATS);
   }, [reset]);
   const skip = useCallback(() => {
-    skipInstall(localStorage);
+    skipInstall(safeStorage('local'));
     setSkipped(true);
   }, []);
 

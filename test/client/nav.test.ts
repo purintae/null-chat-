@@ -512,6 +512,31 @@ describe('NavProvider reset (signing in or out starts over)', () => {
     expect([location.pathname, nav.tab]).toEqual(['/', 'chats']);
   });
 
+  it('from the base to another screen: history is rewritten in place, no walk', async () => {
+    expect([nav.tab, nav.depth, history.state]).toEqual(['chats', 0, { nullChatNav: 0 }]);
+    const spy = vi.spyOn(history, 'go');
+    await act(async () => nav.reset({ name: 'addLink', username: 'jean-k3x9pq' }));
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/add/jean-k3x9pq', { nullChatNav: 1 }, 'chats', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 0]);
+  });
+
+  it('a walk back whose popstate never comes: the next back is the person\'s, not swallowed', async () => {
+    await act(async () => nav.switchTab('activity'));
+    const go = vi.spyOn(history, 'go').mockImplementation(() => {}); // the walk is lost
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await act(async () => nav.reset({ name: 'addLink', username: 'jean-k3x9pq' }));
+    expect(go).toHaveBeenCalledWith(-1);
+    await act(async () => vi.advanceTimersByTime(1000));
+    vi.useRealTimers();
+    go.mockRestore();
+    // History still holds '/' then '/activity'; back now goes down to the base like any back.
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 'chats', 0]);
+  });
+
   it('to the state already shown: nothing happens', async () => {
     const len = history.length;
     const spy = vi.spyOn(history, 'go');

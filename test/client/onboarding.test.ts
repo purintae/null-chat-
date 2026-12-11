@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   clearCreated,
   CREATED_KEY,
+  initialAddUsername,
   installSteps,
   loadCreated,
   saveCreated,
@@ -10,6 +11,8 @@ import {
   type CreatedFlag,
 } from '@/client/lib/onboarding';
 import { installSkipped, INSTALL_SKIP_KEY, skipInstall } from '@/client/lib/platform';
+import { readSignin } from '@/client/lib/signin';
+import { safeStorage } from '@/client/lib/storage';
 import type { Route } from '@/client/nav/routes';
 
 const CHATS: Route = { name: 'tab', tab: 'chats' };
@@ -115,6 +118,47 @@ describe('the created flag in sessionStorage', () => {
     expect(loadCreated(broken)).toBeNull();
     expect(() => saveCreated(broken, { addUsername: null })).not.toThrow();
     expect(() => clearCreated(broken)).not.toThrow();
+  });
+});
+
+describe('initialAddUsername: which /add/ link waits to be sent', () => {
+  it('not just signed up: the link in the URL', () => {
+    expect(initialAddUsername(null, 'jean-k3x9pq')).toBe('jean-k3x9pq');
+    expect(initialAddUsername(null, null)).toBeNull();
+  });
+  it('just signed up from a link (a reload of Created): that link, whatever the URL', () => {
+    expect(initialAddUsername({ addUsername: 'jean-k3x9pq' }, null)).toBe('jean-k3x9pq');
+    expect(initialAddUsername({ addUsername: 'jean-k3x9pq' }, 'other-abcdef')).toBe('jean-k3x9pq');
+  });
+  it('just signed up without one: a link opened later in the tab is not taken (it would go out unasked)', () => {
+    expect(initialAddUsername({ addUsername: null }, 'other-abcdef')).toBeNull();
+  });
+});
+
+describe('safeStorage: storage the browser blocks', () => {
+  /** A window whose storage properties throw on read, as with site data blocked (SecurityError). */
+  const blocked = Object.defineProperties({}, {
+    sessionStorage: { get: () => { throw new DOMException('denied', 'SecurityError'); } },
+    localStorage: { get: () => { throw new DOMException('denied', 'SecurityError'); } },
+  });
+
+  it('a throwing getter gives a stand-in that keeps nothing, so the screens read a first visit', () => {
+    const session = safeStorage('session', blocked);
+    const local = safeStorage('local', blocked);
+    expect(loadCreated(session)).toBeNull();
+    expect(readSignin(session)).toEqual({ username: '', request: null });
+    expect(installSkipped(local)).toBe(false);
+    expect(() => {
+      saveCreated(session, { addUsername: null });
+      clearCreated(session);
+      skipInstall(local);
+    }).not.toThrow();
+    expect(installSkipped(local)).toBe(false); // nothing was kept
+  });
+  it('a working storage is the real one', () => {
+    const real = memory();
+    expect(safeStorage('local', { localStorage: real })).toBe(real);
+    expect(safeStorage('session', globalThis)).toBe(sessionStorage);
   });
 });
 

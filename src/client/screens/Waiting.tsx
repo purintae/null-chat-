@@ -7,6 +7,7 @@ import { api, ApiError } from '../api';
 import { apiErrorText } from '../copy';
 import { countdown } from '../lib/format';
 import { countdownAnnouncement, readSignin, SIGNIN_FAILED as FAILED, waitPhase, writeSignin, type PendingLogin, type WaitPhase } from '../lib/signin';
+import { safeStorage } from '../lib/storage';
 import { AuthScreen } from '../ui/AuthScreen';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
@@ -34,7 +35,7 @@ const WORDS: Record<WaitPhase, { title: string; body: string }> = {
  * admin-code field. "ยกเลิก" goes back (the request then just runs out on the server).
  */
 export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; onCancel(): void }) {
-  const [saved] = useState(() => readSignin(sessionStorage));
+  const [saved] = useState(() => readSignin(safeStorage('session')));
   const { username } = saved;
   const [request, setRequest] = useState<PendingLogin | null>(saved.request);
   const [phase, setPhase] = useState<WaitPhase>('waiting');
@@ -84,6 +85,13 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
     return () => clearInterval(timer);
   }, [ticking]);
 
+  // Denied or run out: nothing left to wait on, so the stored request and its poll secret go (the
+  // username stays for "ขอใหม่" and for "มีบัญชีอยู่แล้ว").
+  const over = shown === 'denied' || shown === 'expired';
+  useEffect(() => {
+    if (over) writeSignin(safeStorage('session'), { username, request: null });
+  }, [over, username]);
+
   // The poll, as before: every 2 s until an answer; never again once approved (that answer set the
   // session cookie and used the request up).
   useEffect(() => {
@@ -122,7 +130,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
     try {
       const next = await api.requestLogin(username);
       toast.dismiss(FAILED);
-      writeSignin(sessionStorage, { username, request: next });
+      writeSignin(safeStorage('session'), { username, request: next });
       setNow(Date.now());
       setRequest(next);
       setPhase('waiting');
@@ -151,7 +159,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
               label="ยกเลิก"
               onClick={() => {
                 // Back on "มีบัญชีอยู่แล้ว" the username stays; the request is dropped.
-                writeSignin(sessionStorage, { username, request: null });
+                writeSignin(safeStorage('session'), { username, request: null });
                 onCancel();
               }}
             />

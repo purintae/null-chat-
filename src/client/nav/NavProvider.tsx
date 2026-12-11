@@ -144,7 +144,12 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       const above = model.historyIndex(s);
       if (above === 0) return rewrite(next);
       clearTimeout(pending);
-      pending = setTimeout(() => (pending = undefined), TRAVERSAL_TIMEOUT_MS);
+      // The same fallback as a back tap's: if the walk's popstate never comes, the next one (the
+      // person's own back) is not taken for it and swallowed.
+      pending = setTimeout(() => {
+        pending = undefined;
+        resetting = false;
+      }, TRAVERSAL_TIMEOUT_MS);
       resetting = true;
       history.go(-above);
     };

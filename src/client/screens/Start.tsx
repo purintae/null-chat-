@@ -13,6 +13,8 @@ import { failedToast, toast } from '../ui/toast';
 const NAME_HINT = 'ใช้ตัวอักษรภาษาอังกฤษ เพื่อนจะเห็นชื่อนี้';
 /** Under "ใช้ได้เฉพาะตัวอักษรภาษาอังกฤษ" (D3): only the name is English-only. */
 const THAI_STILL_OK = 'ข้อความแชทยังพิมพ์ภาษาไทยได้ตามปกติ';
+/** The toast of a failed sign-up: one at a time, gone on success or once the name changes. */
+const FAILED = 'signup-failed';
 
 /**
  * Sign-up (spec 6.1 step 2, Figma D2/D3): the temporary wordmark, the profile name checked as it is
@@ -34,12 +36,12 @@ export function Start({ addUsername, onSignedUp, onHaveAccount }: { addUsername:
     busy.current = true;
     try {
       const { user } = await api.signup(check.value);
-      toast.dismiss('signup-failed');
+      toast.dismiss(FAILED);
       onSignedUp(user);
     } catch (err) {
       // The server checks the name with the same rules; a refusal there shows by the field too.
       if (err instanceof ApiError && err.error === 'not_english') setServerNameError(true);
-      else failedToast(err, 'signup-failed', () => void signUp());
+      else failedToast(err, FAILED, () => void signUp());
     } finally {
       busy.current = false;
     }
@@ -81,6 +83,8 @@ export function Start({ addUsername, onSignedUp, onHaveAccount }: { addUsername:
           onChange={(v) => {
             setName(v);
             setServerNameError(false);
+            // Its "ลองใหม่" would sign up the name as it was (and a username is for good).
+            toast.dismiss(FAILED);
           }}
           error={error && nameErrorText[error]}
           hint={

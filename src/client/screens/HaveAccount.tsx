@@ -14,6 +14,7 @@ import {
   type SigninAction,
   type SigninWay,
 } from '../lib/signin';
+import { safeStorage } from '../lib/storage';
 import { AuthScreen } from '../ui/AuthScreen';
 import { Button } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
@@ -49,7 +50,7 @@ export function HaveAccount({
   onWait(): void;
   onInstallGuide?: () => void;
 }) {
-  const [input, setInput] = useState(() => readSignin(sessionStorage).username);
+  const [input, setInput] = useState(() => readSignin(safeStorage('session')).username);
   const [way, setWay] = useState<SigninWay>('choose');
   const [password, setPassword] = useState('');
   const [shown, setShown] = useState(false);
@@ -72,7 +73,7 @@ export function HaveAccount({
       const request = await api.requestLogin(u);
       // An earlier failure's toast would follow onto the next screen.
       toast.dismiss(FAILED);
-      writeSignin(sessionStorage, { username: u, request });
+      writeSignin(safeStorage('session'), { username: u, request });
       onWait();
     } catch (err) {
       failedToast(err, FAILED, () => void askDevice());
@@ -129,6 +130,8 @@ export function HaveAccount({
           onChange={(v) => {
             setInput(v);
             setUsernameError(null);
+            // A failure toast's "ลองใหม่" would send what was typed before.
+            toast.dismiss(FAILED);
           }}
           error={usernameError}
           hint="ใส่ username ที่ได้ตอนสมัคร พิมพ์ตัวเล็กหรือตัวใหญ่ก็ได้"
@@ -152,6 +155,7 @@ export function HaveAccount({
             onChange={(v) => {
               setPassword(v);
               setPasswordError(null);
+              toast.dismiss(FAILED);
             }}
             error={passwordError}
             maxLength={PASSWORD_MAX_LENGTH}

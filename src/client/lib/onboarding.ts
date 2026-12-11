@@ -7,7 +7,8 @@ import { shouldShowInstallGate, type Platform } from './platform';
  * - `/install` is the guide as a page (opened from the add-link landing or "มีบัญชีอยู่แล้ว");
  * - `/add/:username` in iPhone Safari, before "ใช้ใน Safari ต่อ": the add-link landing;
  * - otherwise iPhone Safari, before "ใช้ใน Safari ต่อ": the install guide as the first screen (the gate);
- * - otherwise sign-up. Any other path (a tab, a room) signs up too; the shell opens it afterwards.
+ * - otherwise sign-up. Any other path (a tab, a room, a signed-in page) shows sign-up too: signing
+ *   up or in then starts the app over at the chats list, or at the `/add/` link it came from.
  */
 export type SignedOutView = 'signin' | 'signinWait' | 'installPage' | 'addLanding' | 'gate' | 'start';
 
@@ -59,6 +60,15 @@ export function saveCreated(storage: Pick<Storage, 'setItem'>, flag: CreatedFlag
   } catch {
     /* the flag then lives in the app's state only */
   }
+}
+
+/**
+ * The `/add/` link waiting to be sent. Right after signing up it is the flag's (null included: an
+ * account made without a link must not pick up a link opened later in the tab, which would then go
+ * out without asking); otherwise the one in the URL this page was opened at.
+ */
+export function initialAddUsername(created: CreatedFlag | null, linkInUrl: string | null): string | null {
+  return created ? created.addUsername : linkInUrl;
 }
 
 export function clearCreated(storage: Pick<Storage, 'removeItem'>): void {
