@@ -4,28 +4,18 @@
   Ekkamai Vibe — SIL Open Font License 1.1 (public/fonts/ekkamai-vibe/LICENSE.txt).
   The TTF files are served unmodified (no conversion/subsetting), so the OFL
   Reserved Font Name rules for modified versions don't come into play.
-  Browsers download only the weights the UI actually uses.
+  Only Regular (400) and Bold (700) are declared; Thin, Light and Heavy stay in public/ (OFL) but are not loaded.
+  `unicode-range` leaves out two code points the font maps to legacy glyphs: U+00B7 "·" draws as
+  an "n" and U+203A "›" draws nothing. The browser takes those two from the next font in the stack
+  (the files themselves are untouched).
 */
-@font-face {
-  font-family: "Ekkamai Vibe";
-  src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Thin.ttf") format("truetype");
-  font-weight: 100;
-  font-style: normal;
-  font-display: swap;
-}
-@font-face {
-  font-family: "Ekkamai Vibe";
-  src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Light.ttf") format("truetype");
-  font-weight: 300;
-  font-style: normal;
-  font-display: swap;
-}
 @font-face {
   font-family: "Ekkamai Vibe";
   src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+  unicode-range: U+0000-00B6, U+00B8-2039, U+203B-10FFFF;
 }
 @font-face {
   font-family: "Ekkamai Vibe";
@@ -33,17 +23,85 @@
   font-weight: 700;
   font-style: normal;
   font-display: swap;
-}
-@font-face {
-  font-family: "Ekkamai Vibe";
-  src: url("/fonts/ekkamai-vibe/EkkamaiVibe-Heavy.ttf") format("truetype");
-  font-weight: 850;
-  font-style: normal;
-  font-display: swap;
+  unicode-range: U+0000-00B6, U+00B8-2039, U+203B-10FFFF;
 }
 
 @theme {
   --font-sans: "Ekkamai Vibe", ui-sans-serif, system-ui, sans-serif;
+
+  /* Colour tokens, light. Dark overrides follow in the media block below. */
+  --color-bg: #faf8f5;
+  --color-surface: #f1ede7;
+  --color-chip: #e8e3db;
+  --color-bubble-peer: #eeeae4;
+  --color-bubble-mine: #2b2723;
+  --color-on-mine: #faf8f5;
+  --color-mine-meta: #b9b2a8;
+  --color-peer-meta: #5f5951;
+  --color-line: #e3ded6;
+  --color-ink: #1f1c18;
+  --color-sub: #69635b;
+  --color-primary: #2b2723;
+  --color-on-primary: #faf8f5;
+  --color-field: #ffffff;
+  --color-field-stroke: #cfc9c0;
+  --color-placeholder: #6e685f;
+  --color-avatar: #e6e1d9;
+  --color-attention: #f2eadb;
+  --color-online: #2e8b57;
+  --color-danger: #b3261e;
+
+  /* Type scale: px / 17 in rem (1rem = the user's body size on iOS). */
+  --text-title-xl: 2rem;
+  --text-title-xl--line-height: 1.294; /* 44/34 */
+  --text-title-lg: 1.647rem;
+  --text-title-lg--line-height: 1.286; /* 36/28 */
+  --text-title: 1.176rem;
+  --text-title--line-height: 1.4; /* 28/20 */
+  --text-body: 1rem;
+  --text-body--line-height: 1.412; /* 24/17 */
+  --text-secondary: 0.882rem;
+  --text-secondary--line-height: 1.467; /* 22/15 */
+  --text-caption: 0.765rem;
+  --text-caption--line-height: 1.385; /* 18/13 */
+  --text-meta: 0.706rem;
+  --text-meta--line-height: 1.333; /* 16/12 */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #161412;
+    --color-surface: #221f1c;
+    --color-chip: #2e2a26;
+    --color-bubble-peer: #262320;
+    --color-bubble-mine: #46413b;
+    --color-on-mine: #f5f2ed;
+    --color-mine-meta: #bfb8ae;
+    --color-peer-meta: #a69f95;
+    --color-line: #302c28;
+    --color-ink: #eeeae4;
+    --color-sub: #a69f95;
+    --color-primary: #eeeae4;
+    --color-on-primary: #161412;
+    --color-field: #201d1a;
+    --color-field-stroke: #4a453f;
+    --color-placeholder: #9c958b;
+    --color-avatar: #2e2a26;
+    --color-attention: #2a251e;
+    --color-online: #4cc27f;
+    --color-danger: #f2b8b5;
+  }
+}
+
+html {
+  font-size: 17px;
+}
+/* iOS: 1rem follows the user's Dynamic Type body size (default 17px). */
+@supports (font: -apple-system-body) {
+  html {
+    font: -apple-system-body;
+    font-family: var(--font-sans);
+  }
 }
 
 /*
@@ -57,6 +115,7 @@ body,
   height: 100%;
 }
 body {
+  @apply bg-bg text-ink;
   overflow: hidden;
   overscroll-behavior: none;
 }
@@ -68,4 +127,72 @@ body {
 .app-shell {
   height: 100vh;
   height: 100dvh;
+}
+
+/*
+  A Screen's top scroll edge (ui/Screen.tsx, ui/TopBar.tsx) shows only once something has scrolled
+  under the bar: at rest it would blur the first row, which iOS 26 never does.
+*/
+[data-scroll-edge] {
+  transition: opacity 0.2s ease-out;
+}
+[data-scroll-top] [data-scroll-edge="top"] {
+  opacity: 0;
+}
+
+/*
+  Page transitions (spec 5.3). NavProvider sets data-nav-dir on <html> for each view transition:
+  "push" slides the new page in from the right, "back" slides the old one out to the right. The
+  root (tab roots, tab bar) does not animate; a tab switch has no transition at all (a cut).
+  The curve eases out without overshoot (spec 10.4: nothing bouncy).
+*/
+.nav-page {
+  view-transition-name: nav-page;
+}
+:root[data-nav-dir]::view-transition-old(root),
+:root[data-nav-dir]::view-transition-new(root) {
+  animation: none;
+}
+/* A covered tab root is hidden (AppShell): on push its old picture stays on top of the new,
+   empty one, so the list is still there while the page slides over it. */
+:root[data-nav-dir="push"]::view-transition-old(root) {
+  z-index: 1;
+}
+/* Pages slide inside the app's column, not across the whole window. */
+:root[data-nav-dir]::view-transition-group(nav-page) {
+  overflow: clip;
+  animation-duration: 0.34s;
+}
+:root[data-nav-dir]::view-transition-old(nav-page),
+:root[data-nav-dir]::view-transition-new(nav-page) {
+  /* Pages are opaque: no cross-fade blend where the two overlap. */
+  mix-blend-mode: normal;
+  animation: none;
+}
+:root[data-nav-dir="push"]::view-transition-new(nav-page) {
+  animation: nav-slide-in 0.34s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+:root[data-nav-dir="back"]::view-transition-old(nav-page) {
+  z-index: 1;
+  animation: nav-slide-out 0.34s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes nav-slide-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes nav-slide-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-scroll-edge] {
+    transition: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }

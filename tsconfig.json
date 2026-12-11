@@ -13,5 +13,6 @@
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "vite/client"],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src", "test", "*.ts"]
+  "include": ["src", "test", "*.ts"],
+  "exclude": ["src/client", "src/components", "test/client"]
 }

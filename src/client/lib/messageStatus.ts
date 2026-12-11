@@ -37,3 +37,15 @@ export function messageStatus(m: Pick<LocalMessage, 'status' | 'seq' | 'deletedA
   if (m.seq <= peer.lastDeliveredSeq) return 'delivered';
   return 'sent';
 }
+
+/** Id of my latest message that is not unsent: the only one that shows a status line. */
+export function lastStatusId(
+  messages: Pick<LocalMessage, 'id' | 'senderId' | 'deletedAt'>[],
+  meId: string,
+): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.senderId === meId && m.deletedAt === null) return m.id;
+  }
+  return null;
+}

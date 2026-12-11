@@ -89,6 +89,8 @@ export const api = {
   removeFriend: (userId: string) => del<unknown>(`/friends/${enc(userId)}`),
 
   rooms: () => get<RoomSummary[]>('/rooms'),
+  /** My notifications for one room (spec 6.4). 204 No Content: resolves with nothing. */
+  setRoomNotify: (roomId: string, notify: RoomSummary['notify']) => patch<null>(`/rooms/${enc(roomId)}/notify`, { notify }),
   history: (roomId: string, q: HistoryQuery = {}) => {
     const p = new URLSearchParams();
     for (const k of ['before', 'around', 'limit'] as const) if (q[k] !== undefined) p.set(k, String(q[k]));

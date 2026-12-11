@@ -110,3 +110,11 @@ export async function collect(s: TestSocket): Promise<{ reply: ServerMsg; events
   if (!reply || !events) throw new Error('missing reply or events');
   return { reply, events };
 }
+
+/** Next frame that is not an activity ping, for tests that predate the activity log. */
+export async function nextNoActivity(s: TestSocket): Promise<ServerMsg> {
+  for (;;) {
+    const m = await s.next();
+    if (m.t !== 'activity.changed' && m.t !== 'activity.seen') return m;
+  }
+}

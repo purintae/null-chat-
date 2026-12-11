@@ -1,0 +1,124 @@
+import { parsePath, TAB_PATH, toPath, type Route, type Tab } from './routes';
+
+/**
+ * Tab + stack model (spec 5.3). Pure: no DOM access; NavProvider mirrors it into history.
+ *
+ * History always looks like  '/'  [ '/<tab>' when tab ≠ chats ]  ...stack paths
+ * so the chats tab is the base entry: back on another tab's root lands on chats, and back on
+ * chats leaves the app (the browser or OS does that, not us).
+ */
+export interface NavState {
+  tab: Tab;
+  /** Pages stacked on the tab, bottom first. Never holds a tab route (the tab root is implied). */
+  stack: Route[];
+}
+
+type PageName = Exclude<Route['name'], 'tab'>;
+
+/** The tab a page opens on when it is the first screen (a deep link or a reload). */
+const HOME_TAB: Record<PageName, Tab> = {
+  room: 'chats',
+  newChat: 'chats',
+  friend: 'friends',
+  addFriend: 'friends',
+  more: 'more',
+  install: 'more',
+  addLink: 'chats',
+  signin: 'chats',
+  signinWait: 'chats',
+};
+
+/** Initial state for a URL, plus the history paths to seed so back walks down to the chats base. */
+export function fromRoute(r: Route): { state: NavState; seed: string[] } {
+  const state: NavState =
+    r.name === 'tab'
+      ? { tab: r.tab, stack: [] }
+      : { tab: HOME_TAB[r.name], stack: r.name === 'signinWait' ? [{ name: 'signin' }, r] : [r] };
+  const seed = ['/', ...(state.tab === 'chats' ? [] : [TAB_PATH[state.tab]]), ...state.stack.map(toPath)];
+  return { state, seed };
+}
+
+/** Position of the state's top entry in our slice of history (the chats base is 0). */
+export function historyIndex(s: NavState): number {
+  return (s.tab === 'chats' ? 0 : 1) + s.stack.length;
+}
+
+/**
+ * Opens a page on the current tab. A tab route is a tab switch, never a stacked page, and the
+ * screen already on top is not stacked again (a double tap returns s).
+ */
+export function push(s: NavState, r: Route): NavState {
+  if (r.name === 'tab') return switchTab(s, r.tab);
+  if (toPath(r) === toPath(top(s))) return s;
+  return { tab: s.tab, stack: [...s.stack, r] };
+}
+
+/**
+ * Swaps the top page for r. On a tab root there is nothing to swap, so it opens like push.
+ * A tab route swaps a lone page over the chats root for that tab's root: both sit one entry above
+ * the chats base, so a deep link such as /add/:username can become /friends in place. Any other
+ * tab route is a tab switch, which a stack refuses (s is returned).
+ */
+export function replace(s: NavState, r: Route): NavState {
+  if (r.name === 'tab') {
+    if (s.tab === 'chats' && s.stack.length === 1 && r.tab !== 'chats') return { tab: r.tab, stack: [] };
+    return push(s, r);
+  }
+  if (!s.stack.length) return push(s, r);
+  return { tab: s.tab, stack: [...s.stack.slice(0, -1), r] };
+}
+
+export function pop(s: NavState): NavState {
+  return s.stack.length ? { tab: s.tab, stack: s.stack.slice(0, -1) } : s;
+}
+
+/** Tabs switch only from a tab root (the tab bar is hidden over a stack): otherwise s is returned. */
+export function switchTab(s: NavState, tab: Tab): NavState {
+  return s.stack.length || s.tab === tab ? s : { tab, stack: [] };
+}
+
+/** Closes the top page; on another tab's root goes to chats; on the chats root the app exits. */
+export function back(s: NavState): { state: NavState; exit: boolean } {
+  if (s.stack.length) return { state: pop(s), exit: false };
+  if (s.tab !== 'chats') return { state: { tab: 'chats', stack: [] }, exit: false };
+  return { state: s, exit: true };
+}
+
+/**
+ * How a change should animate (spec 5.3): a page slides in on 'push' (a deeper stack, or a page
+ * swapped for another) and out on 'back'. A tab switch, or a change between tab roots, cuts (null).
+ */
+export type NavDir = 'push' | 'back';
+export function navDirection(from: NavState, to: NavState): NavDir | null {
+  if (from.tab !== to.tab || (!from.stack.length && !to.stack.length)) return null;
+  return to.stack.length < from.stack.length ? 'back' : 'push';
+}
+
+export function top(s: NavState): Route {
+  return s.stack.at(-1) ?? { name: 'tab', tab: s.tab };
+}
+
+/**
+ * How a tab switch moves history. Chats is always the base entry: leaving it pushes, moving
+ * between other tabs replaces, and returning to it goes back. A same-tab "switch" changes
+ * nothing; 'replace' is returned for it (harmless), though NavProvider skips it.
+ */
+export function historyOp(from: Tab, to: Tab): 'push' | 'replace' | 'back' {
+  if (from === to) return 'replace';
+  if (from === 'chats') return 'push';
+  if (to === 'chats') return 'back';
+  return 'replace';
+}
+
+/**
+ * State after a popstate. `idx` is the history index NavProvider stored on the entry now shown
+ * (null for entries it did not write). One step back is the pop/back of the current state, as
+ * long as that lands on the URL now shown; anything else (forward, a jump, a foreign entry)
+ * is rebuilt from the URL.
+ */
+export function afterPop(cur: NavState, idx: number | null, pathname: string): NavState {
+  const shown = parsePath(pathname);
+  const b = back(cur);
+  if (idx === historyIndex(cur) - 1 && !b.exit && toPath(top(b.state)) === toPath(shown)) return b.state;
+  return fromRoute(shown).state;
+}

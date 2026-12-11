@@ -1,3 +1,4 @@
+import type { ActivityAddInput, ActivityKind, ActivityResolution } from '../../shared/activity';
 import type { ServerMsg } from '../../shared/protocol';
 import type { Peer } from '../../shared/types';
 import type { Env } from '../env';
@@ -28,6 +29,37 @@ const hubStub = (env: Env, userId: string) => env.USER_HUB.get(env.USER_HUB.idFr
 /** Best-effort fan-out: D1 has already committed, so a hub failure must not fail the request. */
 export async function notify(env: Env, userIds: string[], msg: ServerMsg): Promise<void> {
   await Promise.allSettled(userIds.map((id) => hubStub(env, id).deliver(msg)));
+}
+
+/** Adds an activity row at a user's hub. Never throws: the action it logs already succeeded. */
+export async function logActivity(env: Env, userId: string, input: ActivityAddInput): Promise<void> {
+  try {
+    await hubStub(env, userId).activityAdd(input);
+  } catch {
+    // best effort
+  }
+}
+
+export async function resolveActivity(
+  env: Env,
+  userId: string,
+  kind: ActivityKind,
+  refId: string,
+  resolution: ActivityResolution,
+): Promise<void> {
+  try {
+    await hubStub(env, userId).activityResolve(kind, refId, resolution);
+  } catch {
+    // best effort
+  }
+}
+
+/** `accepter` took `requester`'s pending request: close their row, tell the requester. */
+async function logAccepted(env: Env, accepter: string, requester: string): Promise<void> {
+  await Promise.all([
+    resolveActivity(env, accepter, 'friend.request', requester, 'accepted'),
+    logActivity(env, requester, { kind: 'friend.accepted', actorUserId: accepter, refId: accepter }),
+  ]);
 }
 
 async function getRel(env: Env, me: string, other: string): Promise<Rel | null> {
@@ -139,10 +171,16 @@ export async function sendRequest(env: Env, me: string, username: string): Promi
     )
       .bind(a, b, me, now, now)
       .run();
-    if (res.meta.changes > 0) await notify(env, [me, target], { t: 'friends.changed' });
+    if (res.meta.changes > 0) {
+      await notify(env, [me, target], { t: 'friends.changed' });
+      await logActivity(env, target, { kind: 'friend.request', actorUserId: me, refId: me });
+    }
     return;
   }
-  if (rel.status === 'pending' && rel.requested_by === target) await makeFriends(env, me, target);
+  // Both asked each other: that is an accept of the other side's request.
+  if (rel.status === 'pending' && rel.requested_by === target && (await makeFriends(env, me, target))) {
+    await logAccepted(env, me, target);
+  }
 }
 
 export async function acceptRequest(env: Env, me: string, other: string): Promise<boolean> {
@@ -151,7 +189,10 @@ export async function acceptRequest(env: Env, me: string, other: string): Promis
   const ok =
     (rel.status === 'pending' && rel.requested_by === other) || rel.status === 'friends';
   if (!ok) return false;
-  return makeFriends(env, me, other);
+  const wasPending = rel.status === 'pending';
+  const done = await makeFriends(env, me, other);
+  if (done && wasPending) await logAccepted(env, me, other);
+  return done;
 }
 
 export async function declineRequest(env: Env, me: string, other: string): Promise<boolean> {
@@ -165,6 +206,7 @@ export async function declineRequest(env: Env, me: string, other: string): Promi
   if (res.meta.changes === 0) return false;
   // Spec 7.1: the requester is not told; only the decliner's lists change.
   await notify(env, [me], { t: 'friends.changed' });
+  await resolveActivity(env, me, 'friend.request', other, 'declined');
   return true;
 }
 
@@ -191,6 +233,7 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
     .run();
   // The blocked user is not told; they see the room closed on their next refresh.
   await notify(env, [me], { t: 'friends.changed' });
+  await resolveActivity(env, me, 'friend.request', other, 'blocked');
   return true;
 }
 

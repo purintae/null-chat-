@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { checkOrigin } from './auth/origin';
 import type { AppEnv } from './env';
+import { activityRoutes } from './http/activity';
 import { adminRoutes } from './http/admin';
 import { authRoutes } from './http/auth';
 import { friendRoutes } from './http/friends';
@@ -23,5 +24,6 @@ app.route('/', sessionRoutes);
 app.route('/', adminRoutes);
 app.route('/', friendRoutes);
 app.route('/', roomRoutes);
+app.route('/', activityRoutes);
 
 export default app;

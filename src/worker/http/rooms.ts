@@ -3,7 +3,7 @@ import type { RoomSummary } from '../../shared/protocol';
 import type { Peer } from '../../shared/types';
 import { requireSession } from '../auth/session';
 import type { AppEnv, Env } from '../env';
-import { healRoom } from '../friends/service';
+import { healRoom, notify } from '../friends/service';
 
 export const roomRoutes = new Hono<AppEnv>();
 
@@ -31,10 +31,18 @@ async function buildPeer(env: Env, peerId: string, roomId: string, showOnline: b
 roomRoutes.get('/rooms', async (c) => {
   const me = c.get('user').id;
   const { results } = await c.env.DB.prepare(
-    `SELECT r.id, r.kind FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ?`,
+    `SELECT r.id, r.kind, m.notify FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ?`,
   )
     .bind(me)
-    .all<{ id: string; kind: RoomSummary['kind'] }>();
+    .all<{ id: string; kind: RoomSummary['kind']; notify: string }>();
+  // One query for every peer I blocked; never selects blocks placed by the other side.
+  const { results: blocked } = await c.env.DB.prepare(
+    `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS peer
+     FROM relationships WHERE status = 'blocked' AND blocked_by = ?1 AND (user_a = ?1 OR user_b = ?1)`,
+  )
+    .bind(me)
+    .all<{ peer: string }>();
+  const blockedByMe = new Set(blocked.map((b) => b.peer));
 
   const settled = await Promise.all(
     results.map(async (r): Promise<RoomSummary | null> => {
@@ -60,6 +68,8 @@ roomRoutes.get('/rooms', async (c) => {
           lastMessage: s.lastMessage,
           unread: s.unread,
           canSend,
+          notify: r.notify === 'none' ? 'none' : 'all',
+          blockedByMe: r.kind === 'direct' && !!other && blockedByMe.has(other.userId),
           members: s.members,
         };
       } catch {
@@ -70,6 +80,24 @@ roomRoutes.get('/rooms', async (c) => {
   const rooms = settled.filter((r): r is RoomSummary => r !== null);
   rooms.sort((x, y) => (y.lastMessage?.createdAt ?? -1) - (x.lastMessage?.createdAt ?? -1));
   return c.json(rooms);
+});
+
+roomRoutes.patch('/rooms/:id/notify', async (c) => {
+  const me = c.get('user').id;
+  const roomId = c.req.param('id');
+  let value: unknown;
+  try {
+    value = ((await c.req.json()) as { notify?: unknown } | null)?.notify;
+  } catch {
+    return c.json({ error: 'invalid_body' }, 400);
+  }
+  if (value !== 'all' && value !== 'none') return c.json({ error: 'invalid_body' }, 400);
+  const res = await c.env.DB.prepare('UPDATE room_members SET notify = ? WHERE room_id = ? AND user_id = ?')
+    .bind(value, roomId, me)
+    .run();
+  if (res.meta.changes === 0) return c.json({ error: 'not_found' }, 404);
+  await notify(c.env, [me], { t: 'rooms.changed' });
+  return c.body(null, 204);
 });
 
 /** A non-negative integer query value, `undefined` when absent, `null` when malformed. */

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { RoomSummary } from '../../src/shared/protocol';
 import { FRIEND_REQUEST_PER_USER } from '../../src/shared/limits';
 import { makeFriends } from '../../src/worker/friends/service';
-import { del, get, openSocket, post, signup } from './helpers';
+import { del, get, nextNoActivity, openSocket, post, signup } from './helpers';
 
 interface Peer {
   userId: string;
@@ -198,13 +198,13 @@ describe('friends', () => {
     const sa = await openSocket(a.cookie);
     const sb = await openSocket(b.cookie);
     await request(a, b);
-    expect(await sa.next()).toEqual({ t: 'friends.changed' });
-    expect(await sb.next()).toEqual({ t: 'friends.changed' });
+    expect(await nextNoActivity(sa)).toEqual({ t: 'friends.changed' });
+    expect(await nextNoActivity(sb)).toEqual({ t: 'friends.changed' });
     await accept(b, a);
     const seen = new Set<string>();
     for (const s of [sa, sb]) {
-      seen.add((await s.next()).t);
-      seen.add((await s.next()).t);
+      seen.add((await nextNoActivity(s)).t);
+      seen.add((await nextNoActivity(s)).t);
     }
     expect(seen).toEqual(new Set(['friends.changed', 'rooms.changed']));
     expect((await lists(a)).friends[0]?.online).toBe(true);

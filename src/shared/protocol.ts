@@ -54,7 +54,9 @@ export type ServerMsg =
   | { t: 'online'; userId: string; online: boolean }
   | { t: 'login.request'; requestId: string; deviceLabel: string; expiresAt: number }
   | { t: 'rooms.changed' }
-  | { t: 'friends.changed' };
+  | { t: 'friends.changed' }
+  | { t: 'activity.changed' }
+  | { t: 'activity.seen'; seenAt: number };
 
 /** WebSocket close codes used by the server. */
 export const CLOSE_POLICY = 1008;
@@ -69,5 +71,9 @@ export interface RoomSummary {
   lastMessage: Message | null;
   unread: number;
   canSend: boolean;
+  /** My own notification setting for this room. */
+  notify: 'all' | 'none';
+  /** True only when I blocked the peer; never reveals that the other side blocked me. */
+  blockedByMe: boolean;
   members: { userId: string; lastReadSeq: number; lastDeliveredSeq: number; canSend: boolean }[];
 }
