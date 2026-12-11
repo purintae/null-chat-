@@ -35,6 +35,15 @@ const ACTIVITY_KEEP = 200;
 /** Kinds that get resolved, so an unresolved duplicate means "already shown". */
 const DEDUPED_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'login.request']);
 
+/**
+ * SQL for "this row is shown", given a JSON array of the users whose request to me is still open
+ * (`?n`; NULL shows every row). An unresolved `friend.request` from anyone else is hidden: the
+ * requester blocked me, or their account is gone — a vanished request says neither (plan 1).
+ */
+const shownRow = (n: number) =>
+  `(?${n} IS NULL OR NOT (kind = 'friend.request' AND resolution IS NULL AND
+     (actor_user_id IS NULL OR actor_user_id NOT IN (SELECT value FROM json_each(?${n})))))`;
+
 interface RawActivity extends Record<string, SqlStorageValue> {
   id: string;
   kind: string;
@@ -221,25 +230,34 @@ export class UserHub extends DurableObject<Env> {
     return true;
   }
 
-  /** Newest first. `before` is a createdAt cursor (exclusive). */
+  /**
+   * Newest first. `before` is a createdAt cursor (exclusive). With `openRequesters` (the users whose
+   * request to me D1 still holds as pending), unresolved requests from anyone else are left out of
+   * the page and of `unseen` alike, so pages stay full and the cursor and the count stay right.
+   */
   async activityPage(
     before: number | null,
     limit: number,
     beforeId: string | null = null,
+    openRequesters: readonly string[] | null = null,
   ): Promise<{ rows: ActivityRow[]; seenAt: number; unseen: number; hasMore: boolean }> {
     const sql = this.ctx.storage.sql;
     const seenAt = this.ctx.storage.kv.get<number>(ACTIVITY_SEEN) ?? 0;
+    const open = openRequesters === null ? null : JSON.stringify(openRequesters);
     const raw = sql
       .exec<RawActivity>(
         `SELECT * FROM activity
-          WHERE created_at < ?1 OR (?3 IS NOT NULL AND created_at = ?1 AND id < ?3)
+          WHERE (created_at < ?1 OR (?3 IS NOT NULL AND created_at = ?1 AND id < ?3)) AND ${shownRow(4)}
           ORDER BY created_at DESC, id DESC LIMIT ?2`,
         before ?? Number.MAX_SAFE_INTEGER,
         limit + 1,
         beforeId,
+        open,
       )
       .toArray();
-    const unseen = sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM activity WHERE created_at > ?', seenAt).one().n;
+    const unseen = sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM activity WHERE created_at > ?1 AND ${shownRow(2)}`, seenAt, open)
+      .one().n;
     return {
       rows: raw.slice(0, limit).map(toActivityRow),
       seenAt,

@@ -5,9 +5,12 @@
   "compatibility_date": "2026-12-11",
   "compatibility_flags": ["nodejs_compat"],
   "vars": { "ENVIRONMENT": "dev" },
+  // Inherited by env.production. /assets/* runs the worker first so a missing chunk is a 404
+  // (src/worker/assets.ts) instead of the SPA fallback's index.html with 200.
   "assets": {
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/assets/*"]
   },
   "d1_databases": [
     {

@@ -165,23 +165,30 @@ loginRoutes.post('/login/request', async (c) => {
     .run();
 
   if (row) {
-    try {
-      await c.env.USER_HUB.get(c.env.USER_HUB.idFromName(row.id)).deliver({
-        t: 'login.request',
-        requestId,
-        deviceLabel: label,
-        expiresAt,
-      });
-    } catch {
-      // Offline or failing hub must not change the response shape.
-    }
-    await logActivity(c.env, row.id, {
-      kind: 'login.request',
-      actorUserId: null,
-      refId: requestId,
-      data: { deviceLabel: label, expiresAt },
-      createdAt: now,
-    });
+    const userId = row.id;
+    // After the response: an existing username must answer in the same time as an unknown one
+    // (no username-existence oracle), so the hub calls never sit in front of it.
+    c.executionCtx.waitUntil(
+      (async () => {
+        try {
+          await c.env.USER_HUB.get(c.env.USER_HUB.idFromName(userId)).deliver({
+            t: 'login.request',
+            requestId,
+            deviceLabel: label,
+            expiresAt,
+          });
+        } catch {
+          // Offline or failing hub must not change the response shape.
+        }
+        await logActivity(c.env, userId, {
+          kind: 'login.request',
+          actorUserId: null,
+          refId: requestId,
+          data: { deviceLabel: label, expiresAt },
+          createdAt: now,
+        });
+      })(),
+    );
   }
   return c.json({ requestId, pollSecret, expiresAt }, 202);
 });

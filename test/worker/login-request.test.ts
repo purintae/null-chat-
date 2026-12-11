@@ -1,5 +1,5 @@
 import { env, SELF } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ORIGIN, openSocket, post, signup, type Me } from './helpers';
 
 interface Created {
@@ -135,5 +135,42 @@ describe('login by approval from another device', () => {
     for (let i = 0; i < 3; i++) await request(a.user.username);
     const res = await post('/api/login/request', { username: a.user.username });
     expect(res.status).toBe(429);
+  });
+});
+
+describe('login request timing', () => {
+  it('answers without waiting on the hub, as for an unknown username', async () => {
+    const a = await signup('Alice');
+    const ns = env.USER_HUB;
+    const realGet = ns.get.bind(ns);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = 0;
+    const spy = vi.spyOn(ns, 'get').mockImplementation(((id: DurableObjectId) => {
+      const stub = realGet(id);
+      return new Proxy(stub, {
+        get(target, prop) {
+          if (prop === 'deliver' || prop === 'activityAdd') {
+            return async (...args: unknown[]) => {
+              held++;
+              await gate;
+              return (target as unknown as Record<string, (...a: unknown[]) => unknown>)[prop as string]!(...args);
+            };
+          }
+          const v = Reflect.get(target, prop);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    }) as typeof ns.get);
+    try {
+      const timeout = new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 1500));
+      const res = await Promise.race([post('/api/login/request', { username: a.user.username }), timeout]);
+      expect(res).not.toBe('timeout');
+      expect((res as Response).status).toBe(202);
+      expect(held).toBeGreaterThan(0);
+    } finally {
+      release();
+      spy.mockRestore();
+    }
   });
 });

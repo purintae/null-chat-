@@ -47,19 +47,35 @@ async function loadActors(env: AppEnv['Bindings'], me: string, ids: string[]): P
   return out;
 }
 
-/** Requests that arrived before the log existed: one hub call; the hub skips what it already holds. */
-async function backfillRequests(env: AppEnv['Bindings'], me: string): Promise<void> {
+interface OpenRequest {
+  requested_by: string;
+  created_at: number;
+  declined_at: number | null;
+}
+
+/**
+ * Requests to me that D1 still holds as pending, from accounts that exist. Only these may show as
+ * open in the list: a requester who blocked me since (the row became a block) or whose account is
+ * gone (the row went with it) leaves no open request behind, so neither can be told apart.
+ */
+async function openRequests(env: AppEnv['Bindings'], me: string): Promise<OpenRequest[]> {
   const { results } = await env.DB.prepare(
-    `SELECT requested_by, created_at FROM relationships
-      WHERE (user_a = ?1 OR user_b = ?1) AND status = 'pending'
-        AND requested_by IS NOT NULL AND requested_by != ?1 AND declined_at IS NULL`,
+    `SELECT r.requested_by, r.created_at, r.declined_at FROM relationships r
+       JOIN users u ON u.id = r.requested_by
+      WHERE (r.user_a = ?1 OR r.user_b = ?1) AND r.status = 'pending' AND r.requested_by != ?1`,
   )
     .bind(me)
-    .all<{ requested_by: string; created_at: number }>();
-  if (results.length === 0) return;
+    .all<OpenRequest>();
+  return results;
+}
+
+/** Requests that arrived before the log existed: one hub call; the hub skips what it already holds. */
+async function backfillRequests(env: AppEnv['Bindings'], me: string, open: OpenRequest[]): Promise<void> {
+  const waiting = open.filter((r) => r.declined_at === null);
+  if (waiting.length === 0) return;
   try {
     await hubOf({ env }, me).activityBackfill(
-      results.map((r) => ({ requesterId: r.requested_by, createdAt: r.created_at })),
+      waiting.map((r) => ({ requesterId: r.requested_by, createdAt: r.created_at })),
     );
   } catch {
     // the list still loads without the backfill
@@ -79,10 +95,13 @@ activityRoutes.get('/activity', async (c) => {
   }
   const beforeId = rawBeforeId ?? null;
 
+  const open = await openRequests(c.env, me);
   // Only the first page can hold requests the log has not seen yet.
-  if (before === null) await backfillRequests(c.env, me);
+  if (before === null) await backfillRequests(c.env, me, open);
 
-  const page = await hubOf(c, me).activityPage(before, limit, beforeId);
+  // The hub leaves out open requests D1 no longer holds (in the page and in `unseen`), so a page is
+  // never short and the client's cursor (its last item) stays right.
+  const page = await hubOf(c, me).activityPage(before, limit, beforeId, [...new Set(open.map((r) => r.requested_by))]);
   const actors = await loadActors(
     c.env,
     me,
