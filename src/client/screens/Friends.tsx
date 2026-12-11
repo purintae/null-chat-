@@ -3,6 +3,7 @@ import { Copy } from 'lucide-react';
 import { isUsernameFormat, usernameFromInput } from '@/shared/names';
 import type { Peer } from '@/shared/types';
 import { api, ApiError, type FriendLists } from '../api';
+import { FriendActions } from '../components/FriendActions';
 import { apiErrorText } from '../copy';
 import { copyText } from '../lib/clipboard';
 import { useRooms } from '../rooms';
@@ -168,7 +169,19 @@ export function Friends({ onOpenRoom, addedNotice }: Props) {
             {lists.friends.length === 0 ? (
               <p className="py-2 text-sm text-neutral-500">ยังไม่มีเพื่อน</p>
             ) : (
-              <ul>{lists.friends.map((p) => person(p, null, p.roomId ? () => onOpenRoom(p.roomId!) : undefined))}</ul>
+              <ul>
+                {lists.friends.map((p) =>
+                  person(
+                    p,
+                    <FriendActions
+                      peer={p}
+                      onRemove={() => run(() => api.removeFriend(p.userId))}
+                      onBlock={() => run(() => api.blockUser(p.userId))}
+                    />,
+                    p.roomId ? () => onOpenRoom(p.roomId!) : undefined,
+                  ),
+                )}
+              </ul>
             )}
           </section>
 
