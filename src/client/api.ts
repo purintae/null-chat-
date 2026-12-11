@@ -50,6 +50,12 @@ export interface FriendLists {
   blocked: Peer[];
 }
 export type LoginPoll = { status: 'pending' | 'denied' | 'expired' | 'approved' };
+export interface AdminUser {
+  id: string;
+  username: string;
+  profileName: string;
+  disabledAt: number | null;
+}
 export interface HistoryQuery {
   before?: number;
   around?: number;
@@ -90,6 +96,8 @@ export const api = {
   },
 
   adminLoginCode: (username: string) => post<{ code: string; expiresAt: number }>('/admin/login-codes', { username }),
+  adminLookup: (username: string) =>
+    get<AdminUser>(`/admin/users/by-username/${enc(username)}`),
   adminDisableUser: (id: string) => post<unknown>(`/admin/users/${enc(id)}/disable`),
   adminDeleteUser: (id: string) => del<unknown>(`/admin/users/${enc(id)}`),
 };

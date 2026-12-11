@@ -139,16 +139,43 @@ function Waiting({
   onSignedIn(me: Me): void;
   onCancel(): void;
 }) {
-  const [outcome, setOutcome] = useState<'waiting' | 'denied' | 'expired'>('waiting');
+  const [outcome, setOutcome] = useState<'waiting' | 'denied' | 'expired' | 'me_error'>('waiting');
   const [code, setCode] = useState('');
   const [codeBusy, setCodeBusy] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
   const onSignedInRef = useRef(onSignedIn);
   onSignedInRef.current = onSignedIn;
 
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  /** After approval: read `me()`, retrying a few times; then show an error with a retry button. */
+  async function finishSignIn() {
+    setOutcome('waiting');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const { user } = await api.me();
+        if (aliveRef.current) onSignedInRef.current(user);
+        return;
+      } catch {
+        if (!aliveRef.current) return;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    if (aliveRef.current) setOutcome('me_error');
+  }
+  const finishRef = useRef(finishSignIn);
+  finishRef.current = finishSignIn;
+
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const finishSignInStable = () => finishRef.current();
 
     async function tick() {
       if (cancelled) return;
@@ -160,9 +187,9 @@ function Waiting({
         const { status } = await api.pollLogin(request.requestId, request.pollSecret);
         if (cancelled) return;
         if (status === 'approved') {
-          // The poll response set the session cookie.
-          const { user } = await api.me();
-          if (!cancelled) onSignedInRef.current(user);
+          // The poll response set the session cookie and consumed the request:
+          // never poll again, only retry `me()`.
+          await finishSignInStable();
           return;
         }
         if (status === 'denied' || status === 'expired') {
@@ -209,12 +236,19 @@ function Waiting({
       ? 'รอเครื่องเดิมอนุญาต…'
       : outcome === 'denied'
         ? 'เครื่องเดิมปฏิเสธคำขอ'
-        : 'คำขอหมดเวลา ลองขออนุญาตใหม่';
+        : outcome === 'me_error'
+          ? 'อนุญาตแล้ว แต่เข้าสู่ระบบไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง'
+          : 'คำขอหมดเวลา ลองขออนุญาตใหม่';
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-4 p-6">
       <h1 className="text-xl font-semibold">{username}</h1>
       <p role="status">{message}</p>
+      {outcome === 'me_error' && (
+        <button type="button" onClick={() => void finishSignIn()} className={primaryCls}>
+          ลองอีกครั้ง
+        </button>
+      )}
       <form onSubmit={submitCode} className="flex flex-col gap-3">
         <label htmlFor="admin-code" className="text-sm font-medium">
           โค้ดจาก admin

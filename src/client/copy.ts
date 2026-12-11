@@ -28,3 +28,6 @@ export function parseAddPath(pathname: string): string | null {
     return null;
   }
 }
+
+/** Shown once after the first received message, and in Settings, while there is no password. */
+export const NUDGE_TEXT = 'ตั้งรหัสผ่านไว้ แชทนี้จะได้ไม่หายถ้าเปลี่ยนเครื่อง';

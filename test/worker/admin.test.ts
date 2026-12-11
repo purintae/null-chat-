@@ -1,6 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { ORIGIN, openSocket, post, signup, type Me } from './helpers';
+import { ORIGIN, get, openSocket, post, signup, type Me } from './helpers';
 
 async function makeAdmin(userId: string): Promise<void> {
   await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(userId).run();
@@ -84,5 +84,39 @@ describe('admin disable', () => {
     const u = await signup('Plain');
     const other = await signup('Other');
     expect((await post(`/api/admin/users/${other.user.id}/disable`, {}, u.cookie)).status).toBe(403);
+  });
+});
+
+describe('admin lookup by username', () => {
+  it('returns id, username, profileName and disabledAt (200)', async () => {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    const target = await signup('Target');
+    const res = await get(`/api/admin/users/by-username/${target.user.username.toUpperCase()}`, admin.cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      id: target.user.id,
+      username: target.user.username,
+      profileName: 'Target',
+      disabledAt: null,
+    });
+    await post(`/api/admin/users/${target.user.id}/disable`, {}, admin.cookie);
+    const after = (await (await get(`/api/admin/users/by-username/${target.user.username}`, admin.cookie)).json()) as {
+      disabledAt: number | null;
+    };
+    expect(after.disabledAt).toEqual(expect.any(Number));
+  });
+
+  it('non-admin is 403, signed-out is 401', async () => {
+    const u = await signup('Plain');
+    const other = await signup('Other');
+    expect((await get(`/api/admin/users/by-username/${other.user.username}`, u.cookie)).status).toBe(403);
+    expect((await get(`/api/admin/users/by-username/${other.user.username}`)).status).toBe(401);
+  });
+
+  it('unknown username is 404', async () => {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    expect((await get('/api/admin/users/by-username/nobody22', admin.cookie)).status).toBe(404);
   });
 });

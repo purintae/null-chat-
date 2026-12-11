@@ -51,6 +51,21 @@ adminRoutes.post('/admin/login-codes', requireSession, requireAdmin, async (c) =
   return c.json({ code, expiresAt });
 });
 
+adminRoutes.get('/admin/users/by-username/:username', requireSession, requireAdmin, async (c) => {
+  const row = await c.env.DB.prepare(
+    'SELECT id, username, profile_name, disabled_at FROM users WHERE username = ?',
+  )
+    .bind(normalizeUsername(c.req.param('username')))
+    .first<{ id: string; username: string; profile_name: string; disabled_at: number | null }>();
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  return c.json({
+    id: row.id,
+    username: row.username,
+    profileName: row.profile_name,
+    disabledAt: row.disabled_at,
+  });
+});
+
 adminRoutes.post('/admin/users/:id/disable', requireSession, requireAdmin, async (c) => {
   const id = c.req.param('id');
   if (id === c.get('user').id) return c.json({ error: 'cannot_disable_self' }, 400);
