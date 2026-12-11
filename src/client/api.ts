@@ -1,0 +1,95 @@
+import type { Message, RoomSummary } from '@/shared/protocol';
+import type { Me, Peer } from '@/shared/types';
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public error?: string,
+  ) {
+    super(error ?? `http_${status}`);
+    this.name = 'ApiError';
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    credentials: 'same-origin',
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* empty body */
+  }
+  if (!res.ok) {
+    const err = data && typeof data === 'object' ? (data as { error?: unknown }).error : undefined;
+    throw new ApiError(res.status, typeof err === 'string' ? err : undefined);
+  }
+  return data as T;
+}
+
+const get = <T>(p: string) => call<T>('GET', p);
+const post = <T>(p: string, b?: unknown) => call<T>('POST', p, b ?? {});
+const patch = <T>(p: string, b: unknown) => call<T>('PATCH', p, b);
+const del = <T>(p: string) => call<T>('DELETE', p);
+const enc = encodeURIComponent;
+
+export interface SessionInfo {
+  id: string;
+  deviceLabel: string;
+  lastSeenAt: number;
+  current: boolean;
+}
+export interface FriendLists {
+  friends: Peer[];
+  incoming: Peer[];
+  outgoing: Peer[];
+  blocked: Peer[];
+}
+export type LoginPoll = { status: 'pending' | 'denied' | 'expired' | 'approved' };
+export interface HistoryQuery {
+  before?: number;
+  around?: number;
+  limit?: number;
+}
+
+export const api = {
+  signup: (profileName: string) => post<{ user: Me }>('/signup', { profileName }),
+  me: () => get<{ user: Me }>('/me'),
+  updateProfile: (profileName: string) => patch<{ user: Me }>('/me', { profileName }),
+  logout: () => post<{ ok: true }>('/logout'),
+  setPassword: (password: string, logoutOthers: boolean) => post<{ ok: true }>('/me/password', { password, logoutOthers }),
+
+  loginPassword: (username: string, password: string) => post<{ user: Me }>('/login/password', { username, password }),
+  requestLogin: (username: string) =>
+    post<{ requestId: string; pollSecret: string; expiresAt: number }>('/login/request', { username }),
+  pollLogin: (requestId: string, secret: string) =>
+    get<LoginPoll>(`/login/request/${enc(requestId)}?secret=${enc(secret)}`),
+  loginCode: (username: string, code: string) => post<{ user: Me }>('/login/code', { username, code }),
+
+  sessions: () => get<SessionInfo[]>('/sessions'),
+  revokeSession: (id: string) => del<unknown>(`/sessions/${enc(id)}`),
+
+  friends: () => get<FriendLists>('/friends'),
+  requestFriend: (username: string) => post<unknown>('/friends/requests', { username }),
+  acceptFriend: (userId: string) => post<unknown>(`/friends/${enc(userId)}/accept`),
+  declineFriend: (userId: string) => post<unknown>(`/friends/${enc(userId)}/decline`),
+  blockUser: (userId: string) => post<unknown>(`/friends/${enc(userId)}/block`),
+  unblockUser: (userId: string) => del<unknown>(`/friends/${enc(userId)}/block`),
+  removeFriend: (userId: string) => del<unknown>(`/friends/${enc(userId)}`),
+
+  rooms: () => get<RoomSummary[]>('/rooms'),
+  history: (roomId: string, q: HistoryQuery = {}) => {
+    const p = new URLSearchParams();
+    for (const k of ['before', 'around', 'limit'] as const) if (q[k] !== undefined) p.set(k, String(q[k]));
+    const qs = p.toString();
+    return get<Message[]>(`/rooms/${enc(roomId)}/messages${qs ? `?${qs}` : ''}`);
+  },
+
+  adminLoginCode: (username: string) => post<{ code: string; expiresAt: number }>('/admin/login-codes', { username }),
+  adminDisableUser: (id: string) => post<unknown>(`/admin/users/${enc(id)}/disable`),
+  adminDeleteUser: (id: string) => del<unknown>(`/admin/users/${enc(id)}`),
+};
