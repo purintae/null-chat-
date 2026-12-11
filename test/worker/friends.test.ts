@@ -214,6 +214,24 @@ describe('friends', () => {
   });
 });
 
+describe('presence is for friends only', () => {
+  it('incoming, outgoing and blocked peers are offline even while online', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const c = await signup('Carol');
+    const sockets = [await openSocket(a.cookie), await openSocket(b.cookie), await openSocket(c.cookie)];
+    await request(a, b);
+    await post(`/api/friends/${c.user.id}/block`, {}, a.cookie);
+    const la = await lists(a);
+    expect(la.outgoing.map((p) => [p.userId, p.online])).toEqual([[b.user.id, false]]);
+    expect(la.blocked.map((p) => [p.userId, p.online])).toEqual([[c.user.id, false]]);
+    expect((await lists(b)).incoming.map((p) => [p.userId, p.online])).toEqual([[a.user.id, false]]);
+    await accept(b, a);
+    expect((await lists(a)).friends.map((p) => [p.userId, p.online])).toEqual([[b.user.id, true]]);
+    for (const s of sockets) s.ws.close();
+  });
+});
+
 describe('friends hardening', () => {
   it('a blocked user cannot take over or erase the blocker\'s block', async () => {
     const a = await signup('Alice');

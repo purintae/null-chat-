@@ -11,12 +11,13 @@ roomRoutes.use('/rooms/*', requireSession);
 
 const roomStub = (env: Env, roomId: string) => env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
 
-async function buildPeer(env: Env, peerId: string, roomId: string): Promise<Peer> {
+/** `showOnline` is false unless both members may send (friends): presence is for friends only. */
+async function buildPeer(env: Env, peerId: string, roomId: string, showOnline: boolean): Promise<Peer> {
   const u = await env.DB.prepare('SELECT username, profile_name FROM users WHERE id = ?')
     .bind(peerId)
     .first<{ username: string; profile_name: string }>();
   let online = false;
-  if (u) {
+  if (u && showOnline) {
     try {
       online = await env.USER_HUB.get(env.USER_HUB.idFromName(peerId)).isOnline();
     } catch {
@@ -39,14 +40,18 @@ roomRoutes.get('/rooms', async (c) => {
       try {
         const s = await roomStub(c.env, r.id).summary(me);
         const other = s.members.find((m) => m.userId !== me);
+        const canSend = s.members.find((m) => m.userId === me)?.canSend ?? false;
         return {
           id: r.id,
           kind: r.kind,
-          peer: r.kind === 'direct' && other ? await buildPeer(c.env, other.userId, r.id) : null,
+          peer:
+            r.kind === 'direct' && other
+              ? await buildPeer(c.env, other.userId, r.id, canSend && other.canSend)
+              : null,
           lastCursor: s.lastCursor,
           lastMessage: s.lastMessage,
           unread: s.unread,
-          canSend: s.members.find((m) => m.userId === me)?.canSend ?? false,
+          canSend,
           members: s.members,
         };
       } catch {

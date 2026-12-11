@@ -99,6 +99,37 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
   await next();
 });
 
+const hub = (env: Env, userId: string) => env.USER_HUB.get(env.USER_HUB.idFromName(userId));
+
+/**
+ * Closes the sockets of sessions D1 has ALREADY revoked (never pass a live one:
+ * the hub refuses those ids for good). The revoke has committed, so a failing
+ * hub must not fail the request; one retry covers a transient RPC error.
+ */
+export async function kickSessions(env: Env, userId: string, sessionIds: string[]): Promise<void> {
+  if (sessionIds.length === 0) return;
+  await twice(() => hub(env, userId).kickSessions(sessionIds), 'kickSessions');
+}
+
+/** Same as kickSessions, for every session of a disabled or deleted account. */
+export async function kickAll(env: Env, userId: string): Promise<void> {
+  await twice(() => hub(env, userId).kickAll(), 'kickAll');
+}
+
+async function twice(fn: () => Promise<void>, label: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fn();
+      return;
+    } catch (err) {
+      if (attempt >= 2) {
+        console.error(`${label} failed`, err);
+        return;
+      }
+    }
+  }
+}
+
 /** Short device name from a User-Agent, e.g. "iPhone · Safari". */
 export function deviceLabel(req: Request): string {
   const ua = req.headers.get('User-Agent') ?? '';

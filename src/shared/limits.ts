@@ -17,6 +17,10 @@ export const PASSWORD_PER_USERNAME = { limit: 10, windowSec: 900 } as const;
 export const PASSWORD_PER_IP = { limit: 30, windowSec: 900 } as const;
 /** Minimum password length. */
 export const PASSWORD_MIN_LENGTH = 8;
+/** Longest password accepted anywhere (checked before any rate-limit write). */
+export const PASSWORD_MAX_LENGTH = 256;
+/** Longest username accepted as input, after trimming (checked before any rate-limit write). */
+export const USERNAME_INPUT_MAX = 64;
 
 /** New-device login requests per normalized username per window (known or not). */
 export const LOGIN_REQUEST_PER_USERNAME = { limit: 3, windowSec: 600 } as const;

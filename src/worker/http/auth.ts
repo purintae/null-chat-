@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { v7 as uuidv7 } from 'uuid';
-import { PASSWORD_MIN_LENGTH, SIGNUP_PER_IP } from '../../shared/limits';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, SIGNUP_PER_IP } from '../../shared/limits';
 import { validateProfileName } from '../../shared/names';
 import type { Me } from '../../shared/types';
 import { hit } from '../auth/ratelimit';
@@ -8,8 +8,11 @@ import {
   clearSessionCookie,
   createSession,
   deviceLabel,
+  kickSessions,
+  readSessionToken,
   requireSession,
   sessionCookie,
+  sha256Hex,
 } from '../auth/session';
 import { generateUsername } from '../auth/username';
 import type { AppEnv } from '../env';
@@ -85,14 +88,23 @@ authRoutes.patch('/me', requireSession, async (c) => {
   return c.json({ user: { ...user, profileName: name.value } });
 });
 
-authRoutes.post('/logout', requireSession, async (c) => {
-  const sessionId = c.get('sessionId');
-  await c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ?')
+/**
+ * Signs this device out. Not behind requireSession, so a retry after a revoke
+ * that committed but failed to kick still kicks (the token names the session).
+ */
+authRoutes.post('/logout', async (c) => {
+  c.header('Set-Cookie', clearSessionCookie(), { append: true });
+  const token = readSessionToken(c.req.raw);
+  if (!token) return c.json({ error: 'unauthorized' }, 401);
+  const sessionId = await sha256Hex(token);
+  const row = await c.env.DB.prepare('SELECT user_id FROM sessions WHERE id = ?')
+    .bind(sessionId)
+    .first<{ user_id: string }>();
+  if (!row) return c.json({ error: 'unauthorized' }, 401);
+  await c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
     .bind(Date.now(), sessionId)
     .run();
-  const hub = c.env.USER_HUB.get(c.env.USER_HUB.idFromName(c.get('user').id));
-  await hub.kickSessions([sessionId]);
-  c.header('Set-Cookie', clearSessionCookie(), { append: true });
+  await kickSessions(c.env, row.user_id, [sessionId]);
   return c.json({ ok: true });
 });
 
@@ -108,19 +120,26 @@ authRoutes.post('/me/password', requireSession, async (c) => {
     return c.json({ error: 'invalid_body' }, 400);
   }
   if (password.length < PASSWORD_MIN_LENGTH) return c.json({ error: 'too_short' }, 400);
+  if (password.length > PASSWORD_MAX_LENGTH) return c.json({ error: 'too_long' }, 400);
 
   const user = c.get('user');
   const hub = c.env.USER_HUB.get(c.env.USER_HUB.idFromName(user.id));
   const hash = await hub.hashPassword(password);
   await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?').bind(hash, user.id).run();
   if (logoutOthers) {
-    const { results } = await c.env.DB.prepare(
-      `UPDATE sessions SET revoked_at = ?
-        WHERE user_id = ? AND id != ? AND revoked_at IS NULL RETURNING id`,
+    await c.env.DB.prepare(
+      'UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL',
     )
       .bind(Date.now(), user.id, c.get('sessionId'))
+      .run();
+    // Every revoked one, not only those revoked just now, so a retry still kicks.
+    // Never a live session: one signed in meanwhile must not be refused by the hub.
+    const { results } = await c.env.DB.prepare(
+      'SELECT id FROM sessions WHERE user_id = ? AND id != ? AND revoked_at IS NOT NULL',
+    )
+      .bind(user.id, c.get('sessionId'))
       .all<{ id: string }>();
-    await hub.kickSessions(results.map((r) => r.id));
+    await kickSessions(c.env, user.id, results.map((r) => r.id));
   }
   return c.body(null, 204);
 });

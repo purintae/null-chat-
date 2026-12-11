@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { Message, RoomSummary } from '../../src/shared/protocol';
-import { get, post, signup } from './helpers';
+import { del, get, openSocket, post, signup } from './helpers';
 
 const uuid = (): string => crypto.randomUUID();
 const room = (roomId: string) => env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
@@ -88,5 +88,18 @@ describe('GET /api/rooms', () => {
       online: false,
       roomId: r,
     });
+  });
+
+  it('shows the peer online only while both may send (friends)', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const r = await befriend(a, b);
+    const sock = await openSocket(b.cookie);
+    const peerOnline = async () =>
+      ((await (await get('/api/rooms', a.cookie)).json()) as RoomSummary[]).find((x) => x.id === r)!.peer!.online;
+    expect(await peerOnline()).toBe(true);
+    expect((await del(`/api/friends/${b.user.id}`, a.cookie)).status).toBe(200);
+    expect(await peerOnline()).toBe(false);
+    sock.ws.close();
   });
 });

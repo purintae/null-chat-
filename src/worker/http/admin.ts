@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { LOGIN_CODE_TTL_MS } from '../../shared/limits';
 import { normalizeUsername } from '../../shared/names';
-import { requireSession } from '../auth/session';
+import { kickAll, requireSession } from '../auth/session';
 import type { AppEnv } from '../env';
 import { notify } from '../friends/service';
 import { loginCodeHash } from './login';
@@ -75,20 +75,12 @@ adminRoutes.post('/admin/users/:id/disable', requireSession, requireAdmin, async
   if (!found) return c.json({ error: 'not_found' }, 404);
 
   const now = Date.now();
-  const { results } = await c.env.DB.prepare(
-    'SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL',
-  )
-    .bind(id)
-    .all<{ id: string }>();
   await c.env.DB.batch([
     c.env.DB.prepare('UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?').bind(now, id),
     c.env.DB.prepare('UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL').bind(now, id),
   ]);
-  try {
-    await c.env.USER_HUB.get(c.env.USER_HUB.idFromName(id)).kickSessions(results.map((r) => r.id));
-  } catch {
-    // The revoke has committed; sockets will fail on their next request anyway.
-  }
+  // Idempotent: a retry kicks again. Also refuses any upgrade that raced the disable.
+  await kickAll(c.env, id);
   return c.body(null, 204);
 });
 
@@ -104,8 +96,7 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
     .first<{ id: string }>();
   if (!found) return c.json({ error: 'not_found' }, 404);
 
-  const [sessions, rooms, peers] = await Promise.all([
-    c.env.DB.prepare('SELECT id FROM sessions WHERE user_id = ?').bind(id).all<{ id: string }>(),
+  const [rooms, peers] = await Promise.all([
     c.env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?').bind(id).all<{ room_id: string }>(),
     c.env.DB.prepare(
       `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS peer_id
@@ -125,7 +116,7 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
 
   // D1 has committed; the rest is best effort.
   await Promise.allSettled([
-    c.env.USER_HUB.get(c.env.USER_HUB.idFromName(id)).kickSessions(sessions.results.map((r) => r.id)),
+    kickAll(c.env, id),
     ...rooms.results.map((r) =>
       c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(r.room_id)).setCanSend(id, false),
     ),

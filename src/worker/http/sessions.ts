@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireSession } from '../auth/session';
+import { kickSessions, requireSession } from '../auth/session';
 import type { AppEnv } from '../env';
 
 export const sessionRoutes = new Hono<AppEnv>();
@@ -28,15 +28,21 @@ sessionRoutes.get('/sessions', requireSession, async (c) => {
   );
 });
 
+/** Idempotent: revoking an already revoked session of mine kicks its sockets again. */
 sessionRoutes.delete('/sessions/:id', requireSession, async (c) => {
   const user = c.get('user');
   const id = c.req.param('id');
-  const res = await c.env.DB.prepare(
+  await c.env.DB.prepare(
     'UPDATE sessions SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL',
   )
     .bind(Date.now(), id, user.id)
     .run();
-  if (res.meta.changes === 0) return c.json({ error: 'not_found' }, 404);
-  await c.env.USER_HUB.get(c.env.USER_HUB.idFromName(user.id)).kickSessions([id]);
+  const revoked = await c.env.DB.prepare(
+    'SELECT 1 AS x FROM sessions WHERE id = ? AND user_id = ? AND revoked_at IS NOT NULL',
+  )
+    .bind(id, user.id)
+    .first();
+  if (!revoked) return c.json({ error: 'not_found' }, 404);
+  await kickSessions(c.env, user.id, [id]);
   return c.body(null, 204);
 });

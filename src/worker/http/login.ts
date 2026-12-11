@@ -5,8 +5,10 @@ import {
   LOGIN_REQUEST_PER_IP,
   LOGIN_REQUEST_PER_USERNAME,
   LOGIN_REQUEST_TTL_MS,
+  PASSWORD_MAX_LENGTH,
   PASSWORD_PER_IP,
   PASSWORD_PER_USERNAME,
+  USERNAME_INPUT_MAX,
 } from '../../shared/limits';
 import { normalizeUsername } from '../../shared/names';
 import type { Me } from '../../shared/types';
@@ -37,16 +39,21 @@ loginRoutes.post('/login/password', async (c) => {
   } catch {
     return c.json({ error: 'invalid_body' }, 400);
   }
+  // Before any rate-limit write: the username becomes part of a stored key.
+  if (username.length > USERNAME_INPUT_MAX || password.length > PASSWORD_MAX_LENGTH) {
+    return c.json({ error: 'invalid' }, 400);
+  }
 
+  // IP first: an over-limit IP must not create a row per username it tries.
   const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
-  const okUser = await hit(
-    c.env,
-    `pw:u:${username}`,
-    PASSWORD_PER_USERNAME.limit,
-    PASSWORD_PER_USERNAME.windowSec,
-  );
-  const okIp = await hit(c.env, `pw:ip:${ip}`, PASSWORD_PER_IP.limit, PASSWORD_PER_IP.windowSec);
-  if (!okUser || !okIp) return c.json({ error: 'rate_limited' }, 429);
+  if (!(await hit(c.env, `pw:ip:${ip}`, PASSWORD_PER_IP.limit, PASSWORD_PER_IP.windowSec))) {
+    return c.json({ error: 'rate_limited' }, 429);
+  }
+  if (
+    !(await hit(c.env, `pw:u:${username}`, PASSWORD_PER_USERNAME.limit, PASSWORD_PER_USERNAME.windowSec))
+  ) {
+    return c.json({ error: 'rate_limited' }, 429);
+  }
 
   const row = await c.env.DB.prepare(
     `SELECT id, username, profile_name, is_admin, password_hash
@@ -112,21 +119,22 @@ loginRoutes.post('/login/request', async (c) => {
   const parsed = await readUsername(c.req.raw);
   if (!parsed) return c.json({ error: 'invalid_body' }, 400);
   const { username } = parsed;
+  if (username.length > USERNAME_INPUT_MAX) return c.json({ error: 'invalid' }, 400);
 
   const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
-  const okUser = await hit(
-    c.env,
-    `lreq:u:${username}`,
-    LOGIN_REQUEST_PER_USERNAME.limit,
-    LOGIN_REQUEST_PER_USERNAME.windowSec,
-  );
-  const okIp = await hit(
-    c.env,
-    `lreq:ip:${ip}`,
-    LOGIN_REQUEST_PER_IP.limit,
-    LOGIN_REQUEST_PER_IP.windowSec,
-  );
-  if (!okUser || !okIp) return c.json({ error: 'rate_limited' }, 429);
+  if (!(await hit(c.env, `lreq:ip:${ip}`, LOGIN_REQUEST_PER_IP.limit, LOGIN_REQUEST_PER_IP.windowSec))) {
+    return c.json({ error: 'rate_limited' }, 429);
+  }
+  if (
+    !(await hit(
+      c.env,
+      `lreq:u:${username}`,
+      LOGIN_REQUEST_PER_USERNAME.limit,
+      LOGIN_REQUEST_PER_USERNAME.windowSec,
+    ))
+  ) {
+    return c.json({ error: 'rate_limited' }, 429);
+  }
 
   const row = await c.env.DB.prepare(
     'SELECT id FROM users WHERE username = ? AND disabled_at IS NULL',
@@ -209,6 +217,7 @@ loginRoutes.post('/login/code', async (c) => {
   const parsed = await readUsername(c.req.raw);
   const code = parsed?.body.code;
   if (!parsed || typeof code !== 'string') return c.json({ error: 'invalid_body' }, 400);
+  if (parsed.username.length > USERNAME_INPUT_MAX) return c.json({ error: 'invalid' }, 400);
 
   const ip = c.req.header('CF-Connecting-IP') ?? 'unknown';
   if (!(await hit(c.env, `lcode:ip:${ip}`, LOGIN_CODE_PER_IP.limit, LOGIN_CODE_PER_IP.windowSec))) {

@@ -19,6 +19,9 @@ interface SocketState {
 }
 
 const WS_OPEN = 1;
+/** Storage keys: one per revoked session id, and one marker that revokes every session. */
+const REVOKED_PREFIX = 'revoked:';
+const REVOKED_ALL = 'revokedAll';
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isCursor = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
@@ -62,6 +65,16 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
   }
 }
 
+/** Closes a socket, ignoring a socket that is already gone. Returns false if close threw. */
+function closeQuietly(ws: WebSocket, code: number, reason: string): boolean {
+  try {
+    ws.close(code, reason);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class UserHub extends DurableObject<Env> {
   private dummyHash: Promise<string> | undefined;
 
@@ -101,6 +114,17 @@ export class UserHub extends DurableObject<Env> {
     const sessionId = req.headers.get('X-Session-Id');
     if (!userId || !sessionId) return new Response('Bad request', { status: 400 });
 
+    if (this.isRevoked(sessionId)) {
+      // The Worker's session check raced a revoke. Hand back a socket that closes
+      // at once with 4001 (not a plain 401, which a browser only sees as 1006), so
+      // the device signs out instead of retrying. It is never a hibernatable socket,
+      // so it neither counts as online nor receives anything.
+      const refused = new WebSocketPair();
+      refused[1].accept();
+      refused[1].close(CLOSE_SESSION_REVOKED, 'session revoked');
+      return new Response(null, { status: 101, webSocket: refused[0] });
+    }
+
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
@@ -118,12 +142,22 @@ export class UserHub extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
-    const msg = parseClientMsg(data);
-    if (!msg) {
-      ws.close(CLOSE_POLICY, 'invalid message');
+    const state = ws.deserializeAttachment() as SocketState | null;
+    if (!state) {
+      closeQuietly(ws, CLOSE_POLICY, 'no session');
       return;
     }
-    const state = ws.deserializeAttachment() as SocketState;
+    // Checked on every frame: a socket whose close failed, or that slipped in
+    // around a revoke, must never act for its session.
+    if (this.isRevoked(state.sessionId)) {
+      closeQuietly(ws, CLOSE_SESSION_REVOKED, 'session revoked');
+      return;
+    }
+    const msg = parseClientMsg(data);
+    if (!msg) {
+      closeQuietly(ws, CLOSE_POLICY, 'invalid message');
+      return;
+    }
     state.beatAt = Date.now();
     if (msg.t === 'presence') {
       state.visible = msg.visible;
@@ -280,10 +314,16 @@ export class UserHub extends DurableObject<Env> {
     await this.syncOnline(new Set([ws]));
   }
 
-  /** Sends to every open socket of this user. */
+  /** Sends to every open socket of this user; a revoked session's socket gets nothing. */
   async deliver(msg: ServerMsg): Promise<void> {
     const payload = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
+      const state = ws.deserializeAttachment() as SocketState | null;
+      if (!state) continue;
+      if (this.isRevoked(state.sessionId)) {
+        closeQuietly(ws, CLOSE_SESSION_REVOKED, 'session revoked');
+        continue;
+      }
       try {
         ws.send(payload);
       } catch {
@@ -296,22 +336,56 @@ export class UserHub extends DurableObject<Env> {
     return this.openSockets().length > 0;
   }
 
-  /** Closes the sockets of the given (revoked) sessions with code 4001. */
+  /**
+   * Revokes the given sessions here too, then closes their sockets with 4001.
+   * Only call it for sessions D1 has already revoked. The ids are stored first
+   * (durably, so they survive hibernation): a socket whose close fails, or an
+   * upgrade that raced the revoke, is refused on its next frame or at once.
+   */
   async kickSessions(sessionIds: string[]): Promise<void> {
+    const now = Date.now();
+    for (const id of sessionIds) this.ctx.storage.kv.put(REVOKED_PREFIX + id, now);
     const ids = new Set(sessionIds);
+    await this.closeRevoked((s) => ids.has(s.sessionId));
+  }
+
+  /**
+   * Revokes every session of this user, now and later (disabled or deleted
+   * account), and closes every socket with 4001. Nothing re-enables an account
+   * today; a future "enable" must delete the REVOKED_ALL marker.
+   */
+  async kickAll(): Promise<void> {
+    this.ctx.storage.kv.put(REVOKED_ALL, Date.now());
+    await this.closeRevoked(() => true);
+  }
+
+  private isRevoked(sessionId: string): boolean {
+    const kv = this.ctx.storage.kv;
+    return kv.get(REVOKED_ALL) !== undefined || kv.get(REVOKED_PREFIX + sessionId) !== undefined;
+  }
+
+  /** Each close is isolated: one that throws leaves that socket refused, not the rest open. */
+  private async closeRevoked(match: (s: SocketState) => boolean): Promise<void> {
     const kicked = new Set<WebSocket>();
     for (const ws of this.ctx.getWebSockets()) {
       const state = ws.deserializeAttachment() as SocketState | null;
-      if (state && ids.has(state.sessionId)) {
-        ws.close(CLOSE_SESSION_REVOKED, 'session revoked');
-        kicked.add(ws);
-      }
+      if (!state || !match(state)) continue;
+      if (closeQuietly(ws, CLOSE_SESSION_REVOKED, 'session revoked')) kicked.add(ws);
     }
-    if (kicked.size > 0) await this.syncOnline(kicked);
+    try {
+      await this.syncOnline(kicked);
+    } catch {
+      // The online fan-out is best effort; the revoke itself is already stored.
+    }
   }
 
+  /** Open sockets of sessions that are still valid. */
   private openSockets(exclude: ReadonlySet<WebSocket> = new Set()): WebSocket[] {
-    return this.ctx.getWebSockets().filter((ws) => ws.readyState === WS_OPEN && !exclude.has(ws));
+    return this.ctx.getWebSockets().filter((ws) => {
+      if (ws.readyState !== WS_OPEN || exclude.has(ws)) return false;
+      const state = ws.deserializeAttachment() as SocketState | null;
+      return state !== null && !this.isRevoked(state.sessionId);
+    });
   }
 
   /**

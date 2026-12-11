@@ -219,9 +219,10 @@ export async function listFriends(env: Env, me: string): Promise<FriendLists> {
     .bind(me)
     .all<ListRow>();
 
+  // Presence is shown to friends only: other rows never ask a hub.
   const online = new Map<string, boolean>();
   await Promise.all(
-    results.map(async (r) => {
+    results.filter((r) => r.status === 'friends').map(async (r) => {
       try {
         online.set(r.user_id, await hubStub(env, r.user_id).isOnline());
       } catch {
