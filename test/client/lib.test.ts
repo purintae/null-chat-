@@ -4,7 +4,7 @@ import { buildTimeline, dateLabel, firstUnreadSeq } from '@/client/lib/timeline'
 import { roomPreview } from '@/client/lib/roomPreview';
 import { addPending, applyEvents, emptyRoom } from '@/client/store';
 import type { RoomSummary } from '@/shared/protocol';
-import { createMaxBatcher, createThrottle } from '@/client/lib/rate';
+import { createMaxBatcher, createThrottle, resendFrames } from '@/client/lib/rate';
 
 describe('messageStatus', () => {
   const peer = { lastReadSeq: 5, lastDeliveredSeq: 8 };
@@ -143,5 +143,19 @@ describe('roomPreview', () => {
     expect(before.lastMessage?.text).toBe('hi');
     s = applyEvents(s, [{ cursor: 4, kind: 'member.read', userId: 'me', seq: 3 }]);
     expect(roomPreview(summary, s, 'me').unread).toBe(0);
+  });
+});
+
+describe('resendFrames', () => {
+  it('re-sends read for every room, not just the open one, plus delivered', () => {
+    expect(resendFrames({ a: 5, b: 2 }, { a: 4, c: 9 })).toEqual([
+      { t: 'delivered', roomId: 'a', seq: 5 },
+      { t: 'delivered', roomId: 'b', seq: 2 },
+      { t: 'read', roomId: 'a', seq: 4 },
+      { t: 'read', roomId: 'c', seq: 9 },
+    ]);
+  });
+  it('sends nothing when empty', () => {
+    expect(resendFrames({}, {})).toEqual([]);
   });
 });

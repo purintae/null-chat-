@@ -42,3 +42,14 @@ export function createMaxBatcher(intervalMs: number, flush: (value: number) => v
     },
   };
 }
+
+/** Frames to re-send after a reconnect: the latest delivered and read seq of every room. */
+export function resendFrames(
+  delivered: Record<string, number>,
+  read: Record<string, number>,
+): { t: 'delivered' | 'read'; roomId: string; seq: number }[] {
+  const out: { t: 'delivered' | 'read'; roomId: string; seq: number }[] = [];
+  for (const [roomId, seq] of Object.entries(delivered)) if (seq > 0) out.push({ t: 'delivered', roomId, seq });
+  for (const [roomId, seq] of Object.entries(read)) if (seq > 0) out.push({ t: 'read', roomId, seq });
+  return out;
+}

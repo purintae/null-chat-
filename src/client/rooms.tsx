@@ -3,7 +3,7 @@ import { MESSAGE_MAX } from '@/shared/limits';
 import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { api } from './api';
-import { createMaxBatcher, createThrottle } from './lib/rate';
+import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { useSession } from './session';
 import {
   addPending,
@@ -448,13 +448,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status !== 'open') return;
     if (wasOpen.current) {
-      for (const [roomId, seq] of Object.entries(latestDelivered.current)) {
-        socket.send({ t: 'delivered', roomId, seq });
-      }
-      const viewing = viewingRef.current;
-      if (viewing && document.visibilityState === 'visible' && latestRead.current[viewing]) {
-        socket.send({ t: 'read', roomId: viewing, seq: latestRead.current[viewing]! });
-      }
+      for (const f of resendFrames(latestDelivered.current, latestRead.current)) socket.send(f);
       void refreshRooms();
       setFriendsVersion((v) => v + 1);
     }
