@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useActivity, useNow } from '../activity';
+import { deviceName } from '../lib/activity';
+import { countdown } from '../lib/format';
 import { useSession } from '../session';
+import { useConfirm } from '../ui/confirm';
+import { toast } from '../ui/toast';
 
 interface Req {
   requestId: string;
@@ -7,73 +12,107 @@ interface Req {
   expiresAt: number;
 }
 
-/** Shows `login.request`s from other devices, one at a time, oldest first. */
+/** A request with less time left than this is not asked about (it would close before it could be read). */
+const MIN_LEFT_MS = 2000;
+
+/**
+ * Another device asks to sign in (spec 6.2 D7): a GlassDialog alert from `useConfirm`, one request
+ * at a time (several devices wait in the confirm queue). Focus starts on "ปฏิเสธ"; อนุญาต approves,
+ * ปฏิเสธ or Escape denies. It closes by itself, sending nothing, when the request expires (the server
+ * marks it expired) or is answered elsewhere: from its row in the activity tab, or on another of my
+ * devices (the row's `activity.changed`).
+ * Asked when the socket says so (`login.request`), and for a live request the activity list holds that
+ * this device has not asked about yet: the socket's frame is lost while the app sleeps (iOS), and
+ * the list is reloaded when it wakes.
+ */
 export function LoginApprovalDialog() {
-  const { socket, subscribe } = useSession();
-  const [queue, setQueue] = useState<Req[]>([]);
+  const { subscribe } = useSession();
+  const confirm = useConfirm();
+  const { items, decideLogin } = useActivity();
+  /** Every request asked about in this session (asked once only). */
+  const asked = useRef(new Set<string>());
+  /** The questions still open or waiting, to close when the request ends elsewhere. */
+  const open = useRef(new Map<string, AbortController>());
+
+  const ask = useCallback(
+    (req: Req) => {
+      const left = req.expiresAt - Date.now();
+      if (asked.current.has(req.requestId) || left < MIN_LEFT_MS) return;
+      asked.current.add(req.requestId);
+      const stop = new AbortController();
+      open.current.set(req.requestId, stop);
+      const expiry = setTimeout(() => stop.abort(), left);
+      void confirm({
+        title: `${req.deviceLabel} ขอเข้าบัญชีของคุณ`,
+        body: <LoginCountdown expiresAt={req.expiresAt} />,
+        confirmLabel: 'อนุญาต',
+        cancelLabel: 'ปฏิเสธ',
+        focus: 'cancel',
+        signal: stop.signal,
+      }).then((answer) => {
+        clearTimeout(expiry);
+        if (open.current.get(req.requestId) === stop) open.current.delete(req.requestId);
+        // Expired, answered elsewhere, or the app is leaving: nothing to send.
+        if (stop.signal.aborted) return;
+        if (!decideLogin(req.requestId, answer === true)) toast('เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง');
+      });
+    },
+    [confirm, decideLogin],
+  );
 
   useEffect(
     () =>
       subscribe((m) => {
-        if (m.t !== 'login.request') return;
-        setQueue((q) =>
-          q.some((r) => r.requestId === m.requestId)
-            ? q
-            : [...q, { requestId: m.requestId, deviceLabel: m.deviceLabel, expiresAt: m.expiresAt }],
-        );
+        if (m.t === 'login.request') ask({ requestId: m.requestId, deviceLabel: m.deviceLabel, expiresAt: m.expiresAt });
       }),
-    [subscribe],
+    [subscribe, ask],
   );
 
-  const current = queue[0];
-  const currentId = current?.requestId;
-  const currentExpiry = current?.expiresAt;
-
-  // Close itself at expiry.
+  // The list: live requests not asked about yet are asked; an open question whose request was
+  // answered (here from its row, or on another device) or expired closes.
   useEffect(() => {
-    if (currentId === undefined || currentExpiry === undefined) return;
-    const t = setTimeout(
-      () => setQueue((q) => q.filter((r) => r.requestId !== currentId)),
-      Math.max(0, currentExpiry - Date.now()),
-    );
-    return () => clearTimeout(t);
-  }, [currentId, currentExpiry]);
+    if (!items) return;
+    const now = Date.now();
+    for (const i of items) {
+      if (i.kind !== 'login.request' || !i.refId) continue;
+      if (i.resolution !== null) open.current.get(i.refId)?.abort();
+      else if ((i.data.expiresAt ?? 0) > now) ask({ requestId: i.refId, deviceLabel: deviceName(i), expiresAt: i.data.expiresAt! });
+    }
+  }, [items, ask]);
 
-  if (!current) return null;
+  // Leaving (sign-out): close what is open without answering it. Mounted again (StrictMode, a dev
+  // refresh), the list asks about those again.
+  useEffect(() => {
+    const questions = open.current;
+    const once = asked.current;
+    return () => {
+      for (const [id, stop] of questions) {
+        stop.abort();
+        once.delete(id);
+      }
+      questions.clear();
+    };
+  }, []);
 
-  function decide(approve: boolean) {
-    socket.send({ t: 'login.decide', requestId: current!.requestId, approve });
-    setQueue((q) => q.filter((r) => r.requestId !== current!.requestId));
-  }
+  return null;
+}
 
+/**
+ * The dialog's body, ticking each second. Only the words are read (as the dialog's description);
+ * the seconds are not a live region. A screen reader hears once, a minute before the end, that
+ * time is running out, if the dialog opened with more than a minute left.
+ */
+function LoginCountdown({ expiresAt }: { expiresAt: number }) {
+  const now = useNow(1000);
+  const left = expiresAt - now;
+  const [warn] = useState(() => expiresAt - Date.now() > 60_000);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
-      <div
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="login-approval-text"
-        className="w-full max-w-sm rounded-lg bg-white p-5 shadow-lg"
-      >
-        <p id="login-approval-text" className="mb-4">
-          มีเครื่องขอเข้า: {current.deviceLabel} — อนุญาตไหม
-        </p>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={() => decide(true)}
-            className="flex-1 rounded-md bg-black px-4 py-2 text-white"
-          >
-            อนุญาต
-          </button>
-          <button
-            type="button"
-            onClick={() => decide(false)}
-            className="flex-1 rounded-md border border-neutral-300 px-4 py-2"
-          >
-            ปฏิเสธ
-          </button>
-        </div>
-      </div>
-    </div>
+    <>
+      ถ้าไม่ใช่คุณ ให้กดปฏิเสธ <span className="whitespace-nowrap">คำขอนี้หมดอายุใน</span>{' '}
+      <span className="whitespace-nowrap tabular-nums">{countdown(left)}</span>
+      <span className="sr-only" aria-live="polite">
+        {warn && left <= 60_000 && left > 0 ? 'เหลือเวลาอีก 1 นาที' : ''}
+      </span>
+    </>
   );
 }

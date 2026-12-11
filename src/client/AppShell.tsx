@@ -1,5 +1,5 @@
-import { Bell } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityProvider, useActivity } from './activity';
 import { api } from './api';
 import { FriendPicker } from './components/FriendPicker';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
@@ -9,6 +9,7 @@ import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
 import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
 import { RoomsProvider, useRooms } from './rooms';
+import { Activity } from './screens/Activity';
 import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
 import { FriendPage } from './screens/FriendPage';
@@ -17,7 +18,6 @@ import { Room } from './screens/Room';
 import { Settings } from './screens/Settings';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
-import { EmptyState } from './ui/EmptyState';
 import { Screen } from './ui/Screen';
 import { TabBar } from './ui/TabBar';
 import { AppToaster, toast } from './ui/toast';
@@ -27,10 +27,12 @@ import { LargeTitleBar, NavBar } from './ui/TopBar';
 export function AppShell() {
   return (
     <RoomsProvider>
-      <ConfirmProvider>
-        <Shell />
-        <AppToaster />
-      </ConfirmProvider>
+      <ActivityProvider>
+        <ConfirmProvider>
+          <Shell />
+          <AppToaster />
+        </ConfirmProvider>
+      </ActivityProvider>
     </RoomsProvider>
   );
 }
@@ -49,6 +51,7 @@ const TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
 function Shell() {
   const nav = useNav();
   const { totalUnread } = useRooms();
+  const { unseen } = useActivity();
   usePendingAdd();
   useLogoutFailedToast();
   useOtherRoomToast();
@@ -102,8 +105,9 @@ function Shell() {
       )}
       {nav.depth === 0 && (
         <div className="absolute inset-x-0 bottom-0 z-20">
-          {/* The activity count arrives with the activity tab (Task 12). */}
-          <TabBar tab={nav.tab} onChange={nav.switchTab} badges={{ chats: totalUnread, activity: 0 }} />
+          {/* On its own tab the activity list is on screen and marks itself seen: no count there
+              (it would flash between an item arriving and the seen mark). */}
+          <TabBar tab={nav.tab} onChange={nav.switchTab} badges={{ chats: totalUnread, activity: nav.tab === 'activity' ? 0 : unseen }} />
         </div>
       )}
       <LoginApprovalDialog />
@@ -117,15 +121,8 @@ function TabRoot({ tab }: { tab: Tab }) {
       return <Chats />;
     case 'friends':
       return <Friends />;
-    // TEMPORARY (R4): the activity list comes in Task 12.
     case 'activity':
-      return (
-        <Screen tabBar bar={<LargeTitleBar title="การแจ้งเตือน" />}>
-          <div className="pt-[12dvh]">
-            <EmptyState icon={Bell} title="ยังไม่มีการแจ้งเตือน" body="คำขอเป็นเพื่อน และการเข้าบัญชีจากเครื่องอื่น จะขึ้นที่นี่" />
-          </div>
-        </Screen>
-      );
+      return <Activity />;
     // TEMPORARY (R4): the old settings screen until Task 13.
     case 'more':
       return (

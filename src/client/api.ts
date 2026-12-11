@@ -1,3 +1,4 @@
+import type { ActivityPage } from '@/shared/activity';
 import type { Message, RoomSummary } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 
@@ -97,6 +98,17 @@ export const api = {
     const qs = p.toString();
     return get<Message[]>(`/rooms/${enc(roomId)}/messages${qs ? `?${qs}` : ''}`);
   },
+
+  /** The activity list (spec 9), newest first; an older page from the last item's time and id. */
+  activity: (before?: number, beforeId?: string) => {
+    const p = new URLSearchParams();
+    if (before !== undefined) p.set('before', String(before));
+    if (before !== undefined && beforeId !== undefined) p.set('beforeId', beforeId);
+    const qs = p.toString();
+    return get<ActivityPage>(`/activity${qs ? `?${qs}` : ''}`);
+  },
+  /** Seen up to `at` (an item's server time); the marker only moves forward. 204: resolves with nothing. */
+  activitySeen: (at: number) => post<null>('/activity/seen', { at }),
 
   adminLoginCode: (username: string) => post<{ code: string; expiresAt: number }>('/admin/login-codes', { username }),
   adminLookup: (username: string) =>
