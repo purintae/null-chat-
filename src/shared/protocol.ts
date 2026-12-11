@@ -1,0 +1,73 @@
+import type { Peer } from './types';
+
+export type Entity = {
+  kind: 'link' | 'mention' | 'bold';
+  offset: number;
+  length: number;
+  url?: string;
+  userId?: string;
+};
+
+export interface Message {
+  id: string;
+  roomId: string;
+  seq: number;
+  senderId: string;
+  type: 'text' | 'attachment' | 'system';
+  text: string | null;
+  entities: Entity[];
+  attachmentIds: string[];
+  replyToId: string | null;
+  forwardedFrom: string | null;
+  threadId: string | null;
+  flags: number;
+  linkPreview: null;
+  createdAt: number;
+  editedAt: number | null;
+  deletedAt: number | null;
+}
+
+export type RoomEvent =
+  | { cursor: number; kind: 'message.created'; message: Message }
+  | { cursor: number; kind: 'message.edited'; id: string; text: string; entities: Entity[]; editedAt: number }
+  | { cursor: number; kind: 'message.deleted'; id: string; deletedAt: number }
+  | { cursor: number; kind: 'member.read'; userId: string; seq: number }
+  | { cursor: number; kind: 'member.delivered'; userId: string; seq: number };
+
+export type ClientMsg =
+  | { t: 'hello'; cursors: Record<string, number> }
+  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string }
+  | { t: 'edit'; roomId: string; id: string; text: string }
+  | { t: 'unsend'; roomId: string; id: string }
+  | { t: 'read'; roomId: string; seq: number }
+  | { t: 'delivered'; roomId: string; seq: number }
+  | { t: 'typing'; roomId: string }
+  | { t: 'presence'; visible: boolean; roomId: string | null }
+  | { t: 'login.decide'; requestId: string; approve: boolean };
+
+export type ServerMsg =
+  | { t: 'ack'; id: string; seq: number; createdAt: number }
+  | { t: 'nack'; id: string; reason: 'not_allowed' | 'too_long' | 'not_found' | 'invalid' }
+  | { t: 'events'; roomId: string; events: RoomEvent[] }
+  | { t: 'reset'; roomId: string }
+  | { t: 'typing'; roomId: string; userId: string }
+  | { t: 'online'; userId: string; online: boolean }
+  | { t: 'login.request'; requestId: string; deviceLabel: string; expiresAt: number }
+  | { t: 'rooms.changed' }
+  | { t: 'friends.changed' };
+
+/** WebSocket close codes used by the server. */
+export const CLOSE_POLICY = 1008;
+export const CLOSE_SESSION_REVOKED = 4001;
+
+/** One row of the room list (`GET /api/rooms`). */
+export interface RoomSummary {
+  id: string;
+  kind: 'direct' | 'group' | 'channel';
+  peer: Peer | null;
+  lastCursor: number;
+  lastMessage: Message | null;
+  unread: number;
+  canSend: boolean;
+  members: { userId: string; lastReadSeq: number; lastDeliveredSeq: number; canSend: boolean }[];
+}

@@ -1,0 +1,27 @@
+import { Hono } from 'hono';
+import { checkOrigin } from './auth/origin';
+import type { AppEnv } from './env';
+import { adminRoutes } from './http/admin';
+import { authRoutes } from './http/auth';
+import { friendRoutes } from './http/friends';
+import { loginRoutes } from './http/login';
+import { roomRoutes } from './http/rooms';
+import { sessionRoutes } from './http/sessions';
+import { socketRoutes } from './http/socket';
+
+export { ChatRoom } from './do/chatroom';
+export { UserHub } from './do/userhub';
+
+const app = new Hono<AppEnv>().basePath('/api');
+
+app.use('*', checkOrigin);
+app.get('/health', (c) => c.json({ ok: true }));
+app.route('/', authRoutes);
+app.route('/', loginRoutes);
+app.route('/', socketRoutes);
+app.route('/', sessionRoutes);
+app.route('/', adminRoutes);
+app.route('/', friendRoutes);
+app.route('/', roomRoutes);
+
+export default app;

@@ -1,0 +1,49 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "null-chat-dev",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "ENVIRONMENT": "dev" },
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "null-chat-dev",
+      "database_id": "d2e795cc-1bdc-466e-9426-82cfd2c258c2",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "USER_HUB", "class_name": "UserHub" },
+      { "name": "CHAT_ROOM", "class_name": "ChatRoom" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserHub", "ChatRoom"] }],
+  "env": {
+    "production": {
+      "name": "null-chat",
+      "vars": { "ENVIRONMENT": "production" },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "null-chat",
+          // Placeholder: real database is created in Task 15.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          { "name": "USER_HUB", "class_name": "UserHub" },
+          { "name": "CHAT_ROOM", "class_name": "ChatRoom" }
+        ]
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["UserHub", "ChatRoom"] }]
+    }
+  }
+}

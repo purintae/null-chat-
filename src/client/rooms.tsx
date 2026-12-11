@@ -1,0 +1,533 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MESSAGE_MAX } from '@/shared/limits';
+import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
+import type { Peer } from '@/shared/types';
+import { v7 as uuidv7 } from 'uuid';
+import { api } from './api';
+import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
+import { useSession } from './session';
+import { ACK_TIMEOUT_MS } from './socket';
+import {
+  addPending,
+  applyEvents,
+  emptyRoom,
+  loadInitial,
+  markAcked,
+  markFailed,
+  markSending,
+  mergeMessages,
+  resetRoom,
+  type RoomState,
+} from './store';
+
+const PAGE = 50;
+const TYPING_SHOW_MS = 5000;
+const TYPING_SEND_MS = 3000;
+const READ_BATCH_MS = 1000;
+/** Pages fetched at most while looking for a replied-to message that is not in memory. */
+const JUMP_MAX_PAGES = 20;
+
+export type LoadStatus = 'loading' | 'ready' | 'error';
+export interface RoomMeta {
+  status: LoadStatus;
+  hasMore: boolean;
+}
+
+export interface Rooms {
+  rooms: RoomSummary[] | null;
+  roomsError: boolean;
+  refreshRooms(): Promise<void>;
+  /** Bumps on every `friends.changed` frame (and after a reconnect). */
+  friendsVersion: number;
+  states: Record<string, RoomState>;
+  meta: Record<string, RoomMeta>;
+  openRoom(roomId: string): Promise<void>;
+  /** Older page; resolves true when there may be more. */
+  loadOlder(roomId: string): Promise<boolean>;
+  /** Make sure a message is in memory (paging back if needed). */
+  ensureMessage(roomId: string, id: string): Promise<boolean>;
+  send(roomId: string, text: string, replyToId?: string): boolean;
+  retry(roomId: string, id: string): void;
+  edit(roomId: string, id: string, text: string): boolean;
+  unsend(roomId: string, id: string): boolean;
+  typing(roomId: string): void;
+  /** Peers currently typing in the room. */
+  typingUsers(roomId: string): string[];
+  /** The room on screen (or null); drives presence and read receipts. */
+  setViewing(roomId: string | null): void;
+  markRead(roomId: string, seq: number): void;
+  isOnline(peer: Peer): boolean;
+  /** Per room, how many edits/unsends got a nack or no ack in time; grows by one per failure. */
+  changeFailures: Record<string, number>;
+}
+
+const RoomsContext = createContext<Rooms | null>(null);
+
+export function useRooms(): Rooms {
+  const r = useContext(RoomsContext);
+  if (!r) throw new Error('useRooms must be used inside <RoomsProvider>');
+  return r;
+}
+
+function highestSeq(state: RoomState): number {
+  let max = 0;
+  for (const m of state.messages.values()) if (m.status === 'sent' && m.seq > max) max = m.seq;
+  return max;
+}
+
+function oldestSeq(state: RoomState): number {
+  let min = Number.POSITIVE_INFINITY;
+  for (const m of state.messages.values()) if (m.status === 'sent' && m.seq < min) min = m.seq;
+  return min;
+}
+
+/** Seed the members' cursors from the room summary (events only ever raise them). */
+function seedMembers(state: RoomState, summary: RoomSummary): RoomState {
+  const members = { ...state.members };
+  for (const m of summary.members) {
+    const cur = members[m.userId] ?? { lastReadSeq: 0, lastDeliveredSeq: 0 };
+    members[m.userId] = {
+      lastReadSeq: Math.max(cur.lastReadSeq, m.lastReadSeq),
+      lastDeliveredSeq: Math.max(cur.lastDeliveredSeq, m.lastDeliveredSeq),
+    };
+  }
+  return { ...state, members };
+}
+
+/** The one holder of room state, the rooms list and the realtime frames for the signed-in user. */
+export function RoomsProvider({ children }: { children: ReactNode }) {
+  const { me, socket, status, subscribe, subscribeSendFailed, setCursorSource } = useSession();
+
+  const [rooms, setRooms] = useState<RoomSummary[] | null>(null);
+  const [roomsError, setRoomsError] = useState(false);
+  const [friendsVersion, setFriendsVersion] = useState(0);
+  const [states, setStates] = useState<Record<string, RoomState>>({});
+  const [meta, setMetaState] = useState<Record<string, RoomMeta>>({});
+  const [online, setOnline] = useState<Record<string, boolean>>({});
+  const [typingMap, setTypingMap] = useState<Record<string, Record<string, true>>>({});
+  const [changeFailures, setChangeFailures] = useState<Record<string, number>>({});
+
+  const roomsRef = useRef<RoomSummary[] | null>(null);
+  const statesRef = useRef<Record<string, RoomState>>({});
+  const loadedRef = useRef(new Set<string>());
+  const loadToken = useRef<Record<string, number>>({});
+  const viewingRef = useRef<string | null>(null);
+  const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const typingThrottles = useRef(new Map<string, () => boolean>());
+  const readBatchers = useRef(new Map<string, ReturnType<typeof createMaxBatcher>>());
+  const latestRead = useRef<Record<string, number>>({});
+  const latestDelivered = useRef<Record<string, number>>({});
+  const refreshing = useRef<Promise<void> | null>(null);
+  const refreshAgain = useRef(false);
+  const unloadedRefreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Edits/unsends waiting for their ack, by message id. */
+  const changeWaits = useRef(new Map<string, { roomId: string; timer: ReturnType<typeof setTimeout> }>());
+  const meId = me.id;
+
+  // ---- state plumbing -------------------------------------------------------
+
+  const update = useCallback((roomId: string, fn: (s: RoomState) => RoomState): RoomState => {
+    const cur = statesRef.current[roomId] ?? emptyRoom();
+    const next = fn(cur);
+    if (next !== cur || !statesRef.current[roomId]) {
+      statesRef.current = { ...statesRef.current, [roomId]: next };
+      setStates(statesRef.current);
+    }
+    return next;
+  }, []);
+
+  const setMeta = useCallback((roomId: string, patch: Partial<RoomMeta>) => {
+    setMetaState((m) => ({ ...m, [roomId]: { ...({ status: 'loading', hasMore: false } satisfies RoomMeta), ...m[roomId], ...patch } }));
+  }, []);
+
+  // ---- rooms list -----------------------------------------------------------
+
+  const refreshRooms = useCallback((): Promise<void> => {
+    if (refreshing.current) {
+      refreshAgain.current = true;
+      return refreshing.current;
+    }
+    const run = (async () => {
+      do {
+        refreshAgain.current = false;
+        try {
+          const list = await api.rooms();
+          roomsRef.current = list;
+          setRooms(list);
+          setRoomsError(false);
+          setOnline({});
+        } catch {
+          setRoomsError(true);
+          break;
+        }
+      } while (refreshAgain.current);
+    })().finally(() => {
+      refreshing.current = null;
+    });
+    refreshing.current = run;
+    return run;
+  }, []);
+
+  // ---- delivered / read -----------------------------------------------------
+
+  const sendDelivered = useCallback(
+    (roomId: string, seq: number) => {
+      if (seq <= (latestDelivered.current[roomId] ?? 0)) return;
+      latestDelivered.current[roomId] = seq;
+      socket.send({ t: 'delivered', roomId, seq });
+    },
+    [socket],
+  );
+
+  const markRead = useCallback(
+    (roomId: string, seq: number) => {
+      if (seq <= 0 || document.visibilityState !== 'visible' || viewingRef.current !== roomId) return;
+      let b = readBatchers.current.get(roomId);
+      if (!b) {
+        b = createMaxBatcher(READ_BATCH_MS, (v) => {
+          if (v <= (latestRead.current[roomId] ?? 0)) return;
+          latestRead.current[roomId] = v;
+          socket.send({ t: 'read', roomId, seq: v });
+        });
+        readBatchers.current.set(roomId, b);
+      }
+      b.push(seq);
+    },
+    [socket],
+  );
+
+  // ---- loading a room -------------------------------------------------------
+
+  const load = useCallback(
+    async (roomId: string): Promise<void> => {
+      const token = (loadToken.current[roomId] ?? 0) + 1;
+      loadToken.current[roomId] = token;
+      loadedRef.current.delete(roomId);
+      // Create the state now so events that arrive while loading are counted (as `seen`).
+      update(roomId, (s) => s);
+      setMeta(roomId, { status: 'loading' });
+      try {
+        // lastCursor first, then the history page: anything newer arrives as events.
+        await refreshRooms();
+        const summary = roomsRef.current?.find((r) => r.id === roomId);
+        if (!summary) throw new Error('room_not_found');
+        const messages = await api.history(roomId, { limit: PAGE });
+        if (loadToken.current[roomId] !== token) return;
+        const next = update(roomId, (s) => seedMembers(loadInitial(s, { cursor: summary.lastCursor, messages }), summary));
+        loadedRef.current.add(roomId);
+        setMeta(roomId, { status: 'ready', hasMore: messages.length >= PAGE });
+        if (next.stale) socket.resync({ [roomId]: next.cursor });
+        const top = highestSeq(next);
+        if (top > 0) sendDelivered(roomId, top);
+      } catch {
+        if (loadToken.current[roomId] === token) setMeta(roomId, { status: 'error' });
+      }
+    },
+    [refreshRooms, setMeta, sendDelivered, socket, update],
+  );
+
+  const openRoom = useCallback(
+    async (roomId: string): Promise<void> => {
+      if (loadedRef.current.has(roomId)) return;
+      await load(roomId);
+    },
+    [load],
+  );
+
+  const loadOlder = useCallback(
+    async (roomId: string): Promise<boolean> => {
+      const state = statesRef.current[roomId];
+      if (!state) return false;
+      const oldest = oldestSeq(state);
+      if (!Number.isFinite(oldest) || oldest <= 1) {
+        setMeta(roomId, { hasMore: false });
+        return false;
+      }
+      const page = await api.history(roomId, { before: oldest, limit: PAGE });
+      update(roomId, (s) => mergeMessages(s, page));
+      const more = page.length >= PAGE;
+      setMeta(roomId, { hasMore: more });
+      return more;
+    },
+    [setMeta, update],
+  );
+
+  const ensureMessage = useCallback(
+    async (roomId: string, id: string): Promise<boolean> => {
+      // Message ids carry no seq, so `history({around})` has nothing to aim at:
+      // page backwards until the message turns up.
+      for (let i = 0; i < JUMP_MAX_PAGES; i++) {
+        if (statesRef.current[roomId]?.messages.has(id)) return true;
+        const state = statesRef.current[roomId];
+        if (!state || oldestSeq(state) <= 1) return false;
+        try {
+          if (!(await loadOlder(roomId))) return statesRef.current[roomId]?.messages.has(id) ?? false;
+        } catch {
+          return false;
+        }
+      }
+      return statesRef.current[roomId]?.messages.has(id) ?? false;
+    },
+    [loadOlder],
+  );
+
+  // ---- sending --------------------------------------------------------------
+
+  const send = useCallback(
+    (roomId: string, text: string, replyToId?: string): boolean => {
+      const t = text.trim();
+      if (!t || t.length > MESSAGE_MAX) return false;
+      const id = uuidv7(); // time-ordered ids (spec 6.1)
+      update(roomId, (s) => addPending(s, { id, roomId, senderId: meId, text: t, ...(replyToId ? { replyToId } : {}) }));
+      socket.sendChat({ t: 'send', roomId, id, text: t, ...(replyToId ? { replyToId } : {}) });
+      return true;
+    },
+    [meId, socket, update],
+  );
+
+  const retry = useCallback(
+    (roomId: string, id: string) => {
+      const m = statesRef.current[roomId]?.messages.get(id);
+      if (!m || m.status !== 'failed' || m.text === null) return;
+      update(roomId, (s) => markSending(s, id));
+      socket.sendChat({ t: 'send', roomId, id, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}) });
+    },
+    [socket, update],
+  );
+
+  // ---- edit / unsend: no ack within the ack timeout, or a nack, shows a notice ----
+
+  const settleChange = useCallback((id: string, ok: boolean) => {
+    const wait = changeWaits.current.get(id);
+    if (!wait) return;
+    clearTimeout(wait.timer);
+    changeWaits.current.delete(id);
+    if (!ok) setChangeFailures((f) => ({ ...f, [wait.roomId]: (f[wait.roomId] ?? 0) + 1 }));
+  }, []);
+
+  const awaitChange = useCallback(
+    (roomId: string, id: string) => {
+      clearTimeout(changeWaits.current.get(id)?.timer);
+      changeWaits.current.set(id, { roomId, timer: setTimeout(() => settleChange(id, false), ACK_TIMEOUT_MS) });
+    },
+    [settleChange],
+  );
+
+  const edit = useCallback(
+    (roomId: string, id: string, text: string): boolean => {
+      const t = text.trim();
+      if (!t || t.length > MESSAGE_MAX || status !== 'open') return false;
+      awaitChange(roomId, id);
+      socket.send({ t: 'edit', roomId, id, text: t });
+      return true;
+    },
+    [awaitChange, socket, status],
+  );
+
+  const unsend = useCallback(
+    (roomId: string, id: string): boolean => {
+      if (status !== 'open') return false;
+      awaitChange(roomId, id);
+      socket.send({ t: 'unsend', roomId, id });
+      return true;
+    },
+    [awaitChange, socket, status],
+  );
+
+  const typing = useCallback(
+    (roomId: string) => {
+      let th = typingThrottles.current.get(roomId);
+      if (!th) {
+        th = createThrottle(TYPING_SEND_MS);
+        typingThrottles.current.set(roomId, th);
+      }
+      if (th()) socket.send({ t: 'typing', roomId });
+    },
+    [socket],
+  );
+
+  const setViewing = useCallback(
+    (roomId: string | null) => {
+      viewingRef.current = roomId;
+      socket.setActiveRoom(roomId);
+    },
+    [socket],
+  );
+
+  // ---- frames ---------------------------------------------------------------
+
+  const showTyping = useCallback((roomId: string, userId: string) => {
+    const key = `${roomId}:${userId}`;
+    clearTimeout(typingTimers.current.get(key));
+    setTypingMap((t) => ({ ...t, [roomId]: { ...t[roomId], [userId]: true } }));
+    typingTimers.current.set(
+      key,
+      setTimeout(() => {
+        typingTimers.current.delete(key);
+        setTypingMap((t) => {
+          const { [userId]: _gone, ...rest } = t[roomId] ?? {};
+          return { ...t, [roomId]: rest };
+        });
+      }, TYPING_SHOW_MS),
+    );
+  }, []);
+
+  const clearTyping = useCallback((roomId: string, userId: string) => {
+    const key = `${roomId}:${userId}`;
+    const timer = typingTimers.current.get(key);
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    typingTimers.current.delete(key);
+    setTypingMap((t) => {
+      const { [userId]: _gone, ...rest } = t[roomId] ?? {};
+      return { ...t, [roomId]: rest };
+    });
+  }, []);
+
+  const handleEvents = useCallback(
+    (roomId: string, events: RoomEvent[]) => {
+      let incoming = 0;
+      for (const e of events) {
+        if (e.kind !== 'message.created') continue;
+        if (e.message.senderId !== meId) {
+          incoming = Math.max(incoming, e.message.seq);
+          clearTyping(roomId, e.message.senderId);
+        }
+      }
+      if (incoming > 0) sendDelivered(roomId, incoming);
+
+      if (!statesRef.current[roomId]) {
+        // A room that is not loaded: only the list (last message, unread) needs to catch up.
+        clearTimeout(unloadedRefreshTimer.current);
+        unloadedRefreshTimer.current = setTimeout(() => void refreshRooms(), 500);
+        return;
+      }
+      const next = update(roomId, (s) => applyEvents(s, events));
+      if (next.stale && loadedRef.current.has(roomId)) socket.resync({ [roomId]: next.cursor });
+    },
+    [clearTyping, meId, refreshRooms, sendDelivered, socket, update],
+  );
+
+  useEffect(() => {
+    const handler = (m: ServerMsg) => {
+      switch (m.t) {
+        case 'events':
+          handleEvents(m.roomId, m.events);
+          break;
+        case 'reset':
+          if (statesRef.current[m.roomId]) {
+            update(m.roomId, resetRoom);
+            void load(m.roomId);
+          }
+          break;
+        case 'typing':
+          if (m.userId !== meId) showTyping(m.roomId, m.userId);
+          break;
+        case 'online':
+          setOnline((o) => ({ ...o, [m.userId]: m.online }));
+          break;
+        case 'rooms.changed':
+          void refreshRooms();
+          break;
+        case 'friends.changed':
+          setFriendsVersion((v) => v + 1);
+          // blocking or unblocking changes whether I may send
+          void refreshRooms();
+          break;
+        case 'ack':
+          settleChange(m.id, true);
+          // My message is stored: show it as sent now, not only when its created event arrives.
+          for (const [roomId, s] of Object.entries(statesRef.current)) {
+            const local = s.messages.get(m.id);
+            if (local && local.status !== 'sent') update(roomId, (st) => markAcked(st, m.id, m));
+          }
+          break;
+        case 'nack':
+          settleChange(m.id, false);
+          if (m.reason === 'not_allowed') void refreshRooms();
+          break;
+        default:
+          break;
+      }
+    };
+    return subscribe(handler);
+  }, [handleEvents, load, meId, refreshRooms, settleChange, showTyping, subscribe, update]);
+
+  useEffect(
+    () =>
+      subscribeSendFailed((id) => {
+        for (const [roomId, s] of Object.entries(statesRef.current)) {
+          if (s.messages.has(id)) update(roomId, (st) => markFailed(st, id));
+        }
+      }),
+    [subscribeSendFailed, update],
+  );
+
+  // hello cursors: every loaded room
+  useEffect(() => {
+    setCursorSource(() => {
+      const out: Record<string, number> = {};
+      for (const id of loadedRef.current) {
+        const s = statesRef.current[id];
+        if (s) out[id] = s.cursor;
+      }
+      return out;
+    });
+  }, [setCursorSource]);
+
+  // first load of the list
+  useEffect(() => {
+    void refreshRooms();
+  }, [refreshRooms]);
+
+  // After a reconnect: re-send the latest delivered/read and catch up the lists.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (status !== 'open') return;
+    if (wasOpen.current) {
+      for (const f of resendFrames(latestDelivered.current, latestRead.current)) socket.send(f);
+      void refreshRooms();
+      setFriendsVersion((v) => v + 1);
+    }
+    wasOpen.current = true;
+  }, [status, socket, refreshRooms]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(unloadedRefreshTimer.current);
+      for (const t of typingTimers.current.values()) clearTimeout(t);
+      for (const b of readBatchers.current.values()) b.cancel();
+      for (const w of changeWaits.current.values()) clearTimeout(w.timer);
+    },
+    [],
+  );
+
+  const typingUsers = useCallback((roomId: string) => Object.keys(typingMap[roomId] ?? {}), [typingMap]);
+  const isOnline = useCallback((peer: Peer) => online[peer.userId] ?? peer.online, [online]);
+
+  const value = useMemo<Rooms>(
+    () => ({
+      rooms,
+      roomsError,
+      refreshRooms,
+      friendsVersion,
+      states,
+      meta,
+      openRoom,
+      loadOlder,
+      ensureMessage,
+      send,
+      retry,
+      edit,
+      unsend,
+      typing,
+      typingUsers,
+      setViewing,
+      markRead,
+      isOnline,
+      changeFailures,
+    }),
+    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures],
+  );
+  return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;
+}

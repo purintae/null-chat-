@@ -1,0 +1,44 @@
+/** PBKDF2-SHA256 iterations. Chosen from the CPU spike: docs/superpowers/spikes/2026-12-cpu-pbkdf2.md */
+export const PBKDF2_ITERATIONS = 100_000;
+
+/** Profile display name: max length after trimming and collapsing whitespace. */
+export const PROFILE_NAME_MAX = 40;
+/** Username base (derived from the profile name) max length. */
+export const USERNAME_BASE_MAX = 20;
+/** Random suffix length appended to a username base. */
+export const USERNAME_SUFFIX_LENGTH = 6;
+
+/** Signup attempts allowed per client IP per window. */
+export const SIGNUP_PER_IP = { limit: 5, windowSec: 3600 } as const;
+
+/** Password login attempts allowed per normalized username per window. */
+export const PASSWORD_PER_USERNAME = { limit: 10, windowSec: 900 } as const;
+/** Password login attempts allowed per client IP per window. */
+export const PASSWORD_PER_IP = { limit: 30, windowSec: 900 } as const;
+/** Minimum password length. */
+export const PASSWORD_MIN_LENGTH = 8;
+/** Longest password accepted anywhere (checked before any rate-limit write). */
+export const PASSWORD_MAX_LENGTH = 256;
+/** Longest username accepted as input, after trimming (checked before any rate-limit write). */
+export const USERNAME_INPUT_MAX = 64;
+
+/** New-device login requests per normalized username per window (known or not). */
+export const LOGIN_REQUEST_PER_USERNAME = { limit: 3, windowSec: 600 } as const;
+/** New-device login requests per client IP per window. */
+export const LOGIN_REQUEST_PER_IP = { limit: 10, windowSec: 600 } as const;
+/** Admin login-code redemption attempts per client IP per window. */
+export const LOGIN_CODE_PER_IP = { limit: 10, windowSec: 900 } as const;
+/** How long a new-device login request waits for approval. */
+export const LOGIN_REQUEST_TTL_MS = 5 * 60 * 1000;
+/** How long an admin one-time login code stays valid. */
+export const LOGIN_CODE_TTL_MS = 15 * 60 * 1000;
+
+/** Friend requests a user may send per window. */
+export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;
+export const MESSAGE_MAX = 4000;
+
+/** A device further behind than this many room events reloads instead of replaying. */
+export const SYNC_GAP_MAX = 500;
+/** History page size: default and ceiling. */
+export const HISTORY_DEFAULT = 50;
+export const HISTORY_MAX = 100;
