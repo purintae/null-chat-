@@ -63,7 +63,7 @@ export function buildTimeline(
       !prev ||
       last?.kind !== 'message' ||
       prev.senderId !== m.senderId ||
-      m.createdAt - prev.createdAt >= GROUP_GAP_MS;
+      m.createdAt - prev.createdAt > GROUP_GAP_MS;
     out.push({ kind: 'message', key: m.id, id: m.id, groupStart });
     prev = m;
   }

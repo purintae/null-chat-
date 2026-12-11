@@ -103,6 +103,13 @@ describe('timeline groupStart', () => {
     );
     expect(starts(items)).toEqual([true, false, true]);
   });
+  it('exactly the gap stays grouped, one ms more starts a new group', () => {
+    const items = buildTimeline(
+      [row('a', 1, day), row('b', 2, day + GROUP_GAP_MS), row('c', 3, day + 2 * GROUP_GAP_MS + 1)],
+      { now, firstUnreadSeq: null },
+    );
+    expect(starts(items)).toEqual([true, false, true]);
+  });
   it('a different sender starts a group', () => {
     const items = buildTimeline([row('a', 1, day), row('b', 2, day + 1000, 'me')], { now, firstUnreadSeq: null });
     expect(starts(items)).toEqual([true, true]);
