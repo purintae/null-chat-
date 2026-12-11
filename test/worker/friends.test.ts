@@ -214,6 +214,45 @@ describe('friends', () => {
   });
 });
 
+describe('friends hardening', () => {
+  it('a blocked user cannot take over or erase the blocker\'s block', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await post(`/api/friends/${b.user.id}/block`, {}, a.cookie);
+    const before = await env.DB.prepare('SELECT * FROM relationships').all();
+    const res = await post(`/api/friends/${a.user.id}/block`, {}, b.cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({});
+    expect((await lists(a)).blocked.map((p) => p.userId)).toEqual([b.user.id]);
+    expect((await lists(b)).blocked).toEqual([]);
+    expect((await del(`/api/friends/${a.user.id}/block`, b.cookie)).status).toBe(404);
+    expect((await request(b, a)).status).toBe(202);
+    expect((await env.DB.prepare('SELECT * FROM relationships').all()).results).toEqual(before.results);
+  });
+
+  it('a failing ChatRoom call during unfriend leaves the friendship intact; retry succeeds', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await befriend(a, b);
+    const [roomId] = await roomIds();
+    const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId!));
+    await runInDurableObject(stub, (_i, state) => {
+      state.storage.sql.exec('DROP TABLE members');
+    });
+    await expect(del(`/api/friends/${b.user.id}`, a.cookie)).resolves.toMatchObject({ status: 500 });
+    expect((await lists(a)).friends.map((p) => p.userId)).toEqual([b.user.id]);
+    await runInDurableObject(stub, (_i, state) => {
+      state.storage.sql.exec(
+        'CREATE TABLE members (user_id TEXT PRIMARY KEY, role TEXT, can_send INTEGER, last_read_seq INTEGER DEFAULT 0, last_delivered_seq INTEGER DEFAULT 0)',
+      );
+      state.storage.sql.exec("INSERT INTO members (user_id, role, can_send) VALUES (?, 'member', 1), (?, 'member', 1)", a.user.id, b.user.id);
+    });
+    expect((await del(`/api/friends/${b.user.id}`, a.cookie)).status).toBe(200);
+    expect(await canSend(roomId!, a.user.id)).toBe(0);
+    expect((await lists(a)).friends).toEqual([]);
+  });
+});
+
 describe('admin delete account', () => {
   it('admin delete: user gone, sessions closed, rooms stay readable, canSend false', async () => {
     const admin = await signup('Admin');

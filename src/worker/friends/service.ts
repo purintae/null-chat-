@@ -150,17 +150,22 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
   const exists = await env.DB.prepare('SELECT 1 AS x FROM users WHERE id = ?').bind(other).first();
   if (!exists) return false;
   const [a, b] = orderedPair(me, other);
+  const rel = await getRel(env, me, other);
+  // Already blocked by the other side: never take over their block, and say nothing.
+  if (rel?.status === 'blocked' && rel.blocked_by !== me) return true;
+  // Close the room first: if this throws, D1 is untouched and a retry works.
+  const roomId = await findRoomId(env, a, b);
+  if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
   const now = Date.now();
   await env.DB.prepare(
     `INSERT INTO relationships (user_a, user_b, status, requested_by, blocked_by, created_at, updated_at)
      VALUES (?1, ?2, 'blocked', NULL, ?3, ?4, ?4)
      ON CONFLICT(user_a, user_b) DO UPDATE SET
-       status = 'blocked', blocked_by = ?3, requested_by = NULL, declined_at = NULL, updated_at = ?4`,
+       status = 'blocked', blocked_by = ?3, requested_by = NULL, declined_at = NULL, updated_at = ?4
+       WHERE relationships.status != 'blocked' OR relationships.blocked_by = ?3`,
   )
     .bind(a, b, me, now)
     .run();
-  const roomId = await findRoomId(env, a, b);
-  if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
   await notify(env, [a, b], { t: 'friends.changed' });
   return true;
 }
@@ -180,14 +185,17 @@ export async function unblockUser(env: Env, me: string, other: string): Promise<
 
 export async function unfriend(env: Env, me: string, other: string): Promise<boolean> {
   const [a, b] = orderedPair(me, other);
+  const rel = await getRel(env, me, other);
+  if (rel?.status !== 'friends') return false;
+  // Close the room first: if this throws, the friendship stays and a retry works.
+  const roomId = await findRoomId(env, a, b);
+  if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
   const res = await env.DB.prepare(
     "DELETE FROM relationships WHERE user_a = ? AND user_b = ? AND status = 'friends'",
   )
     .bind(a, b)
     .run();
   if (res.meta.changes === 0) return false;
-  const roomId = await findRoomId(env, a, b);
-  if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
   await notify(env, [a, b], { t: 'friends.changed' });
   return true;
 }
