@@ -124,8 +124,25 @@ export class UserHub extends DurableObject<Env> {
       state.visible = msg.visible;
       state.roomId = msg.roomId;
     }
-    // Other message types are routed by later tasks.
     ws.serializeAttachment(state);
+    if (msg.t === 'login.decide') await this.decideLogin(msg.requestId, msg.approve);
+    // Other message types are routed by later tasks.
+  }
+
+  /**
+   * Approves or denies a new-device login. Only a still-pending, unexpired
+   * request that belongs to this hub's user can change; anything else is
+   * ignored silently so a socket learns nothing about other requests.
+   */
+  private async decideLogin(requestId: string, approve: boolean): Promise<void> {
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    if (!userId) return;
+    await this.env.DB.prepare(
+      `UPDATE login_requests SET status = ?
+        WHERE id = ? AND user_id = ? AND status = 'pending' AND expires_at > ?`,
+    )
+      .bind(approve ? 'approved' : 'denied', requestId, userId, Date.now())
+      .run();
   }
 
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {

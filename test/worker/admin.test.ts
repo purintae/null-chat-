@@ -1,0 +1,88 @@
+import { env, SELF } from 'cloudflare:test';
+import { describe, expect, it } from 'vitest';
+import { ORIGIN, openSocket, post, signup, type Me } from './helpers';
+
+async function makeAdmin(userId: string): Promise<void> {
+  await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(userId).run();
+}
+
+describe('admin login codes', () => {
+  it('admin code logs in once; reuse is 401', async () => {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    const target = await signup('Target');
+
+    const created = await post('/api/admin/login-codes', { username: target.user.username }, admin.cookie);
+    expect(created.status).toBe(200);
+    const { code, expiresAt } = (await created.json()) as { code: string; expiresAt: number };
+    expect(code).toMatch(/^\d{8}$/);
+    expect(expiresAt - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(expiresAt - Date.now()).toBeLessThanOrEqual(15 * 60_000);
+
+    const stored = await env.DB.prepare('SELECT code_hash FROM login_codes').all<{ code_hash: string }>();
+    expect(stored.results.some((r) => r.code_hash.includes(code))).toBe(false);
+
+    const ok = await post('/api/login/code', { username: target.user.username, code });
+    expect(ok.status).toBe(200);
+    const cookie = (ok.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+    expect(cookie).toContain('nc_session=');
+    const { user } = (await ok.json()) as { user: Me };
+    expect(user.id).toBe(target.user.id);
+    const meRes = await SELF.fetch(`${ORIGIN}/api/me`, { headers: { Cookie: cookie } });
+    expect(meRes.status).toBe(200);
+
+    const again = await post('/api/login/code', { username: target.user.username, code });
+    expect(again.status).toBe(401);
+    expect(await again.json()).toEqual({ error: 'invalid' });
+  });
+
+  it('wrong code and expired code are 401', async () => {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    const target = await signup('Target');
+    const res = await post('/api/admin/login-codes', { username: target.user.username }, admin.cookie);
+    const { code } = (await res.json()) as { code: string };
+    expect((await post('/api/login/code', { username: target.user.username, code: '00000000' })).status).toBe(401);
+    await env.DB.prepare('UPDATE login_codes SET expires_at = ?').bind(Date.now() - 1).run();
+    expect((await post('/api/login/code', { username: target.user.username, code })).status).toBe(401);
+  });
+
+  it('non-admin cannot create login codes (403)', async () => {
+    const u = await signup('Plain');
+    const other = await signup('Other');
+    const res = await post('/api/admin/login-codes', { username: other.user.username }, u.cookie);
+    expect(res.status).toBe(403);
+    expect((await post('/api/admin/login-codes', { username: other.user.username })).status).toBe(401);
+  });
+});
+
+describe('admin disable', () => {
+  it('disabled user: sessions revoked, socket closed, cannot sign in again', async () => {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    const target = await signup('Target');
+    const sock = await openSocket(target.cookie);
+
+    const res = await post(`/api/admin/users/${target.user.id}/disable`, {}, admin.cookie);
+    expect(res.status).toBe(204);
+
+    expect((await sock.closed).code).toBe(4001);
+    const meRes = await SELF.fetch(`${ORIGIN}/api/me`, { headers: { Cookie: target.cookie } });
+    expect(meRes.status).toBe(401);
+
+    const codeRes = await post('/api/admin/login-codes', { username: target.user.username }, admin.cookie);
+    expect(codeRes.status).toBe(404);
+    const reqRes = await post('/api/login/request', { username: target.user.username });
+    const created = (await reqRes.json()) as { requestId: string; pollSecret: string };
+    const row = await env.DB.prepare('SELECT user_id FROM login_requests WHERE id = ?')
+      .bind(created.requestId)
+      .first<{ user_id: string | null }>();
+    expect(row?.user_id).toBeNull();
+  });
+
+  it('non-admin cannot disable', async () => {
+    const u = await signup('Plain');
+    const other = await signup('Other');
+    expect((await post(`/api/admin/users/${other.user.id}/disable`, {}, u.cookie)).status).toBe(403);
+  });
+});

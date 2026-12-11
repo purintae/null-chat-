@@ -17,3 +17,14 @@ export const PASSWORD_PER_USERNAME = { limit: 10, windowSec: 900 } as const;
 export const PASSWORD_PER_IP = { limit: 30, windowSec: 900 } as const;
 /** Minimum password length. */
 export const PASSWORD_MIN_LENGTH = 8;
+
+/** New-device login requests per normalized username per window (known or not). */
+export const LOGIN_REQUEST_PER_USERNAME = { limit: 3, windowSec: 600 } as const;
+/** New-device login requests per client IP per window. */
+export const LOGIN_REQUEST_PER_IP = { limit: 10, windowSec: 600 } as const;
+/** Admin login-code redemption attempts per client IP per window. */
+export const LOGIN_CODE_PER_IP = { limit: 10, windowSec: 900 } as const;
+/** How long a new-device login request waits for approval. */
+export const LOGIN_REQUEST_TTL_MS = 5 * 60 * 1000;
+/** How long an admin one-time login code stays valid. */
+export const LOGIN_CODE_TTL_MS = 15 * 60 * 1000;
