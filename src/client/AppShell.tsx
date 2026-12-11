@@ -3,6 +3,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from './api';
 import { FriendPicker } from './components/FriendPicker';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
+import { peerDisplayName } from './copy';
+import { otherRoomToast } from './lib/otherRoomToast';
+import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
 import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
 import { RoomsProvider, useRooms } from './rooms';
@@ -46,6 +49,7 @@ function Shell() {
   const { totalUnread } = useRooms();
   usePendingAdd();
   useLogoutFailedToast();
+  useOtherRoomToast();
 
   // A root mounts the first time its tab opens (as the old tabs did), then stays.
   const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([nav.tab]));
@@ -227,6 +231,50 @@ function usePendingAdd() {
   useEffect(() => {
     if ((routeName === 'addLink' || routeName === 'signin' || routeName === 'signinWait') && !pendingAdd) back();
   }, [routeName, pendingAdd, back]);
+}
+
+/**
+ * A new message in another room (spec 7.2): a toast at the top with the sender's name, one line of
+ * the message and "เปิด", which opens that room (the toast itself is not the button: a press on the
+ * kit's pile opens the list). `otherRoomToast` decides when; one toast per room, updated in place
+ * while it shows.
+ */
+function useOtherRoomToast() {
+  const nav = useNav();
+  const { me, subscribe } = useSession();
+  const { rooms } = useRooms();
+  const latest = useRef({ nav, rooms });
+  useEffect(() => {
+    latest.current = { nav, rooms };
+  });
+
+  const meId = me.id;
+  useEffect(
+    () =>
+      subscribe((m) => {
+        if (m.t !== 'events') return;
+        const { nav, rooms } = latest.current;
+        const room = rooms?.find((r) => r.id === m.roomId);
+        const message = otherRoomToast({
+          events: m.events,
+          roomId: m.roomId,
+          meId,
+          openRoomId: nav.route.name === 'room' ? nav.route.roomId : null,
+          chatsRootShowing: nav.depth === 0 && nav.tab === 'chats',
+          room,
+          visible: document.visibilityState === 'visible',
+        });
+        if (!message || !room?.peer) return;
+        const roomId = m.roomId;
+        toast(peerDisplayName(room.peer), {
+          id: `room:${roomId}`,
+          // One line (spec 7.2), cut where the toast ends, not at a character count.
+          description: <span className="line-clamp-1 [overflow-wrap:anywhere]">{short(message.text, 120)}</span>,
+          action: { label: 'เปิด', onAction: () => latest.current.nav.push({ name: 'room', roomId }) },
+        });
+      }),
+    [subscribe, meId],
+  );
 }
 
 /** Spec 12: a failed sign-out is a toast with a retry (it used to be a strip under the old header). */

@@ -49,6 +49,12 @@ export const FAILED_BUBBLE_OPACITY = 0.75;
 /** My bubble's reply quote: an `on-mine` inset at this alpha (MessageItem's `bg-on-mine/10`). */
 export const MINE_QUOTE_INSET = 0.1;
 
+/** One line of a message, at most `n` characters (a reply's quote, the reply bar, a toast). */
+export function short(text: string | null, n = 60): string {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n)}…` : t;
+}
+
 /** Space above a message (spec 7.2): 12 px where a group starts, 4 px inside one. */
 export function messageGap(groupStart: boolean): 12 | 4 {
   return groupStart ? 12 : 4;

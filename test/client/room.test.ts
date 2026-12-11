@@ -10,6 +10,7 @@ import {
   fitTextarea,
   isNearBottom,
   messageGap,
+  short,
   showScrollDown,
   showsStatusLine,
   unseenCount,
@@ -124,4 +125,13 @@ describe('viewportInsets', () => {
   it(`a toolbar-sized difference (under ${KEYBOARD_MIN_PX} px) is not a keyboard`, () =>
     expect(viewportInsets(844, { height: 790, offsetTop: 0 }).keyboard).toBe(false));
   it('ignores offsets while pinch-zoomed', () => expect(viewportInsets(844, { height: 300, offsetTop: 120, scale: 2 })).toEqual({ top: 0, bottom: 0, keyboard: false }));
+});
+
+describe('short', () => {
+  it('keeps one line of a message, at most n characters', () => {
+    expect(short('บรรทัดแรก\n  บรรทัดสอง ')).toBe('บรรทัดแรก บรรทัดสอง');
+    expect(short('abcdef', 4)).toBe('abcd…');
+    expect(short('abcd', 4)).toBe('abcd');
+    expect(short(null)).toBe('');
+  });
 });

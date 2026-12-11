@@ -1,4 +1,6 @@
-import { RefreshCw } from 'lucide-react';
+import { Ellipsis, RefreshCw, Reply } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { createLongPress, hasActions, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import type { MsgStatus } from '../lib/messageStatus';
 import { statusText } from '../lib/messageStatus';
 import { messageGap } from '../lib/room';
@@ -12,6 +14,9 @@ export interface ReplyPreview {
   deleted: boolean;
 }
 
+/** The hint every message's bubble is described by (Timeline renders it once). */
+export const MENU_HINT_ID = 'message-menu-hint';
+
 interface Props {
   message: LocalMessage;
   mine: boolean;
@@ -23,56 +28,219 @@ interface Props {
   status: MsgStatus | null;
   reply: ReplyPreview | null;
   highlighted: boolean;
+  /** What its menu offers (`messageActions`); reply also allows the swipe. */
+  actions: MessageActions;
+  /** Its menu is open: the bubble is lifted over the haze. */
+  lifted: boolean;
+  /** Being edited in the composer (D11): ringed. */
+  editing: boolean;
+  /** The list's one tab stop (roving tabindex, spec 13). */
+  tabStop: boolean;
   onRetry(): void;
   onJumpToReply(): void;
-  /** Opens the message menu anchored at the bubble (Task 10: long press, right click, keyboard). */
+  /** Opens the message menu against the bubble: long press, right click, "…", Enter or the ContextMenu key. */
   onOpenMenu(anchor: HTMLElement): void;
+  /** Swiped to reply (D9). */
+  onSwipeReply(): void;
+  /** The bubble (or the quote in it) took focus: it becomes the list's tab stop. */
+  onFocused(): void;
 }
 
 function clock(ts: number): string {
   return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
 }
 
+/** A bubble at rest: shared, so setting it again re-renders nothing. */
+const AT_REST = { offset: 0, armed: false };
+
+function reducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 /**
- * One message (spec 7.2, Figma 02 / D11): a bubble, radius 20, padding 14/9, at most 75% wide.
- * Long Thai with no spaces and long URLs wrap inside it (`overflow-wrap: anywhere`), never past
+ * One message (spec 7.2, Figma 02 / D8 / D9 / D11): a bubble, radius 20, padding 14/9, at most 75%
+ * wide. Long Thai with no spaces and long URLs wrap inside it (`overflow-wrap: anywhere`), never past
  * the screen. The time sits at its bottom right, after "แก้ไขแล้ว" once edited. Under my latest
  * message, its status (a polite live region, so sending → sent → read is read out); under a failed
  * send, a danger line that sends it again with the same id.
+ *
+ * Its menu (spec 4.4 A) opens on a long press (touch, pen), a right click or the "…" that shows on
+ * hover where there is a mouse, and Enter or the ContextMenu key. The bubble's text can't be
+ * selected (no iOS callout over the menu); the menu copies the whole message. Swiped right past
+ * 60 px and let go, it replies; never from the screen's left edge (iOS's back swipe), never with
+ * reduced motion, and a vertical drag stays a scroll (`touch-action: pan-y`).
  */
-export function MessageItem({ message, mine, groupStart, showStatus, status, reply, highlighted, onRetry, onJumpToReply }: Props) {
+export function MessageItem(p: Props) {
+  const { message, mine, actions } = p;
   const deleted = message.deletedAt !== null;
   const failed = message.status === 'failed';
+  const menuable = hasActions(actions);
   const bubble = mine ? 'bg-bubble-mine text-on-mine' : 'bg-bubble-peer text-ink';
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
 
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const latest = useRef(p);
+  useEffect(() => {
+    latest.current = p;
+  });
+  const [press] = useState(() =>
+    createLongPress({
+      onFire: () => {
+        swipe.current = null;
+        setSlide(AT_REST);
+        if (bubbleRef.current) latest.current.onOpenMenu(bubbleRef.current);
+      },
+    }),
+  );
+  const swipe = useRef<SwipeTrack | null>(null);
+  const [slide, setSlide] = useState(AT_REST);
+  const sliding = slide.offset > 0;
+
+  // A press on its way to a menu also ends when the list scrolls (a pan that sent no
+  // pointercancel); listened to only while a finger is down.
+  const unlisten = useRef<(() => void) | null>(null);
+  const endPress = () => {
+    press.end();
+    unlisten.current?.();
+    unlisten.current = null;
+  };
+  useEffect(
+    () => () => {
+      press.end();
+      unlisten.current?.();
+    },
+    [press],
+  );
+
+  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    if (menuable) {
+      endPress();
+      press.down(e.clientX, e.clientY);
+      const stop = () => press.end();
+      window.addEventListener('scroll', stop, { capture: true, passive: true });
+      unlisten.current = () => window.removeEventListener('scroll', stop, { capture: true });
+    }
+    swipe.current = actions.reply && !reducedMotion() ? swipeStart(e.clientX, e.clientY) : null;
+  }
+  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    press.move(e.clientX, e.clientY);
+    const t = swipe.current;
+    if (!t) return;
+    const next = swipeMove(t, e.clientX, e.clientY);
+    swipe.current = next.phase === 'ignored' ? null : next;
+    const offset = swipeOffset(next);
+    const armed = swipeArmed(next);
+    // (Moves come faster than renders: compare with what was last asked for, not the rendered state.)
+    setSlide((cur) => (cur.offset === offset && cur.armed === armed ? cur : offset === 0 && !armed ? AT_REST : { offset, armed }));
+  }
+  function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    endPress();
+    const t = swipe.current;
+    swipe.current = null;
+    if (t && e.type === 'pointerup' && swipeArmed(t)) p.onSwipeReply();
+    setSlide(AT_REST);
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.target !== e.currentTarget || !menuable) return;
+    if (e.key === 'Enter' || e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      p.onOpenMenu(e.currentTarget);
+    }
+  }
+
+  // Lifted (spec 7.2, R5): over the haze, a shadow and 2% larger; with reduced motion it only stays clear of the haze.
+  const lift = p.lifted ? 'z-30 motion-safe:scale-[1.02] motion-safe:shadow-lg' : '';
+  let ring = '';
+  if (p.editing) ring = 'ring-2 ring-sub';
+  else if (p.highlighted) ring = 'ring-2 ring-ink ring-offset-2 ring-offset-bg';
+
   return (
-    <div id={`msg-${message.id}`} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`} style={{ marginTop: messageGap(groupStart) }}>
-      <div
-        // A failed send fades to 75% (FAILED_BUBBLE_OPACITY): Figma's 55% left its text under AA.
-        className={`flex max-w-[75%] min-w-0 flex-col gap-[4px] rounded-[20px] px-[14px] py-[9px] transition-shadow ${bubble} ${failed ? 'opacity-75' : ''} ${
-          highlighted ? 'ring-2 ring-ink ring-offset-2 ring-offset-bg' : ''
-        }`}
-      >
-        {reply && !deleted && <ReplyQuote reply={reply} mine={mine} onJump={onJumpToReply} />}
-        {deleted ? (
-          <p className={`text-body ${meta}`}>ยกเลิกข้อความแล้ว</p>
-        ) : (
-          <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+    <div
+      id={`msg-${message.id}`}
+      className={`group/msg flex flex-col ${mine ? 'items-end' : 'items-start'}`}
+      style={{ marginTop: messageGap(p.groupStart) }}
+    >
+      <div className="relative flex max-w-[75%] min-w-0">
+        {/* Revealed as the bubble slides right (D9): a chip with the reply arrow, filled once letting go replies. */}
+        {sliding && (
+          <span
+            aria-hidden
+            style={{ opacity: Math.min(1, slide.offset / 48) }}
+            className={`absolute top-1/2 left-1 flex size-7 -translate-y-1/2 items-center justify-center rounded-full ${slide.armed ? 'bg-ink text-bg' : 'bg-chip text-ink'}`}
+          >
+            <Reply className="size-4" />
+          </span>
         )}
-        {/* A failed send has no time: it never reached the server (Figma D11). */}
-        {!failed && (
-          <p className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta}`}>
-            {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
-            <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>
-          </p>
+        <div
+          ref={bubbleRef}
+          data-msg-id={message.id}
+          tabIndex={p.tabStop ? 0 : -1}
+          aria-describedby={menuable ? MENU_HINT_ID : undefined}
+          onFocus={p.onFocused}
+          onKeyDown={onKeyDown}
+          onContextMenu={(e) => {
+            if (!menuable) return;
+            e.preventDefault();
+            p.onOpenMenu(e.currentTarget);
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          // The click that ends a long press must not also jump to a quote.
+          onClickCapture={(e) => {
+            if (press.takeFired()) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+          style={sliding ? { translate: `${slide.offset}px 0` } : undefined}
+          // A failed send fades to 75% (FAILED_BUBBLE_OPACITY): Figma's 55% left its text under AA.
+          // It snaps back with an ease-out and no overshoot (spec 10.4); it follows the finger with no lag.
+          className={`relative flex max-w-full min-w-0 flex-col gap-[4px] rounded-[20px] px-[14px] py-[9px] select-none [-webkit-touch-callout:none] [touch-action:pan-y_pinch-zoom] ${
+            sliding ? 'transition-[scale,box-shadow]' : 'transition-[scale,box-shadow,translate]'
+          } duration-200 ease-out ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
+        >
+          {p.reply && !deleted && <ReplyQuote reply={p.reply} mine={mine} tabStop={p.tabStop} onJump={p.onJumpToReply} />}
+          {deleted ? (
+            <p className={`text-body ${meta}`}>ยกเลิกข้อความแล้ว</p>
+          ) : (
+            <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+          )}
+          {/* A failed send has no time: it never reached the server (Figma D11). */}
+          {!failed && (
+            <p className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta}`}>
+              {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
+              <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>
+            </p>
+          )}
+        </div>
+        {/* Where there is a mouse, "…" shows beside the bubble on hover (spec 4.4 A). Out of the tab order
+            (Enter on the bubble does the same); still there for a screen reader's touch navigation. */}
+        {menuable && !p.lifted && (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="ตัวเลือกข้อความ"
+            aria-haspopup="menu"
+            onClick={() => bubbleRef.current && p.onOpenMenu(bubbleRef.current)}
+            className={`pointer-events-none absolute top-1/2 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100 ${
+              mine ? 'right-full mr-1' : 'left-full ml-1'
+            }`}
+          >
+            <Ellipsis aria-hidden className="size-5" />
+          </button>
         )}
       </div>
 
-      {mine && showStatus && failed && (
+      {mine && p.showStatus && failed && (
         <button
           type="button"
-          onClick={onRetry}
+          onClick={p.onRetry}
           // A text line to the eye, a 32 px target to the finger (spec 13).
           className={`flex min-h-[32px] cursor-pointer items-center gap-[6px] rounded-full text-meta text-danger ${FOCUS_RING}`}
         >
@@ -80,9 +248,9 @@ export function MessageItem({ message, mine, groupStart, showStatus, status, rep
           ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง
         </button>
       )}
-      {mine && showStatus && !failed && status && (
+      {mine && p.showStatus && !failed && p.status && (
         <p aria-live="polite" className="mt-[4px] text-meta text-sub">
-          {statusText[status]}
+          {statusText[p.status]}
         </p>
       )}
     </div>
@@ -91,14 +259,15 @@ export function MessageItem({ message, mine, groupStart, showStatus, status, rep
 
 /**
  * The replied-to message inside the bubble (Figma "Reply quote"): a bar, the name in bold and one
- * or two lines of its text. Tapping it jumps there.
+ * or two lines of its text. Tapping it jumps there. In the tab order only with its bubble.
  */
-function ReplyQuote({ reply, mine, onJump }: { reply: ReplyPreview; mine: boolean; onJump(): void }) {
+function ReplyQuote({ reply, mine, tabStop, onJump }: { reply: ReplyPreview; mine: boolean; tabStop: boolean; onJump(): void }) {
   const tone = mine ? 'bg-on-mine/10 focus-visible:outline-on-mine' : 'bg-chip focus-visible:outline-ink';
   const bar = mine ? 'bg-on-mine/70' : 'bg-peer-meta';
   return (
     <button
       type="button"
+      tabIndex={tabStop ? 0 : -1}
       onClick={onJump}
       className={`flex max-w-full cursor-pointer gap-2 self-start overflow-clip rounded-[10px] py-[6px] pr-[10px] text-left text-caption focus-visible:outline-2 focus-visible:outline-offset-2 ${tone}`}
     >

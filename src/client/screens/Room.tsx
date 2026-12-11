@@ -4,20 +4,24 @@ import { Composer } from '../components/Composer';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
 import { usePasswordNudge } from '../components/room/PasswordNudge';
+import { useComposerTarget } from '../components/room/useComposerTarget';
 import { RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
-import { short, Timeline } from '../components/room/Timeline';
+import { Timeline } from '../components/room/Timeline';
+import { useMessageMenu } from '../components/room/useMessageMenu';
 import { peerDisplayName } from '../copy';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
-import { isNearBottom, showScrollDown, unseenCount } from '../lib/room';
+import { isNearBottom, short, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
+import type { LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
 import { NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
+const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -39,7 +43,7 @@ const LIST_SPACE: CSSProperties = {
 export function Room({ roomId }: { roomId: string }) {
   const nav = useNav();
   const { me } = useSession();
-  const { rooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
+  const { rooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
     useRooms();
   const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
   const bottomChrome = useBarChrome('bottom');
@@ -53,10 +57,10 @@ export function Room({ roomId }: { roomId: string }) {
   const loadFailed = roomMeta?.status === 'error';
   // Blocked or unfriended (spec 7.2, D12): no composer, no presence in the header.
   const closed = summary !== undefined && !summary.canSend;
+  /** Known to take messages: reply, edit and unsend need it. */
+  const roomOpen = summary?.canSend === true;
 
   const [anchor, setAnchor] = useState<number | null | undefined>(undefined);
-  const [replyId, setReplyId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   // The header's scroll edge starts shown: a room opens scrolled to its end, and an edge that faded
   // in after the first scroll left messages bare under the title while the page slid in.
@@ -245,8 +249,17 @@ export function Room({ roomId }: { roomId: string }) {
     seenFailures.current = failures;
   }, [failures]);
 
-  // Task 10 opens the message menu here (reply, copy, edit, unsend); until then a bubble has none.
-  const openMenu = useCallback((_id: string, _anchor: HTMLElement) => {}, []);
+  const target = useComposerTarget(state?.messages, roomOpen);
+  const { replyId, editing } = target;
+  const menu = useMessageMenu({
+    messages: state?.messages ?? NO_MESSAGES,
+    meId: me.id,
+    peerName,
+    roomOpen,
+    onReply: target.reply,
+    onEdit: target.edit,
+    unsend: (id) => unsend(roomId, id),
+  });
 
   const timeline = useMemo(() => buildTimeline(messages, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [messages, anchor]);
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
@@ -289,9 +302,13 @@ export function Room({ roomId }: { roomId: string }) {
           cursors={cursors}
           statusId={lastStatusId(messages, me.id)}
           highlight={highlight}
+          roomOpen={roomOpen}
+          liftedId={menu.liftedId}
+          editingId={editing?.id ?? null}
           onRetry={(id) => retry(roomId, id)}
           onJump={(id) => void jumpTo(id)}
-          onOpenMenu={openMenu}
+          onOpenMenu={menu.openMenu}
+          onReply={target.reply}
         />
       </>
     );
@@ -345,27 +362,27 @@ export function Room({ roomId }: { roomId: string }) {
             <Composer
               disabledReason={banner === 'offline' ? 'offline' : null}
               waiting={!summary}
-              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: short(replyTarget.text, 40) } : null}
+              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: short(replyTarget.text, 80) } : null}
               editing={editing}
               onSend={(text) => {
                 const ok = send(roomId, text, replyId ?? undefined);
-                if (ok) setReplyId(null);
+                if (ok) target.clear();
                 return ok;
               }}
               onEdit={(id, text) => {
-                const ok = edit(roomId, id, text);
-                if (ok) setEditing(null);
+                // Saved unchanged: nothing to send, and no "แก้ไขแล้ว" on a message that wasn't.
+                const ok = text.trim() === editing?.text.trim() || edit(roomId, id, text);
+                if (ok) target.clear();
                 return ok;
               }}
-              onCancel={() => {
-                setReplyId(null);
-                setEditing(null);
-              }}
+              onCancel={target.clear}
               onTyping={() => typing(roomId)}
             />
           )}
         </div>
       </div>
+
+      {menu.overlay}
     </div>
   );
 }
