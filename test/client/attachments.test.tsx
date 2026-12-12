@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { AttachmentBody, UploadLine } from '@/client/components/AttachmentBubble';
@@ -292,6 +292,22 @@ it('iOS app: leaving during a pending fetch aborts it and neither shares nor toa
   await act(async () => { release(new Response('x')); await new Promise((r) => setTimeout(r, 0)); });
   expect(share).not.toHaveBeenCalled();
   expect(toastMock).not.toHaveBeenCalled();
+});
+
+it('iOS app: a tap still fetches and shares under StrictMode', async () => {
+  const share = vi.fn(async () => undefined);
+  const { fetchMock, a: first } = await iosFile(share);
+  await act(async () =>
+    root.render(
+      <StrictMode>
+        <AttachmentBody messageId="m1" mine files={[view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]} tabStop overlayTime={null} upload={undefined} onOpenMedia={() => undefined} onCancel={() => undefined} />
+      </StrictMode>,
+    ),
+  );
+  expect(first).toBeTruthy();
+  await tap(host.querySelector('a') as HTMLAnchorElement);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(share).toHaveBeenCalledTimes(1);
 });
 
 it('iOS app: the kept file is shared inside the second tap itself', async () => {

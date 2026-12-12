@@ -296,9 +296,10 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
   const [busy, setBusy] = useState(false);
   // The fetched file, kept while the room is open when iOS refused the share (the tap had lapsed): the next tap shares it at once.
   const kept = useRef<File | null>(null);
-  const abort = useRef(new AbortController());
+  const abort = useRef<AbortController | null>(null);
   useEffect(() => {
-    const ctl = abort.current;
+    const ctl = new AbortController();
+    abort.current = ctl;
     return () => {
       ctl.abort();
       kept.current = null;
@@ -363,7 +364,7 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
     const url = a.fullUrl;
     // The iOS home-screen app keeps its cookies apart from the sheet a link opens, so a link there is a blank 401:
     // fetch the file inside the app and hand it to the share sheet. There is no link fallback; a failure says so.
-    const alive = () => !abort.current.signal.aborted;
+    const alive = () => abort.current?.signal.aborted === false;
     const cannot = () => toast('เครื่องนี้เปิดไฟล์นี้ไม่ได้', { id: `file-cannot:${a.id}` });
     const share = (file: File) => {
       navigator.share({ files: [file] }).then(
@@ -390,7 +391,7 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
         return;
       }
       setBusy(true);
-      fetchAsFile({ id: a.id ?? a.key, name: a.name, mime: a.mime }, abort.current.signal).then(
+      fetchAsFile({ id: a.id ?? a.key, name: a.name, mime: a.mime }, abort.current?.signal).then(
         (f) => {
           if (!alive()) return;
           setBusy(false);
