@@ -84,9 +84,10 @@ after repeated hits from one IP). Flaky at every size: facebook.com/facebook (3/
 
 ## Decision
 
-- Where: link preview parsing runs in the ChatRoom DO. Variant A (Worker) is within 10 ms at 128 KB and
-  512 KB but exceeds it at 1 MB (P90 11.9 ms, P99 18.6 ms), and Workers Free ends requests that overrun
-  consistently. Variant B costs about 1 ms in the Worker and about 2-5 ms in the DO, with a 30 s DO limit.
+- Where: link preview parsing runs in the ChatRoom DO: both the fetch and the parse run inside the DO. The spike
+  used one dedicated `spike-preview` object; Task 20 runs it in the room that owns the message. Variant A (Worker) is within 10 ms at 128 KB and
+  512 KB but exceeds it at 1 MB (P90 11.9 ms, P99 18.6 ms), and Workers Free can end requests that overrun
+  consistently. (No 1102 appeared in the run despite the 18.6 ms P99, so this is a margin argument, not an observed failure.) Variant B costs about 1 ms in the Worker and about 2-5 ms in the DO, with a 30 s DO limit.
 - `PREVIEW_MAX_HTML_BYTES = 131_072` (128 KB): the smallest of the three sizes, and all 13 URLs that have
   og:title at 1 MB still get it at 128 KB (13 of 13, above the 90 % rule). This replaces the 524_288 default.
 

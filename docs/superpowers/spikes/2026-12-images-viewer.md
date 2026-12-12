@@ -9,7 +9,8 @@ Date: 2026-12-12
   2048, 640 and 24 px long edge (never upscaled), showing size and time. Poster: hidden `<video>` -> a frame ->
   canvas. Viewer: full-screen image with pinch-zoom (touch events, `touch-action: none`), swipe, and save through
   `navigator.share({ files })`.
-- Device: the owner's iPhone, Safari in a tab (not the home-screen app), 2026-12-12.
+- Device: the owner's iPhone, Safari (the page showed "standalone: no" in her screenshot, so not the home-screen app), 2026-12-12. Dev
+  versions 86cb2c81 (round 1) and 800cc937 (poster fix, round 2).
 
 ## Results
 
@@ -40,10 +41,11 @@ in Safari the page reloads instead.
   Method 2 (`play()` then pause after the first `timeupdate`) is a documented fallback only; it was not needed.
   A detached element that waits for `loadeddata` must not be used.
 - Task 16 viewer: it stays a layer on the navigator stack, and back (including the edge-swipe `popstate` in the
-  home-screen app) closes it; it does not rely on Safari edge-swipe, which reloads the page. Whether it closes itself
-  with `history.back()` is a design choice for Task 16, not something this spike measured.
+  home-screen app) closes it; it does not rely on Safari edge-swipe, which reloads the page. The viewer closes through the
+  navigator's `back()`, which calls `history.back()` (the plan's design, R15). The spike's own page also called
+  `history.back()` on its close button, but its edge-swipe behaviour was not observed (item 5 is open).
 
 ## Notes and caveats
 
-- Only Safari in a tab was tested; the home-screen app and the three viewer behaviours (4-6) are still open.
+- Only Safari (not standalone) was tested; the home-screen app and the three viewer behaviours (4-6) are still open.
 - The spike page, route wiring and test code were removed and dev redeployed (by the controller).
