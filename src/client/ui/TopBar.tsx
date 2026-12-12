@@ -22,7 +22,7 @@ export const FADE = 56;
 /** The blur radii (px) of the progressive blur's layers: weakest (far end) to strongest (next to the bar). */
 export const BLUR_STEPS = [1, 2, 4, 8, 16] as const;
 /** The tint's strength (%) next to and behind the bar. */
-const TINT = 85;
+const TINT = 92;
 const FAR = 100000;
 
 type Stop = readonly [distanceFromFarEnd: number, alpha: number];
@@ -53,7 +53,8 @@ const BLUR_MASKS = {
   top: BLUR_STEPS.map((_, k) => along('to bottom', bandStops(k), maskColour)),
   bottom: BLUR_STEPS.map((_, k) => along('to top', bandStops(k), maskColour)),
 };
-const TINT_STOPS: Stop[] = [[0, 0], [FADE, 1], [FAR, 1]];
+/** The tint eases in from the far end, then climbs fast so a dark bubble is mostly hidden before the bar. */
+const TINT_STOPS: Stop[] = [[0, 0], [0.25 * FADE, 0.35], [0.5 * FADE, 0.75], [0.75 * FADE, 0.95], [FADE, 1], [FAR, 1]];
 const TINT_FILL = { top: along('to bottom', TINT_STOPS, tintColour), bottom: along('to top', TINT_STOPS, tintColour) };
 
 const BARS: Record<Chrome, { top: string; bottom: string }> = {

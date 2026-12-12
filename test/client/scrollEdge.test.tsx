@@ -26,6 +26,7 @@ it('floating renders one scroll edge: 5 masked blur layers with rising radii and
     const tint = wrapper.querySelectorAll<HTMLElement>('[data-tint]');
     expect(tint).toHaveLength(1);
     expect(tint[0]!.getAttribute('style')).toMatch(/linear-gradient\(.*var\(--color-bg\)/);
+    expect(tint[0]!.getAttribute('style')).toContain('var(--color-bg) 92%');
     expect(wrapper.children).toHaveLength(6);
   }
 });
