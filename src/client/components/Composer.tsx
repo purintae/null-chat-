@@ -60,7 +60,7 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
       if (draft.current === null) draft.current = latestText.current;
       setText(editingText ?? '');
       setError(null);
-      area.current?.focus();
+      area.current?.focus({ preventScroll: true });
     } else if (draft.current !== null) {
       setText(draft.current);
       draft.current = null;
@@ -68,8 +68,24 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
   }, [editingId, editingText]);
   const replyKey = replyTo?.text;
   useEffect(() => {
-    if (replyKey !== undefined) area.current?.focus();
+    if (replyKey !== undefined) area.current?.focus({ preventScroll: true });
   }, [replyKey]);
+
+  // iPhone: a tap that focuses the field makes iOS scroll the whole page to reveal it, and useKeyboardInsets
+  // then fights that scroll (the room "bounces"). So the first tap focuses the field itself, with
+  // preventScroll; once it has the focus, touches (caret, selection, loupe) stay native. A native listener
+  // with passive: false, so preventDefault is certain to hold (React's touch handlers are not guaranteed that).
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const onTouchEnd = (e: Event) => {
+      if (el.disabled || document.activeElement === el) return;
+      e.preventDefault();
+      el.focus({ preventScroll: true });
+    };
+    el.addEventListener('touchend', onTouchEnd, { passive: false });
+    return () => el.removeEventListener('touchend', onTouchEnd);
+  }, []);
 
   // Grow with the text, up to five lines; then it scrolls inside.
   useLayoutEffect(() => {
@@ -129,7 +145,7 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
     onCancel();
     // ✕ goes away under a keyboard or mouse user's focus: the field takes it. A tap on a phone
     // that left nothing focused doesn't bring the keyboard up.
-    if (form.current?.contains(document.activeElement)) area.current?.focus();
+    if (form.current?.contains(document.activeElement)) area.current?.focus({ preventScroll: true });
   }
 
   return (
