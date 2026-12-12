@@ -5,10 +5,12 @@ import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
 import { FILE_MAX_BYTES } from '@/shared/limits';
 import { prepareForSend } from '../files/prepare';
-import { prepareFile, type PreparedFile } from '../files/resize';
+import { toLocalAttachments } from '../files/local';
+import { isHeic, prepareFile, type PreparedFile } from '../files/resize';
 import { fileTypeLabel, refusalToasts, type Refused } from '../lib/media';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { toast } from '../ui/toast';
+import { MENU_CARD, MENU_ROW, MENU_SEPARATOR } from './MessageMenu';
 
 // ---- the tray: what is chosen and waiting to be sent (Figma P1.2, Jean's decision 2) ----
 
@@ -20,10 +22,7 @@ export interface TrayItem {
 }
 
 let trayKey = 0;
-const previewOf = (f: PreparedFile): string | null => {
-  const blob = f.thumb ?? (f.kind === 'image' ? f.blob : null);
-  return blob ? URL.createObjectURL(blob) : null;
-};
+const previewOf = (f: PreparedFile): string | null => toLocalAttachments([f], () => '')[0]!.previewUrl;
 
 /**
  * The files chosen for the next message. Each is prepared as it arrives (a picture shrunk, a video's poster
@@ -51,6 +50,14 @@ export function useTray() {
     const refused: Refused[] = [];
     const resizeFailed: string[] = [];
     for (const f of files) {
+      // Only a picture that will be shrunk can come out smaller: anything else is its raw size, so a
+      // 100 MB+ video or file is refused before a poster is decoded for it.
+      const shrinks = !asFile && f.type.startsWith('image/') && !isHeic(f);
+      if (!shrinks && (f.size > FILE_MAX_BYTES || f.size === 0)) {
+        setPreparing((n) => n - 1);
+        refused.push({ name: f.name || null, size: f.size, reason: f.size === 0 ? 'empty' : 'too_big' });
+        continue;
+      }
       let prepared: { file: PreparedFile; resizeFailed: boolean };
       try {
         prepared = await prepareForSend(f, asFile);
@@ -158,16 +165,12 @@ function TrayTile({ item, onRemove }: { item: TrayItem; onRemove(): void }) {
 
 // ---- the + button and its menu (Figma P1) ----
 
-/** One row (the kit's menu row, as in the message menu), the label leading and its icon trailing. */
-const ROW =
-  'relative flex min-h-[44px] cursor-pointer items-center justify-between gap-6 rounded-[16px] px-[14px] py-2 text-body whitespace-nowrap outline-none select-none data-[highlighted]:bg-ink/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink [&_svg]:size-5 [&_svg]:shrink-0';
-
 /** A menu that leaves after this long even if its fade-out never reports back. */
 const CLOSED_AFTER_MS = 600;
 
 function Item({ label, sub, icon: Icon, onSelect }: { label: string; sub?: string; icon: LucideIcon; onSelect(): void }): ReactNode {
   return (
-    <MenuItem label={label} onSelect={onSelect} className={ROW}>
+    <MenuItem label={label} onSelect={onSelect} className={MENU_ROW}>
       <span className="flex flex-col">
         <span>{label}</span>
         {sub && <span className="text-caption text-sub">{sub}</span>}
@@ -225,7 +228,8 @@ export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick(f
         }}
       />
       <input {...hidden} ref={media} accept="image/*,video/*" onChange={take(false)} />
-      <input {...hidden} ref={any} onChange={take(false)} />
+      {/* "ไฟล์" means a file: originals, not shrunk (R44). */}
+      <input {...hidden} ref={any} onChange={take(true)} />
       <input {...hidden} ref={original} accept="image/*" onChange={take(true)} />
       {menu && (
         <AttachMenu
@@ -276,14 +280,14 @@ function AttachMenu(p: { anchor: HTMLElement; open: boolean; onClose(): void; on
           <GlassCard
             {...SURFACE_CARD}
             // The message menu's card and motion: it fades in where it lies; no scale with reduced motion (spec 13).
-            className="min-w-[272px] overflow-visible! rounded-[24px] p-1.5 text-ink! outline-none origin-(--transform-origin) transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:duration-100 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 motion-reduce:scale-100!"
+            className={`min-w-[272px] ${MENU_CARD}`}
           />
         }
       >
         <div className="flex flex-col">
           <Item label="รูปและวิดีโอ" icon={Images} onSelect={p.onMedia} />
           <Item label="ไฟล์" icon={Paperclip} onSelect={p.onFile} />
-          <MenuSeparator className="mx-[14px] my-1 h-px shrink-0 bg-ink/15" />
+          <MenuSeparator className={MENU_SEPARATOR} />
           <Item label="ส่งรูปเป็นไฟล์" sub="ไม่ย่อรูป ได้ไฟล์ต้นฉบับ" icon={FileImage} onSelect={p.onOriginal} />
         </div>
       </MenuContent>

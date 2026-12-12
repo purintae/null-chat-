@@ -392,7 +392,8 @@ export function Room({ roomId }: { roomId: string }) {
               }}
               onSendFiles={(files, text) => {
                 const res = sendFiles(roomId, files, text, replyId ?? undefined);
-                target.clear();
+                // The reply stays when nothing was sent (every file refused, no text).
+                if (res.refused.length < files.length || text.trim() !== '') target.clear();
                 return res;
               }}
               onEdit={(id, text) => {

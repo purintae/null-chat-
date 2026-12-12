@@ -10,6 +10,10 @@ export type OpenMedia = (messageId: string, attachmentId: string) => void;
 /** The sheet laid over a picture: dark in both themes, at the opacities of Figma (time and length 65%). */
 const PILL = 'rounded-full bg-media-bg/65 px-[8px] py-[2px] text-meta whitespace-nowrap text-media-ink';
 
+/** A ring on the inside of a tile or row, in a colour that shows on a picture (the bubble clips an outside ring). */
+const TILE_FOCUS = 'outline-none';
+const ROW_FOCUS = 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current';
+
 const cancellable = (u: OutboxStatus | undefined): boolean => u?.kind === 'preparing' || u?.kind === 'uploading';
 
 // ---- loading a picture: placeholder first, then the thumb fades in; a 404 says the file is gone ----
@@ -63,7 +67,7 @@ function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; 
       aria-label={gone ? 'ไฟล์นี้ถูกลบแล้ว' : failed ? 'โหลดไม่ได้ แตะเพื่อลองใหม่' : label}
       disabled={gone || (!failed && !openable)}
       onClick={failed ? load.retry : onOpen}
-      className={`relative block size-full cursor-pointer overflow-hidden disabled:cursor-default ${video && !a.thumbUrl ? 'bg-media-bg' : 'bg-chip'} ${FOCUS_RING}`}
+      className={`group/tile relative block size-full cursor-pointer overflow-hidden disabled:cursor-default ${video && !a.thumbUrl ? 'bg-media-bg' : 'bg-chip'} ${TILE_FOCUS}`}
     >
       {a.placeholder && <img aria-hidden alt="" src={a.placeholder} draggable={false} className="absolute inset-0 size-full scale-110 object-cover blur-[10px]" />}
       {a.thumbUrl && !gone && (
@@ -103,6 +107,8 @@ function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; 
           )}
         </>
       )}
+      {/* The focus ring, inside the tile: light with a dark edge, so it shows on any picture. */}
+      <span aria-hidden className="pointer-events-none absolute inset-0 hidden border-[3px] border-media-ink [box-shadow:inset_0_0_0_2px_var(--color-media-bg)] group-focus-visible/tile:block" />
       {more !== undefined && more > 0 && (
         <span aria-hidden className="absolute inset-0 flex items-center justify-center bg-media-bg/55 text-title-lg font-bold text-media-ink">
           +{more}
@@ -123,15 +129,17 @@ function UploadRing({ upload, onCancel }: { upload: OutboxStatus; onCancel(): vo
   const spin = upload.kind === 'preparing';
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-media-bg/30">
-      <div
-        role="progressbar"
-        aria-label={spin ? 'กำลังเตรียมไฟล์' : 'กำลังอัป'}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={upload.kind === 'uploading' ? pct : undefined}
-        className="relative flex size-[56px] items-center justify-center rounded-full bg-media-bg/55 text-media-ink"
-      >
-        <svg aria-hidden viewBox="0 0 56 56" className={`absolute inset-0 size-full -rotate-90 ${spin ? 'motion-safe:animate-spin' : ''}`}>
+      <div className="relative flex size-[56px] items-center justify-center rounded-full bg-media-bg/55 text-media-ink">
+        {/* The progress and the ✕ are siblings: a progressbar's children are hidden from VoiceOver. */}
+        <svg
+          role="progressbar"
+          aria-label={spin ? 'กำลังเตรียมไฟล์' : 'กำลังอัป'}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={upload.kind === 'uploading' ? pct : undefined}
+          viewBox="0 0 56 56"
+          className={`absolute inset-0 size-full -rotate-90 ${spin ? 'motion-safe:animate-spin' : ''}`}
+        >
           <circle cx="28" cy="28" r={RING_R} fill="none" strokeWidth="3" className="stroke-media-ink/30" />
           <circle
             cx="28"
@@ -333,7 +341,7 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
   // Tapping a file downloads it (R41); a file still going up, or gone, is not a link.
   if (a.fullUrl && !uploading && !gone) {
     return (
-      <a href={a.fullUrl} download={a.name ?? ''} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${FOCUS_RING}`}>
+      <a href={a.fullUrl} download={a.name ?? ''} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${ROW_FOCUS}`}>
         {body}
       </a>
     );

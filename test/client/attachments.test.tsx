@@ -125,3 +125,48 @@ it('a retryable failure offers both retry and remove', async () => {
   await act(async () => buttons[1]!.click());
   expect(remove).toHaveBeenCalledTimes(1);
 });
+
+it('the ✕ is not inside the progressbar (VoiceOver drops a progressbar\'s children)', async () => {
+  await show([view({ id: null, fullUrl: null, thumbUrl: 'blob:x' })], { kind: 'uploading', pct: 10 });
+  const bar = host.querySelector('[role="progressbar"]') as Element;
+  const cancel = host.querySelector('button[aria-label="ยกเลิกการส่งไฟล์"]') as Element;
+  expect(bar.contains(cancel)).toBe(false);
+  expect(cancel).not.toBeNull();
+});
+
+// ---- the bubble itself ----
+import { MessageItem } from '@/client/components/MessageItem';
+import type { LocalMessage } from '@/client/store';
+
+const noActions = { reply: false, copy: false, edit: false, unsend: false };
+async function bubble(over: Partial<LocalMessage>, upload?: OutboxStatus) {
+  const message = {
+    id: 'm1', roomId: 'r', seq: 1, senderId: 'me', type: 'attachment', text: '', entities: [], attachmentIds: [], attachments: [], replyToId: null, forwardedFrom: null,
+    threadId: null, flags: 0, linkPreview: null, createdAt: 1, editedAt: null, deletedAt: null, status: 'sent',
+    localAttachments: [{ localId: 'l', kind: 'image', mime: 'image/jpeg', size: 1, name: null, width: 1536, height: 2048, durationMs: null, placeholder: null, previewUrl: 'blob:x' }],
+    ...over,
+  } as LocalMessage;
+  await act(async () =>
+    root.render(
+      <MessageItem message={message} mine groupStart showStatus={false} status={null} reply={null} highlighted={false} actions={noActions} lifted={false} editing={false} tabStop
+        upload={upload} onRetry={() => undefined} onCancel={() => undefined} onOpenMedia={() => undefined} onJumpToReply={() => undefined} onOpenMenu={() => undefined}
+        onSwipeReply={() => undefined} onFocused={() => undefined} />,
+    ),
+  );
+  return host.querySelector('[data-msg-id]') as HTMLElement;
+}
+
+it('a captioned picture keeps the bubble at the picture width, so a long caption wraps inside it', async () => {
+  const el = await bubble({ text: 'ร้านเดิมเลย '.repeat(40) });
+  expect(el.className).toContain('w-[262px]');
+  expect(el.className).toContain('max-w-full');
+});
+
+it('the time sits on a picture only when nothing is going up', async () => {
+  await bubble({});
+  expect(host.querySelector('[data-msg-id] time')).not.toBeNull();
+  await bubble({ status: 'sending' }, { kind: 'uploading', pct: 5 });
+  expect(host.querySelector('[data-msg-id] time')).toBeNull();
+  await bubble({ status: 'sending' }, { kind: 'preparing' });
+  expect(host.querySelector('[data-msg-id] time')).toBeNull();
+});

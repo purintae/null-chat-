@@ -61,7 +61,7 @@ function StorageCard() {
             >
               <div className="h-full rounded-full bg-ink" style={{ width: `${f.fill * 100}%` }} />
               {[f.warnAt, f.blockAt].map((at) => (
-                <span key={at} aria-hidden className="absolute top-1/2 h-[16px] w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink" style={{ left: `${at * 100}%` }} />
+                <span key={at} aria-hidden className="absolute top-1/2 h-[16px] w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink [box-shadow:0_0_0_2px_var(--color-surface)]" style={{ left: `${at * 100}%` }} />
               ))}
             </div>
             <p className="mt-[8px] text-caption text-sub">

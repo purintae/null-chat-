@@ -88,7 +88,9 @@ export function MessageItem(p: Props) {
   const hasFiles = files.length > 0;
   const caption = !deleted && message.text !== null && message.text.trim() !== '' ? message.text : null;
   // Nothing but pictures and videos: the time sits on the picture (Figma P2), not in a bar under it.
-  const timeOnMedia = hasFiles && caption === null && !failed && p.reply === null && files.every(isMedia);
+  const timeOnMedia = hasFiles && caption === null && !failed && p.reply === null && p.upload === undefined && files.every(isMedia);
+  const going = hasFiles && p.upload !== undefined && p.upload.kind !== 'failed';
+  const mediaOnly = hasFiles && caption === null && p.reply === null && files.every(isMedia);
   const bubble = mine ? 'bg-bubble-mine text-on-mine' : 'bg-bubble-peer text-ink';
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
   const timeContent = (
@@ -226,7 +228,7 @@ export function MessageItem(p: Props) {
           // It snaps back with an ease-out and no overshoot (spec 10.4); it follows the finger with no lag.
           className={`relative flex max-w-full min-w-0 flex-col rounded-[20px] select-none [-webkit-touch-callout:none] [touch-action:pan-y_pinch-zoom] ${
             sliding ? 'transition-[scale,box-shadow]' : 'transition-[scale,box-shadow,translate]'
-          } duration-200 ease-out ${hasFiles ? 'overflow-hidden' : 'gap-[4px] px-[14px] py-[9px]'} ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
+          } duration-200 ease-out ${hasFiles ? 'w-[262px] overflow-hidden' : 'gap-[4px] px-[14px] py-[9px]'} ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
         >
           {p.reply && !deleted && (
             <div className={hasFiles ? 'px-[14px] pt-[9px]' : 'contents'}>
@@ -251,8 +253,10 @@ export function MessageItem(p: Props) {
             caption !== null && <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${hasFiles ? 'px-[14px] pt-[9px]' : ''}`}>{caption}</p>
           )}
           {/* A failed send has no time: it never reached the server (Figma D11). */}
-          {!failed && !timeOnMedia && (
-            <p className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta} ${hasFiles ? 'px-[14px] pt-[4px] pb-[9px]' : ''}`}>{timeContent}</p>
+          {/* While its files go there is no time yet (Figma P6): the row keeps its space (invisible) so nothing
+              moves at the ack, except under a picture alone, where the time later lands on the picture. */}
+          {!failed && !timeOnMedia && !(going && mediaOnly) && (
+            <p aria-hidden={going || undefined} className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta} ${hasFiles ? 'px-[14px] pt-[4px] pb-[9px]' : ''} ${going ? 'invisible' : ''}`}>{timeContent}</p>
           )}
         </div>
         {/* Where there is a mouse, "…" shows beside the bubble on hover (spec 4.4 A). Out of the tab order
