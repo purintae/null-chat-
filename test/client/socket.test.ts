@@ -374,6 +374,70 @@ describe('ChatSocket', () => {
     expect((last().frames() as ClientMsg[]).at(-1)).toMatchObject({ t: 'presence', roomId: 'r1' });
   });
 
+  describe('presence heartbeat', () => {
+    const presences = (ws: FakeWS) => (ws.frames().filter((f) => f !== 'ping') as ClientMsg[]).filter((f) => f.t === 'presence');
+    const setVisibility = (v: 'visible' | 'hidden') =>
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(v);
+
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Advances in 25 s steps, answering each ping, so the socket is never judged dead. */
+    const beats = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        vi.advanceTimersByTime(25_000);
+        last().pong();
+      }
+    };
+
+    it('resends the current presence every 25 s while visible', () => {
+      setVisibility('visible');
+      const { sock } = setup();
+      last().open();
+      sock.setActiveRoom('r1');
+      const before = presences(last()).length;
+      vi.advanceTimersByTime(24_999);
+      expect(presences(last())).toHaveLength(before);
+      vi.advanceTimersByTime(1);
+      expect(presences(last())).toHaveLength(before + 1);
+      expect(presences(last()).at(-1)).toEqual({ t: 'presence', visible: true, roomId: 'r1' });
+      last().pong();
+      beats(2);
+      expect(presences(last())).toHaveLength(before + 3);
+    });
+
+    it('beats with roomId null on the chat list, so the device still counts as on screen', () => {
+      setVisibility('visible');
+      setup();
+      last().open();
+      vi.advanceTimersByTime(25_000);
+      expect(presences(last())).toEqual([{ t: 'presence', visible: true, roomId: null }]);
+    });
+
+    it('sends nothing while hidden, and resumes when visible again', () => {
+      const spy = setVisibility('hidden');
+      setup();
+      last().open();
+      beats(4);
+      expect(presences(last())).toEqual([]);
+      spy.mockReturnValue('visible');
+      beats(1);
+      expect(presences(last())).toHaveLength(1);
+    });
+
+    it('stops with the socket: none after a close, and a reconnect does not double the beat', () => {
+      setVisibility('visible');
+      setup();
+      const first = last();
+      first.open();
+      first.drop();
+      vi.advanceTimersByTime(500);
+      last().open();
+      vi.advanceTimersByTime(25_000);
+      expect(presences(first)).toEqual([]);
+      expect(presences(last())).toHaveLength(1);
+    });
+  });
+
   it('resync sends hello for the given rooms', () => {
     const { sock } = setup();
     last().open();

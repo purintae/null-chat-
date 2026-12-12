@@ -8,6 +8,7 @@ import { adminRoutes } from './http/admin';
 import { authRoutes } from './http/auth';
 import { friendRoutes } from './http/friends';
 import { loginRoutes } from './http/login';
+import { pushRoutes } from './http/push';
 import { roomRoutes } from './http/rooms';
 import { sessionRoutes } from './http/sessions';
 import { socketRoutes } from './http/socket';
@@ -27,6 +28,7 @@ app.route('/', adminRoutes);
 app.route('/', friendRoutes);
 app.route('/', roomRoutes);
 app.route('/', activityRoutes);
+app.route('/', pushRoutes);
 
 /** `/api/*` is the API; `/assets/*` (also worker-first) is the build's files, 404 when missing. */
 export default {

@@ -1,3 +1,4 @@
+import { PRESENCE_BEAT_MS } from '@/shared/limits';
 import { CLOSE_POLICY, CLOSE_SESSION_REVOKED, type ClientMsg, type ServerMsg } from '@/shared/protocol';
 import { noteServerTime } from './clock';
 
@@ -57,6 +58,7 @@ export class ChatSocket {
   private forcedFor: string | null = null;
   private ackTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private beatTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private stableTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -264,6 +266,11 @@ export class ChatSocket {
   private startPing(): void {
     this.stopPing();
     this.pingTimer = setInterval(() => this.ping(), PING_MS);
+    // A ping is answered without waking the server, so it cannot say "still on screen". Presence can:
+    // while visible, say it again, or the server treats this device as off screen after PRESENCE_STALE_MS.
+    this.beatTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') this.sendPresence();
+    }, PRESENCE_BEAT_MS);
   }
 
   /** Sends a ping; without any pong within PONG_TIMEOUT_MS the socket is dropped. */
@@ -284,6 +291,8 @@ export class ChatSocket {
   private stopPing(): void {
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
+    if (this.beatTimer) clearInterval(this.beatTimer);
+    this.beatTimer = null;
     this.clearPong();
   }
 

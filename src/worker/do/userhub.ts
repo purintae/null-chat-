@@ -12,10 +12,14 @@ import {
   CLOSE_POLICY,
   CLOSE_SESSION_REVOKED,
   type ClientMsg,
+  type RoomEvent,
   type ServerMsg,
 } from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { Env } from '../env';
+import { activityPush, messagePush, testPush, type PushPayload } from '../push/payload';
+import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
+import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
 
 /** Per-socket state, kept in the hibernation-safe attachment. */
 interface SocketState {
@@ -36,6 +40,24 @@ const ACTIVITY_SEEN = 'activity_seen_at';
 const ACTIVITY_KEEP = 200;
 /** Kinds that get resolved, so an unresolved duplicate means "already shown". */
 const DEDUPED_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'login.request']);
+/** Kinds that also go out as a Web Push; `login.new` is only a log line. */
+const PUSH_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'friend.accepted', 'login.request', 'admin.storage']);
+/** A subscription is dropped after this many failed deliveries (429 or 5xx) in a row. */
+const PUSH_MAX_FAILS = 10;
+
+interface PushSubRow {
+  endpoint: string;
+  sessionId: string;
+  p256dh: string;
+  auth: string;
+}
+
+/** Error text for a log line: never the endpoint or the keys, whatever the cause quoted. */
+function safeError(err: unknown, sub: PushSubRow): string {
+  let msg = err instanceof Error ? err.message : 'unknown error';
+  for (const secret of [sub.endpoint, sub.p256dh, sub.auth]) if (secret) msg = msg.split(secret).join('<redacted>');
+  return msg.slice(0, 200);
+}
 
 /**
  * SQL for "this row is shown", given a JSON array of the users whose request to me is still open
@@ -75,6 +97,14 @@ function toActivityRow(r: RawActivity): ActivityRow {
     resolvedAt: r.resolved_at,
   };
 }
+
+const hostOf = (endpoint: string): string => {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return 'invalid';
+  }
+};
 
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isCursor = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -131,6 +161,9 @@ function closeQuietly(ws: WebSocket, code: number, reason: string): boolean {
 
 export class UserHub extends DurableObject<Env> {
   private dummyHash: Promise<string> | undefined;
+  /** How a push request leaves the Worker. Tests replace it so nothing touches the network. */
+  pushTransport: (r: Request) => Promise<Response> = (r) => fetch(r);
+  private readonly pushing = new Set<Promise<void>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -141,6 +174,12 @@ export class UserHub extends DurableObject<Env> {
          created_at INTEGER, resolution TEXT, resolved_at INTEGER)`,
     );
     this.ctx.storage.sql.exec('CREATE INDEX IF NOT EXISTS activity_created ON activity (created_at)');
+    this.ctx.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS push_subs (
+         endpoint TEXT PRIMARY KEY, session_id TEXT, p256dh TEXT, auth TEXT,
+         created_at INTEGER, fails INTEGER DEFAULT 0)`,
+    );
+    this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room_badge (room_id TEXT PRIMARY KEY, unread INTEGER)');
   }
 
   /**
@@ -165,6 +204,7 @@ export class UserHub extends DurableObject<Env> {
         // Keep the row, move its date forward, and tell the sockets once.
         sql.exec('UPDATE activity SET created_at = MAX(created_at, ?) WHERE id = ?', i.createdAt ?? Date.now(), dup[0]!.id);
         await this.deliver({ t: 'activity.changed' });
+        this.pushActivityLater(dup[0]!.id);
         return dup[0]!.id;
       }
     }
@@ -172,6 +212,7 @@ export class UserHub extends DurableObject<Env> {
     // A row the prune dropped at once (older than the 200 newest) was never kept.
     if (id === null) return null;
     await this.deliver({ t: 'activity.changed' });
+    this.pushActivityLater(id);
     return id;
   }
 
@@ -618,6 +659,7 @@ export class UserHub extends DurableObject<Env> {
   async kickSessions(sessionIds: string[]): Promise<void> {
     const now = Date.now();
     for (const id of sessionIds) this.ctx.storage.kv.put(REVOKED_PREFIX + id, now);
+    await this.pushDropSessions(sessionIds);
     const ids = new Set(sessionIds);
     await this.closeRevoked((s) => ids.has(s.sessionId));
   }
@@ -629,7 +671,210 @@ export class UserHub extends DurableObject<Env> {
    */
   async kickAll(): Promise<void> {
     this.ctx.storage.kv.put(REVOKED_ALL, Date.now());
+    this.ctx.storage.sql.exec('DELETE FROM push_subs');
     await this.closeRevoked(() => true);
+  }
+
+  // ---- Web Push (spec 7.5) -------------------------------------------------------------------
+
+  /**
+   * Stores this session's subscription. A session holds one (the older ones are dropped), and an
+   * endpoint that arrives under a new session is rebound to it. False for a revoked session, so a
+   * kicked device cannot subscribe again. `userId` is only needed when no socket ever told the hub.
+   */
+  async pushSubscribe(sessionId: string, sub: PushSubscriptionKeys, userId?: string): Promise<boolean> {
+    if (this.isRevoked(sessionId)) return false;
+    if (!isPushEndpointAllowed(sub.endpoint)) throw new Error('invalid endpoint');
+    if (userId) this.ctx.storage.kv.put('userId', userId);
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        `INSERT INTO push_subs (endpoint, session_id, p256dh, auth, created_at, fails) VALUES (?1, ?2, ?3, ?4, ?5, 0)
+         ON CONFLICT(endpoint) DO UPDATE SET session_id = ?2, p256dh = ?3, auth = ?4, fails = 0`,
+        sub.endpoint,
+        sessionId,
+        sub.p256dh,
+        sub.auth,
+        Date.now(),
+      );
+      sql.exec('DELETE FROM push_subs WHERE session_id = ? AND endpoint != ?', sessionId, sub.endpoint);
+    });
+    return true;
+  }
+
+  async pushUnsubscribe(endpoint: string): Promise<void> {
+    this.ctx.storage.sql.exec('DELETE FROM push_subs WHERE endpoint = ?', endpoint);
+  }
+
+  /** Forgets the subscriptions of sessions that are gone. */
+  async pushDropSessions(ids: string[]): Promise<void> {
+    for (const id of ids) this.ctx.storage.sql.exec('DELETE FROM push_subs WHERE session_id = ?', id);
+  }
+
+  /** Sends the test push to this session's own subscription, whatever its screen state. Returns how many it tried. */
+  async pushTest(sessionId: string): Promise<number> {
+    const rows = this.pushSubs().filter((s) => s.sessionId === sessionId);
+    if (rows.length === 0) return 0;
+    try {
+      const badge = await this.loadBadge(this.ctx.storage.kv.get<string>('userId') ?? null);
+      await this.sendPush(rows, testPush(badge));
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'push-test-failed', error: err instanceof Error ? err.message.slice(0, 200) : 'unknown' }));
+    }
+    return rows.length;
+  }
+
+  /** Resolves when the activity pushes started so far have finished. For tests. */
+  async pushIdle(): Promise<void> {
+    while (this.pushing.size > 0) await Promise.allSettled([...this.pushing]);
+  }
+
+  /**
+   * A room event for this user, from the room (it counts the unread). Tells every socket, remembers the
+   * room's unread for the app badge, and for a new message from someone else sends a Web Push to the
+   * devices that are off screen. Cheapest checks first: D1 is asked only when someone would get a push.
+   * Nothing here throws: a failed push must not look like a failed delivery.
+   */
+  async onRoomEvent(roomId: string, event: RoomEvent, unread: number): Promise<void> {
+    await this.deliver({ t: 'events', roomId, events: [event] });
+    try {
+      this.ctx.storage.sql.exec(
+        'INSERT INTO room_badge (room_id, unread) VALUES (?1, ?2) ON CONFLICT(room_id) DO UPDATE SET unread = ?2',
+        roomId,
+        unread,
+      );
+      if (event.kind !== 'message.created') return;
+      const userId = this.ctx.storage.kv.get<string>('userId');
+      if (!userId || event.message.senderId === userId) return;
+      const subs = this.pushSubs();
+      if (subs.length === 0) return;
+      const targets = new Set(pushTargets(this.deviceStates(), subs, roomId, Date.now()));
+      if (targets.size === 0) return;
+      const [rooms, sender] = await this.env.DB.batch([
+        this.env.DB.prepare('SELECT room_id, notify FROM room_members WHERE user_id = ?').bind(userId),
+        this.env.DB.prepare('SELECT profile_name FROM users WHERE id = ?').bind(event.message.senderId),
+      ]);
+      const mine = (rooms?.results ?? []) as { room_id: string; notify: string }[];
+      if (mine.find((r) => r.room_id === roomId)?.notify !== 'all') return;
+      const name = ((sender?.results ?? [])[0] as { profile_name: string } | undefined)?.profile_name ?? 'ข้อความใหม่';
+      await this.sendPush(
+        subs.filter((s) => targets.has(s.endpoint)),
+        messagePush(name, event.message, this.badgeOf(mine)),
+      );
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'push-failed', error: err instanceof Error ? err.message.slice(0, 200) : 'unknown' }));
+    }
+  }
+
+  /** Starts the push for a stored activity row without holding up whoever logged it. */
+  private pushActivityLater(id: string): void {
+    const p = this.pushActivity(id).finally(() => this.pushing.delete(p));
+    this.pushing.add(p);
+    this.ctx.waitUntil(p);
+  }
+
+  private async pushActivity(id: string): Promise<void> {
+    try {
+      const raw = this.ctx.storage.sql.exec<RawActivity>('SELECT * FROM activity WHERE id = ?', id).toArray()[0];
+      if (!raw) return;
+      const row = toActivityRow(raw);
+      if (!PUSH_KINDS.has(row.kind)) return;
+      const subs = this.pushSubs();
+      if (subs.length === 0) return;
+      // No room: a device on the chat list has roomId null too, so only on-screen sessions are skipped.
+      const targets = new Set(pushTargets(this.deviceStates(), subs, null, Date.now()));
+      if (targets.size === 0) return;
+      const userId = this.ctx.storage.kv.get<string>('userId');
+      const statements = [
+        this.env.DB.prepare('SELECT room_id, notify FROM room_members WHERE user_id = ?').bind(userId ?? ''),
+      ];
+      if (row.actorUserId) statements.push(this.env.DB.prepare('SELECT profile_name FROM users WHERE id = ?').bind(row.actorUserId));
+      const [rooms, actor] = await this.env.DB.batch(statements);
+      const name = ((actor?.results ?? [])[0] as { profile_name: string } | undefined)?.profile_name ?? null;
+      const payload = activityPush(row, name, this.badgeOf((rooms?.results ?? []) as { room_id: string; notify: string }[]));
+      if (!payload) return;
+      await this.sendPush(subs.filter((s) => targets.has(s.endpoint)), payload);
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'push-activity-failed', error: err instanceof Error ? err.message.slice(0, 200) : 'unknown' }));
+    }
+  }
+
+  private pushSubs(): PushSubRow[] {
+    return this.ctx.storage.sql
+      .exec<{ endpoint: string; session_id: string; p256dh: string; auth: string } & Record<string, SqlStorageValue>>(
+        'SELECT endpoint, session_id, p256dh, auth FROM push_subs',
+      )
+      .toArray()
+      .map((r) => ({ endpoint: r.endpoint, sessionId: r.session_id, p256dh: r.p256dh, auth: r.auth }));
+  }
+
+  /** One entry per open, non-revoked socket: what each device shows now. */
+  private deviceStates(): DeviceState[] {
+    const out: DeviceState[] = [];
+    for (const ws of this.openSockets()) {
+      const s = ws.deserializeAttachment() as SocketState | null;
+      if (s) out.push({ sessionId: s.sessionId, visible: s.visible, roomId: s.roomId, beatAt: s.beatAt });
+    }
+    return out;
+  }
+
+  /** Unread messages summed over the rooms that are not muted, from what each room last reported. */
+  private badgeOf(rooms: { room_id: string; notify: string }[]): number {
+    const loud = new Set(rooms.filter((r) => r.notify === 'all').map((r) => r.room_id));
+    let total = 0;
+    for (const r of this.ctx.storage.sql.exec<{ room_id: string; unread: number } & Record<string, SqlStorageValue>>('SELECT room_id, unread FROM room_badge')) {
+      if (loud.has(r.room_id)) total += r.unread;
+    }
+    return total;
+  }
+
+  /** The badge for a push that is not about one message. Without D1 it counts every room, not none. */
+  private async loadBadge(userId: string | null): Promise<number> {
+    if (userId) {
+      try {
+        const { results } = await this.env.DB.prepare('SELECT room_id, notify FROM room_members WHERE user_id = ?')
+          .bind(userId)
+          .all<{ room_id: string; notify: string }>();
+        return this.badgeOf(results);
+      } catch {
+        // fall through
+      }
+    }
+    return this.ctx.storage.sql.exec<{ n: number | null } & Record<string, SqlStorageValue>>('SELECT SUM(unread) AS n FROM room_badge').one().n ?? 0;
+  }
+
+  /** Sends to each subscription on its own: one failing endpoint never holds back the others. */
+  private async sendPush(subs: PushSubRow[], payload: PushPayload): Promise<void> {
+    await Promise.allSettled(subs.map((s) => this.sendOne(s, payload)));
+  }
+
+  private async sendOne(sub: PushSubRow, payload: PushPayload): Promise<void> {
+    const sql = this.ctx.storage.sql;
+    let res: Response;
+    try {
+      const req = await buildPushRequest(sub, payload, this.env, Date.now());
+      res = await this.pushTransport(req);
+    } catch (err) {
+      // A malformed stored key or a network error: the subscription stays, and nothing quotes it.
+      console.error(JSON.stringify({ event: 'push-send-failed', host: hostOf(sub.endpoint), error: safeError(err, sub) }));
+      return;
+    }
+    try {
+      await res.body?.cancel();
+    } catch {
+      // nothing to read
+    }
+    const status = res.status;
+    if (status >= 200 && status < 300) {
+      sql.exec('UPDATE push_subs SET fails = 0 WHERE endpoint = ? AND fails > 0', sub.endpoint);
+    } else if (status === 404 || status === 410) {
+      sql.exec('DELETE FROM push_subs WHERE endpoint = ?', sub.endpoint);
+    } else if (status === 429 || status >= 500) {
+      sql.exec('UPDATE push_subs SET fails = fails + 1 WHERE endpoint = ?', sub.endpoint);
+      sql.exec('DELETE FROM push_subs WHERE endpoint = ? AND fails >= ?', sub.endpoint, PUSH_MAX_FAILS);
+    } else {
+      console.error(JSON.stringify({ event: 'push-rejected', host: hostOf(sub.endpoint), status }));
+    }
   }
 
   /**

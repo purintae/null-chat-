@@ -485,23 +485,38 @@ export class ChatRoom extends DurableObject<Env> {
 
   /** Fans an already-stored event out to every member without blocking the caller. */
   private publish(roomId: string, event: RoomEvent): void {
-    const memberIds = this.ctx.storage.sql
-      .exec('SELECT user_id FROM members')
+    const sql = this.ctx.storage.sql;
+    // These events can change a member's unread count (and so the app badge): send each member their own.
+    const counts = event.kind === 'message.created' || event.kind === 'message.deleted' || event.kind === 'member.read';
+    const members = sql
+      .exec('SELECT user_id, last_read_seq FROM members')
       .toArray()
-      .map((r) => r.user_id as string);
-    this.ctx.waitUntil(this.fanOut(roomId, memberIds, event));
+      .map((r) => ({
+        id: r.user_id as string,
+        unread: counts
+          ? (
+              sql
+                .exec(
+                  'SELECT COUNT(*) AS n FROM messages WHERE sender_id != ? AND deleted_at IS NULL AND seq > ?',
+                  r.user_id as string,
+                  r.last_read_seq as number,
+                )
+                .one() as { n: number }
+            ).n
+          : null,
+      }));
+    this.ctx.waitUntil(this.fanOut(roomId, members, event));
   }
 
   /** Best effort: one unreachable hub must not stop the others. */
-  private async fanOut(roomId: string, memberIds: string[], event: RoomEvent): Promise<void> {
+  private async fanOut(roomId: string, members: { id: string; unread: number | null }[], event: RoomEvent): Promise<void> {
     await Promise.allSettled(
-      memberIds.map((id) =>
-        this.env.USER_HUB.get(this.env.USER_HUB.idFromName(id)).deliver({
-          t: 'events',
-          roomId,
-          events: [event],
-        }),
-      ),
+      members.map((m) => {
+        const hub = this.env.USER_HUB.get(this.env.USER_HUB.idFromName(m.id));
+        return m.unread === null
+          ? hub.deliver({ t: 'events', roomId, events: [event] })
+          : hub.onRoomEvent(roomId, event, m.unread);
+      }),
     );
   }
 }

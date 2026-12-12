@@ -50,3 +50,11 @@ export const OTHER_DEVICE_RECENT_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** A cached friend presence older than this is asked again at that friend's hub (a lost `online` delivery heals). */
 export const PRESENCE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/** A visible device resends its presence this often, so the server knows it is still on screen. */
+export const PRESENCE_BEAT_MS = 25_000;
+/** A device whose last frame is older than this is treated as off screen, even if it says it is visible. */
+export const PRESENCE_STALE_MS = 60_000;
+
+/** `POST /api/push/test` calls allowed per user per window. */
+export const PUSH_TEST_PER_USER = { limit: 5, windowSec: 600 } as const;
