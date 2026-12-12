@@ -25,7 +25,7 @@ const UNSUPPORTED = 'เบราว์เซอร์นี้ยังไม�
  */
 export function Notifications() {
   const nav = useNav();
-  const { support, on, refresh } = usePushState();
+  const { support, on, ready, refresh } = usePushState();
 
   function change(turnOn: boolean) {
     // enablePush asks for permission first thing: nothing may run (or be awaited) before it.
@@ -74,7 +74,7 @@ export function Notifications() {
 
       <ListGroup note={support === 'unsupported' ? UNSUPPORTED : NOTE} className="pt-[8px]">
         <li>
-          <SwitchRow icon={<Bell aria-hidden />} label="แจ้งเตือนบนเครื่องนี้" checked={on} disabled={support !== 'ok'} onChange={change} />
+          <SwitchRow icon={<Bell aria-hidden />} label="แจ้งเตือนบนเครื่องนี้" checked={on} disabled={!ready || support !== 'ok'} onChange={change} />
         </li>
       </ListGroup>
 

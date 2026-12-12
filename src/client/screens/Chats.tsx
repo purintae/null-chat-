@@ -124,7 +124,7 @@ export function Chats() {
  * remembered on this device.
  */
 function PushPrompt({ active }: { active: boolean }) {
-  const { support, on, refresh } = usePushState(active);
+  const { support, on, ready, refresh } = usePushState(active);
   const [dismissed, setDismissed] = useState(() => pushPromptDismissed(safeStorage('local')));
 
   function turnOn() {
@@ -135,7 +135,7 @@ function PushPrompt({ active }: { active: boolean }) {
     });
   }
 
-  if (!shouldOfferPush({ support, on, dismissed })) return null;
+  if (!ready || !shouldOfferPush({ support, on, dismissed })) return null;
   return (
     <div className="px-[16px] pt-[8px]">
       <div role="status" className="flex items-center gap-[12px] rounded-[16px] bg-surface py-[12px] pr-[8px] pl-[16px] text-secondary text-ink">
