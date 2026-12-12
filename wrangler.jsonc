@@ -42,7 +42,12 @@
   "env": {
     "production": {
       "name": "null-chat",
-      "vars": { "ENVIRONMENT": "production", "VAPID_SUBJECT": "https://chatbynull.site" },
+      "vars": {
+        "ENVIRONMENT": "production",
+        "VAPID_SUBJECT": "https://chatbynull.site",
+        // Public half of prod's own VAPID pair (2026-12-12); the private half is the VAPID_PRIVATE_JWK secret.
+        "VAPID_PUBLIC_KEY": "BPxbct3_mPfFIuWtaYQSj8JUItxKST4tKeNArmvNkegjBxhJZA9uqUKvhloWWQJFiKQmccn-TbaY43DQYxyYcnQ"
+      },
       "triggers": { "crons": ["17 20 * * *"] },
       // Prod lives only on chatbynull.site: a PWA is tied to its origin, so a second (workers.dev)
       // origin would mean a separate install and a separate sign-in.
