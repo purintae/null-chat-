@@ -4,6 +4,8 @@ export type MorePage = 'profile' | 'password' | 'devices' | 'blocked' | 'admin' 
 export type Route =
   | { name: 'tab'; tab: Tab }
   | { name: 'room'; roomId: string }
+  /** A picture or video of the room full screen: stacked over the room, which stays under it (Task 16). */
+  | { name: 'viewer'; roomId: string; attachmentId: string }
   /** The friend picker behind the chats tab's + ("แชทใหม่"). */
   | { name: 'newChat' }
   | { name: 'friend'; userId: string }
@@ -28,7 +30,7 @@ export function parsePath(pathname: string): Route {
   } catch {
     return { name: 'tab', tab: 'chats' };
   }
-  const [a, b] = parts;
+  const [a, b, c, d] = parts;
   if (parts.length === 1) {
     if (a === 'friends' || a === 'activity' || a === 'more') return { name: 'tab', tab: a };
     if (a === 'install') return { name: 'install' };
@@ -41,6 +43,8 @@ export function parsePath(pathname: string): Route {
     if (a === 'friends' && b === 'add') return { name: 'addFriend' };
     if (a === 'more' && isMorePage(b)) return { name: 'more', page: b };
     if (a === 'signin' && b === 'wait') return { name: 'signinWait' };
+  } else if (parts.length === 4 && a === 'r' && c === 'v') {
+    return { name: 'viewer', roomId: b!, attachmentId: d! };
   }
   return { name: 'tab', tab: 'chats' };
 }
@@ -53,6 +57,8 @@ export function toPath(r: Route): string {
       return TAB_PATH[r.tab];
     case 'room':
       return `/r/${seg(r.roomId)}`;
+    case 'viewer':
+      return `/r/${seg(r.roomId)}/v/${seg(r.attachmentId)}`;
     case 'newChat':
       return '/new';
     case 'friend':

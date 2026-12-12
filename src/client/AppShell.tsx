@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityProvider, useActivity } from './activity';
 import { api } from './api';
 import { FriendPicker } from './components/FriendPicker';
@@ -28,6 +28,9 @@ import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
 import { TabBar } from './ui/TabBar';
 import { AppToaster, failedToast, toast } from './ui/toast';
+
+/** The viewer is its own chunk: it is only needed once a picture or video is opened. */
+const Viewer = lazy(() => import('./components/Viewer').then((m) => ({ default: m.Viewer })));
 
 /** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
 export function AppShell() {
@@ -66,8 +69,12 @@ function Shell() {
   const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([nav.tab]));
   if (!opened.has(nav.tab)) setOpened(new Set(opened).add(nav.tab));
 
-  const page = nav.depth > 0 ? <Page route={nav.route} /> : null;
-  const pageKey = nav.depth > 0 ? toPath(nav.route) : null;
+  // A viewer is no page: the room it opened from stays where it is (mounted, scrolled, its tile in
+  // place) and the viewer lies over it. The page under it is then the one that counts for focus too.
+  const viewer = nav.route.name === 'viewer' ? nav.route : null;
+  const pageRoute = viewer ? nav.below : nav.route;
+  const page = nav.depth > 0 && pageRoute ? <Page route={pageRoute} /> : null;
+  const pageKey = nav.depth > 0 && pageRoute ? toPath(pageRoute) : null;
   const pageRef = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<Partial<Record<Tab, HTMLElement>>>({});
   const covered = useRef(false);
@@ -105,9 +112,15 @@ function Shell() {
         </div>
       ))}
       {page && pageKey !== null && (
-        <div key={pageKey} ref={pageRef} className="nav-page absolute inset-0 z-30 bg-bg outline-none">
+        // inert under the viewer: nothing of the room takes focus or is read while it is covered.
+        <div key={pageKey} ref={pageRef} inert={viewer !== null} className="nav-page absolute inset-0 z-30 bg-bg outline-none">
           {page}
         </div>
+      )}
+      {viewer && (
+        <Suspense fallback={<div aria-hidden className="absolute inset-0 z-40 bg-media-bg" />}>
+          <Viewer key={viewer.roomId} roomId={viewer.roomId} attachmentId={viewer.attachmentId} />
+        </Suspense>
       )}
       {nav.depth === 0 && (
         <div className="absolute inset-x-0 bottom-0 z-20">
@@ -241,7 +254,7 @@ function useOtherRoomToast() {
           events: m.events,
           roomId: m.roomId,
           meId,
-          openRoomId: nav.route.name === 'room' ? nav.route.roomId : null,
+          openRoomId: nav.route.name === 'room' || nav.route.name === 'viewer' ? nav.route.roomId : null,
           chatsRootShowing: nav.depth === 0 && nav.tab === 'chats',
           room,
           visible: document.visibilityState === 'visible',

@@ -170,3 +170,18 @@ it('the time sits on a picture only when nothing is going up', async () => {
   await bubble({ status: 'sending' }, { kind: 'preparing' });
   expect(host.querySelector('[data-msg-id] time')).toBeNull();
 });
+
+it('the upload ring is 48 px across with a 3 px stroke (Figma P6: r 22.5 in the 56 box)', async () => {
+  await show([view({ id: null, fullUrl: null, thumbUrl: 'blob:x' })], { kind: 'uploading', pct: 64 });
+  const circles = host.querySelectorAll('[role="progressbar"] circle');
+  expect(circles).toHaveLength(2);
+  for (const c of circles) {
+    expect(c.getAttribute('r')).toBe('22.5');
+    expect(c.getAttribute('stroke-width')).toBe('3');
+  }
+});
+
+it('a tile carries its attachment id, so the viewer can give focus back to it', async () => {
+  await show([view({ id: 'att9' })]);
+  expect(host.querySelector('button')?.getAttribute('data-attachment-id')).toBe('att9');
+});

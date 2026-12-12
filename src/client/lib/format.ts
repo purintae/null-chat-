@@ -3,6 +3,11 @@ import { dayKey } from './timeline';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** The time of day in Thai, "13:24" (a bubble's time, the viewer's). */
+export function clockTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+}
+
 /** Chat-list timestamp: HH:mm today, "เมื่อวาน", short Thai weekday within a week, else short Thai date. */
 export function listTime(ts: number, now: number): string {
   const d = new Date(ts);

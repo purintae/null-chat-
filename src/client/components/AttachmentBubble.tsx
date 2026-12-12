@@ -4,7 +4,7 @@ import type { OutboxStatus } from '../files/outbox';
 import { albumAspect, albumLayout, bubbleBox, fileTypeLabel, formatBytes, formatDuration, isMedia, MEDIA_MAX_W, progressText, type ViewAttachment } from '../lib/media';
 import { FOCUS_RING } from '../ui/Button';
 
-/** Opens a picture or video full screen (Task 16 wires it to the viewer; until then it may do nothing). */
+/** Opens a picture or video full screen (the viewer route, over the room). */
 export type OpenMedia = (messageId: string, attachmentId: string) => void;
 
 /** The sheet laid over a picture: dark in both themes, at the opacities of Figma (time and length 65%). */
@@ -63,6 +63,7 @@ function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; 
   return (
     <button
       type="button"
+      data-attachment-id={a.id ?? undefined}
       tabIndex={tabStop ? 0 : -1}
       aria-label={gone ? 'ไฟล์นี้ถูกลบแล้ว' : failed ? 'โหลดไม่ได้ แตะเพื่อลองใหม่' : label}
       disabled={gone || (!failed && !openable)}
@@ -120,7 +121,8 @@ function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; 
 
 // ---- upload state: the ring on media, the bar on a file ----
 
-const RING_R = 26;
+/** Figma P6: 48 px across with a 3 px stroke, so the centre line is 22.5 in the 56 box. */
+const RING_R = 22.5;
 const RING_LEN = 2 * Math.PI * RING_R;
 
 /** A ring (progress) with ✕ in it while the upload can still be cancelled (R40: not once it is sending). */

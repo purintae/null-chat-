@@ -18,6 +18,7 @@ type PageName = Exclude<Route['name'], 'tab'>;
 /** The tab a page opens on when it is the first screen (a deep link or a reload). */
 const HOME_TAB: Record<PageName, Tab> = {
   room: 'chats',
+  viewer: 'chats',
   newChat: 'chats',
   friend: 'friends',
   addFriend: 'friends',
@@ -30,6 +31,8 @@ const HOME_TAB: Record<PageName, Tab> = {
 
 /** Initial state for a URL, plus the history paths to seed so back walks down to the chats base. */
 export function fromRoute(r: Route): { state: NavState; seed: string[] } {
+  // A viewer is never a first screen (a reload or a link): its room opens without it.
+  if (r.name === 'viewer') return fromRoute({ name: 'room', roomId: r.roomId });
   const state: NavState =
     r.name === 'tab'
       ? { tab: r.tab, stack: [] }
@@ -90,10 +93,12 @@ export function back(s: NavState): { state: NavState; exit: boolean } {
 
 /**
  * How a change should animate (spec 5.3): a page slides in on 'push' (a deeper stack, or a page
- * swapped for another) and out on 'back'. A tab switch, or a change between tab roots, cuts (null).
+ * swapped for another) and out on 'back'. A tab switch, a change between tab roots, or the viewer opening or closing cuts (null).
  */
 export type NavDir = 'push' | 'back';
 export function navDirection(from: NavState, to: NavState): NavDir | null {
+  // The viewer cuts in and out: it is an overlay on a room that stays where it is, not a page.
+  if (top(from).name === 'viewer' || top(to).name === 'viewer') return null;
   if (from.tab !== to.tab || (!from.stack.length && !to.stack.length)) return null;
   return to.stack.length < from.stack.length ? 'back' : 'push';
 }

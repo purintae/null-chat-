@@ -269,8 +269,9 @@ export function Room({ roomId }: { roomId: string }) {
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
   const unseen = unseenCount(messages, sinceId, me.id);
   const nudge = usePasswordNudge(!me.hasPassword && messages.some((m) => m.senderId !== me.id));
-  // A picture or video was tapped. Task 16 wires this to the full-screen viewer.
-  const onOpenMedia = useCallback((_messageId: string, _attachmentId: string) => undefined, []);
+  // A picture or video was tapped: the viewer opens over this room, which stays mounted under it.
+  const { push } = nav;
+  const onOpenMedia = useCallback((_messageId: string, attachmentId: string) => push({ name: 'viewer', roomId, attachmentId }), [push, roomId]);
   // The app's storage is full: said once for the message that hit it, not at every render (Figma P10.2).
   useEffect(() => {
     for (const [id, st] of Object.entries(outboxStatus)) {
@@ -322,7 +323,6 @@ export function Room({ roomId }: { roomId: string }) {
           outbox={outboxStatus}
           onRetry={(id) => retry(roomId, id)}
           onCancel={(id) => cancelSend(roomId, id)}
-          // Task 16 opens the viewer here.
           onOpenMedia={onOpenMedia}
           onJump={(id) => void jumpTo(id)}
           onOpenMenu={menu.openMenu}

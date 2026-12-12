@@ -2,6 +2,7 @@ import { Ellipsis, RefreshCw, Reply } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import type { OutboxStatus } from '../files/outbox';
+import { clockTime } from '../lib/format';
 import { isMedia, viewAttachments } from '../lib/media';
 import type { MsgStatus } from '../lib/messageStatus';
 import { statusText } from '../lib/messageStatus';
@@ -55,10 +56,6 @@ interface Props {
   onFocused(): void;
 }
 
-function clock(ts: number): string {
-  return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
-}
-
 /** A bubble at rest: shared, so setting it again re-renders nothing. */
 const AT_REST = { offset: 0, armed: false };
 
@@ -96,7 +93,7 @@ export function MessageItem(p: Props) {
   const timeContent = (
     <>
       {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
-      <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>
+      <time dateTime={new Date(message.createdAt).toISOString()}>{clockTime(message.createdAt)}</time>
     </>
   );
 

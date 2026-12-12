@@ -23,6 +23,7 @@ import {
 const room = (roomId: string): Route => ({ name: 'room', roomId });
 const friend = (userId: string): Route => ({ name: 'friend', userId });
 const tab = (t: NavState['tab']): Route => ({ name: 'tab', tab: t });
+const viewer = (roomId: string, attachmentId: string): Route => ({ name: 'viewer', roomId, attachmentId });
 const CHATS: NavState = { tab: 'chats', stack: [] };
 const FRIENDS: NavState = { tab: 'friends', stack: [] };
 
@@ -54,6 +55,13 @@ describe('routes', () => {
 
   it('round-trips every route', () => {
     for (const r of ALL) expect(parsePath(toPath(r))).toEqual(r);
+  });
+
+  it('the viewer is /r/<room>/v/<attachment>', () => {
+    expect(toPath(viewer('x', 'a1'))).toBe('/r/x/v/a1');
+    expect(parsePath('/r/x/v/a1')).toEqual(viewer('x', 'a1'));
+    expect(parsePath(toPath(viewer('a/b', 'c d')))).toEqual(viewer('a/b', 'c d'));
+    expect(parsePath('/r/x/q/a1')).toEqual(tab('chats'));
   });
 
   it('decodes encoded segments', () => {
@@ -210,6 +218,28 @@ describe('stack', () => {
     expect(historyOp('friends', 'friends')).toBe('replace');
     expect(historyOp('chats', 'chats')).toBe('replace');
   });
+});
+
+describe('viewer on the stack', () => {
+  const inRoom: NavState = { tab: 'chats', stack: [room('x')] };
+  const open: NavState = { tab: 'chats', stack: [room('x'), viewer('x', 'a')] };
+
+  it('a deep link on a viewer path opens the room without the viewer', () =>
+    expect(fromRoute(viewer('x', 'a'))).toEqual({ state: inRoom, seed: ['/', '/r/x'] }));
+
+  it('pushes over the room, and back pops only the viewer', () => {
+    expect(push(inRoom, viewer('x', 'a'))).toEqual(open);
+    expect(back(open)).toEqual({ state: inRoom, exit: false });
+    expect(below(open)).toEqual(room('x'));
+  });
+
+  it('opening and closing it does not animate a page', () => {
+    expect(navDirection(inRoom, open)).toBeNull();
+    expect(navDirection(open, inRoom)).toBeNull();
+  });
+
+  it('the edge swipe (popstate) closes the viewer and stays in the room', () =>
+    expect(afterPop(open, 1, '/r/x')).toEqual(inRoom));
 });
 
 describe('afterPop', () => {
@@ -573,5 +603,24 @@ describe('NavProvider reset (signing in or out starts over)', () => {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
     expect([history.length, history.state]).toEqual([len, { nullChatNav: 0 }]);
+  });
+});
+
+describe('NavProvider: the viewer', () => {
+  mountAt('/r/x');
+
+  it('back in the viewer closes it without leaving the room', async () => {
+    const len = history.length;
+    await act(async () => nav.push(viewer('x', 'a')));
+    expect([location.pathname, history.length, nav.depth, nav.route]).toEqual(['/r/x/v/a', len + 1, 2, viewer('x', 'a')]);
+    expect(nav.below).toEqual(room('x'));
+    await act(async () => nav.back());
+    expect([location.pathname, nav.depth, nav.route]).toEqual(['/r/x', 1, room('x')]);
+  });
+
+  it('the system back (popstate) does the same', async () => {
+    await act(async () => nav.push(viewer('x', 'b')));
+    await act(async () => history.back());
+    expect([location.pathname, nav.depth, nav.route]).toEqual(['/r/x', 1, room('x')]);
   });
 });
