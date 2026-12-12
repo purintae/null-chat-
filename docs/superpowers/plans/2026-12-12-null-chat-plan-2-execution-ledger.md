@@ -1,0 +1,70 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-12-12-null-chat-plan-2.md
+
+> บันทึกการลงมือของแผน 2 (รูปแบบเดียวกับ ledger ของแผน 1 และแผน UI)
+> - บรรทัด `R<n>` และ `Ruling` คือการตัดสินใจที่ Claude ทำแทน Jean ระหว่างลงมือ
+> - บรรทัด `minor (deferred)` คือรายการที่เลื่อนไปเก็บใน final review หรือ task หลัง
+> - ไฟล์นี้คือ ledger ตัวจริง (`.superpowers/sdd/2026-12-12-null-chat-plan-2/progress.md` เป็น symlink มาที่นี่)
+
+Spec: docs/superpowers/specs/2026-12-11-null-chat-v1-design.md (binding, ข้อ 6, 7.1, 7.3–7.6, 8, 13) + docs/superpowers/specs/2026-12-11-null-chat-ui-design.md (binding for UI). The plan's "การตัดสินใจของแผน 2" and "Global Constraints" bind too.
+Branch: `claude/plan-2-64c0d9` (worktree `plan-2-64c0d9`, cut from main @ d090020). Never commit to main. Deploys: dev only, run by the controller. Prod deploy / prod D1 write / restore only with Jean's approval in chat (Task 19 needs two).
+Baseline (d090020): typecheck OK, worker 160/160, client 483/483.
+
+## Dev test accounts (dev only — never prod, never Jean's)
+
+| username | created | used for |
+|---|---|---|
+
+## Pre-flight scan (2026-12-12)
+
+| Pair / task | Produces → consumes | Finding |
+|---|---|---|
+| T1 → T20 | `PREVIEW_MAX_HTML_BYTES`, "parse in ChatRoom DO" | OK; T1's 18/20 rule cannot be met if 4 of the 20 URLs are PDF/404 (no og:title at any size) → R9 |
+| T1, T2, T3 (spikes) ↔ T5–T8 | T1/T2 add temp routes to `index.ts` + `chatroom.ts`; T3 adds a temp client route; T5–T8 edit the same files | parallel work on one tree would collide → R1 |
+| T2 ↔ T5 | both edit `wrangler.jsonc` (`r2_buckets` vs `triggers.crons`, dev + `env.production`) | sequential commits; controller lands T2's change after T5 → R1 |
+| T2 → T13, T17, T20, T22 | `FILES: R2Bucket`, buckets `null-chat-dev-files` / `null-chat-files` | OK |
+| T2 Step 4 ↔ T3 Step 2 | both need Jean's iPhone | one sitting → R5 |
+| T3 → T14, T16 | resize method, viewer back behaviour | OK |
+| T4 → T12, T15, T16, T21, T22 (+T23) | P1–P12 node ids + Jean's verdicts | P12 (draft badge) is used by T23, which the gate list omits → R10 |
+| T5 ↔ T7 | both edit `More.tsx`; T7 swaps `now` for `serverNow()` in `otherDeviceCount` | sequential (plan says so) |
+| T5 → T13 | `CleanupReport.orphanUploads` stays 0 until T13 wires it | OK |
+| T5, T6, T7, T8, T10, T13, T17 | all edit `userhub.ts` | sequential implementers |
+| T6 → T10, T22 | `peersById`, `UserHub.presenceOf` | OK; T22 extends `peersById` with `avatarId` |
+| T7 → T5 | `serverNow()` replaces `Date.now()` in `otherDeviceCount` caller | OK |
+| T7 (protocol) ↔ T10, T13, T17, T20 | `ServerMsg` / `Message` additions in `protocol.ts` | additive, sequential |
+| T8 (migration 0003) | `INSERT … SELECT blocked_by …` into `user_blocks(blocker_id NOT NULL)` | a `blocked` row with NULL `blocked_by` would abort the migration on prod → R11 |
+| T9 → T10 → T11 → T12 | `buildPushRequest` → push RPC/HTTP → SW + client helpers → screen | ordered (plan says so) |
+| T10 ↔ T6 | `onRoomEvent` vs `presenceOf` cache in hub | OK, different keys |
+| T13 → T14 → T15 → T16 | attachments HTTP → client upload/outbox → bubbles → viewer | ordered |
+| T13 → T17 | `deleteAttachments`, `messages.attachments` column | T17 after T13 (plan says so) |
+| T17 → T19 | restore routes + runbook | OK; T19 is gated on two approvals |
+| T23 ↔ T15 | `AttachmentBubble.tsx` thumbs from IDB | sequential |
+| T24 ↔ T11 | `sw.ts` / `handlers.ts` | additive |
+| T25 ↔ T11 | `check-dist.mjs` (sw.js check, then JS budget) | additive |
+| T1 self | test URLs vs decision rule | → R9 |
+| T2 self | Step 1 asks Jean to enable R2, but `wrangler r2 bucket list` already succeeds (2026-12-12) | → R8 |
+| T2 self | Step 4 video seek needs Jean's iPhone to GET the blob without a dev account | → R3 |
+| T3 self | spike page must open without a dev account (dev was wiped 2026-12-12) | client route outside the signed-in shell, as `/__spike/glass` did in the UI plan |
+| T4 self | frames, checks, record | OK |
+| T5 self | tests vs code vs files | OK; `revoked:<id>` already stores the revoke time (userhub.ts:553), so the 400-day prune can read it |
+| T6 self | tests vs code | OK |
+| T7 self | "first frame after upgrade is clock" | OK; the hub sends nothing on upgrade today (userhub.ts:301–333) |
+| T8 self | tests vs Step 3 | OK |
+| T9–T26 self | tests vs code vs files | OK at plan level; re-checked when each task is briefed |
+
+## Rulings
+
+- R1: Spikes (Tasks 1–3) run their temporary code in a separate scratch worktree off this branch, never in `plan-2-64c0d9`. The controller deploys dev from it, and only the spike docs plus Task 2's permanent `wrangler.jsonc` `r2_buckets` change are cherry-picked onto `claude/plan-2-64c0d9` (after Task 5's `triggers.crons` commit). — The spike code is deleted at the end of each spike and touches `index.ts` / `chatroom.ts`, which the Task 5–8 implementer edits at the same time; SDD forbids two writers on one tree. — Cost if wrong: one extra worktree and a cherry-pick.
+- R2: One spike agent writes the spike code and runs the measurements for Tasks 1–3; the controller does every dev deploy and both `r2 bucket create` calls. — Implementers never deploy (Global Constraints). — Cost: a few round trips.
+- R3: Spike routes that act (`/api/_spike/preview`, `PUT /api/_spike/blob`) sit behind the existing session middleware with a dev test account; `GET /api/_spike/blob` is open for keys under `spike/` only, so Jean's iPhone can play the test video without a dev account. — An open `?url=` fetcher on a public workers.dev URL is an SSRF/open proxy for as long as the spike runs; a read-only test object is harmless. — Cost: one dev account.
+- R4: Task 4 (Figma) runs in parallel with Tasks 1–3 and 5–8 in its own design agent (most capable model); it writes only to Figma, and the controller writes "ผลออกแบบ (Task 4)" into the plan after Jean decides. — The plan allows T4 alongside T1–3 and T5–11; it touches no repo file until Step 4. — Cost: none.
+- R5: Jean's device checks for Task 2 Step 4 (video seek) and Task 3 Step 2 (six iPhone items) are asked in one sitting once the spike build is on dev; the 30-second MP4 is generated locally with ffmpeg (no download). — R9 of the UI plan: real-device items go to Jean. — Cost: none.
+- R6: CPU for Task 1: GraphQL `workersInvocationsAdaptive` quantiles per time window (each variant × size runs in its own window), as in `2026-12-cpu-pbkdf2.md`; per-request `cpuTime` from `wrangler tail --format json` is a supplement if Cloudflare reports it. DO CPU (variant B) is reported as available (sum/count or tail), since the decision only needs "no 1102 in the DO". — The plan names the GraphQL method; it cannot split variants except by time. — Cost: a coarser number for B.
+- R7: The controller creates both buckets (`null-chat-dev-files`, `null-chat-files`). Creating the empty prod bucket is in the approved plan and writes no prod data, deploys nothing, and binds nothing live until Task 19. — Cost: an empty bucket.
+- R8: R2 already answers `wrangler r2 bucket list` without error 10042 (2026-12-12), so Jean has enabled it; Task 2 Step 1 asks her what the enable page asked for (payment method or not) instead of asking her to enable it, and the controller reads today's free quota from the Cloudflare R2 pricing page. — Cost: none.
+- R9: Task 1's size rule is read as "the smallest size that still gets og:title for at least 90 % (18/20) of the URLs that have og:title at 1 MB". — The plan's own URL list includes PDF, 404 and the Facebook login page, which have no og:title at any size, so a literal 18/20 could be unreachable and the rule would pick nothing. — Cost if wrong: the cap could sit one step lower than intended; it is one constant.
+- R10: Task 23 also waits for Jean's verdict on Figma P12 (draft badge), though the plan's gate list names only 12, 15, 16, 21, 22. — P12 is the design T23 builds. — Cost: none (T4 lands long before T23).
+- R11: Migration 0003 copies only `blocked` rows whose `blocked_by IS NOT NULL`. — `user_blocks.blocker_id` is NOT NULL; a single NULL would fail the INSERT and abort the migration on prod. Prod and dev hold no such row today, so nothing is lost. — Cost: none.
+- R12: Order: Task 5 → 6 → 7 → 8 in this worktree, one implementer at a time, while the spike agent (own worktree) and the Figma agent (no repo files) run in parallel. — Plan's "หมายเหตุสำหรับคนทำ". — Cost: none.
+
+## Progress
+
