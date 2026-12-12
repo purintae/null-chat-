@@ -1,5 +1,6 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import { openMessageTarget } from '@/sw/handlers';
 import { parsePath, toPath, type Route, type Tab } from './routes';
 import * as model from './stack';
 import type { NavDir, NavState } from './stack';
@@ -196,6 +197,18 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     addEventListener('popstate', api.onPop);
     return () => removeEventListener('popstate', api.onPop);
   }, [boot, api]);
+
+  // A tap on a notification while the app is open: the worker asks this window to go there.
+  useEffect(() => {
+    const sw = navigator.serviceWorker;
+    if (!sw) return;
+    const onMessage = (e: MessageEvent) => {
+      const path = openMessageTarget(e.data);
+      if (path !== null) api.push(parsePath(new URL(path, location.origin).pathname));
+    };
+    sw.addEventListener('message', onMessage);
+    return () => sw.removeEventListener('message', onMessage);
+  }, [api]);
 
   const value = useMemo<Nav>(
     () => ({

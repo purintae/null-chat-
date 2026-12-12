@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { CLOSE_SESSION_REVOKED, type ServerMsg } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
 import { api, ApiError } from './api';
+import { disablePush, resyncPush, setBadge } from './push/push';
 import { ChatSocket, socketUrl, type SocketStatus } from './socket';
 
 export interface Session {
@@ -35,6 +36,9 @@ export interface PendingAdd {
   username: string;
   confirm: boolean;
 }
+
+/** The longest sign-out waits for the push unsubscribe. */
+const DISABLE_PUSH_WAIT_MS = 3000;
 
 const SessionContext = createContext<Session | null>(null);
 
@@ -95,6 +99,11 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
     return () => socket.close();
   }, [socket]);
 
+  // Signed in: bind this browser's existing push subscription to this session (fire and forget).
+  useEffect(() => {
+    void resyncPush();
+  }, []);
+
   const subscribe = useCallback((fn: (m: ServerMsg) => void) => {
     listeners.current.add(fn);
     return () => {
@@ -149,6 +158,9 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
 
   const logout = useCallback(async (): Promise<boolean> => {
     setLogoutFailed(false);
+    // Unsubscribe this browser first (the server drops a revoked session's subscription itself,
+    // but the browser's own is only ours to end). Never blocks or fails the sign-out.
+    await Promise.race([disablePush().catch(() => {}), new Promise<void>((r) => setTimeout(r, DISABLE_PUSH_WAIT_MS))]);
     try {
       await api.logout();
     } catch (err) {
@@ -158,6 +170,7 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
         return false;
       }
     }
+    setBadge(0);
     signOutHere();
     return true;
   }, [signOutHere]);

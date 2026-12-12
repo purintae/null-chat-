@@ -6,7 +6,8 @@ import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
 import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
-import { totalUnread as sumUnread, withNotify } from './lib/roomPreview';
+import { badgeCount, totalUnread as sumUnread, withNotify } from './lib/roomPreview';
+import { closeRoomNotifications, setBadge } from './push/push';
 import { useSession } from './session';
 import { ACK_TIMEOUT_MS } from './socket';
 import { toast } from './ui/toast';
@@ -392,6 +393,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     (roomId: string | null) => {
       viewingRef.current = roomId;
       socket.setActiveRoom(roomId);
+      if (roomId !== null) void closeRoomNotifications(roomId);
     },
     [socket],
   );
@@ -430,6 +432,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     (roomId: string, events: RoomEvent[]) => {
       let incoming = 0;
       for (const e of events) {
+        // Read on another device of mine, or a message taken back: its notification goes too.
+        if (e.kind === 'member.read' && e.userId === meId) void closeRoomNotifications(roomId);
+        else if (e.kind === 'message.deleted') void closeRoomNotifications(roomId, e.id);
         if (e.kind !== 'message.created') continue;
         if (e.message.senderId !== meId) {
           incoming = Math.max(incoming, e.message.seq);
@@ -547,6 +552,11 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const typingUsers = useCallback((roomId: string) => Object.keys(typingMap[roomId] ?? {}), [typingMap]);
   const isOnline = useCallback((peer: Peer) => online[peer.userId] ?? peer.online, [online]);
   const totalUnread = useMemo(() => sumUnread(rooms, states, meId), [rooms, states, meId]);
+  // The app icon's number follows the list as soon as it is known (also on app open).
+  const badge = useMemo(() => (rooms === null ? null : badgeCount(rooms, states, meId)), [rooms, states, meId]);
+  useEffect(() => {
+    if (badge !== null) setBadge(badge);
+  }, [badge]);
 
   const value = useMemo<Rooms>(
     () => ({

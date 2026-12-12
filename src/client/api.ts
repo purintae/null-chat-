@@ -123,6 +123,13 @@ export const api = {
   /** Seen up to `at` (an item's server time); the marker only moves forward. 204: resolves with nothing. */
   activitySeen: (at: number) => post<null>('/activity/seen', { at }),
 
+  /** Web Push (spec 7.5): the server's public key, then this browser's subscription. 204: resolves with nothing. */
+  pushConfig: () => get<{ publicKey: string }>('/push/config'),
+  putPushSubscription: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }) => call<null>('PUT', '/push/subscription', sub),
+  deletePushSubscription: (endpoint: string) => call<null>('DELETE', '/push/subscription', { endpoint }),
+  /** A test push to this session's own subscription (5 per 10 minutes). 202: resolves with nothing. */
+  pushTest: () => post<null>('/push/test'),
+
   adminLoginCode: (username: string) => post<{ code: string; expiresAt: number }>('/admin/login-codes', { username }),
   adminLookup: (username: string) =>
     get<AdminUser>(`/admin/users/by-username/${enc(username)}`),

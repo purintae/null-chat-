@@ -35,6 +35,13 @@ export function totalUnread(rooms: readonly RoomSummary[] | null, states: Readon
   return total;
 }
 
+/** The app icon's count (spec 7.5): unread across the rooms that notify; a muted room is left out. */
+export function badgeCount(rooms: readonly RoomSummary[] | null, states: Readonly<Record<string, RoomState>>, meId: string): number {
+  let total = 0;
+  for (const r of rooms ?? []) if (r.notify === 'all') total += roomPreview(r, states[r.id], meId).unread;
+  return total;
+}
+
 /** The list with one room's notification setting changed (the rest are the same objects). */
 export function withNotify(rooms: RoomSummary[], roomId: string, notify: RoomSummary['notify']): RoomSummary[] {
   return rooms.map((r) => (r.id === roomId && r.notify !== notify ? { ...r, notify } : r));
