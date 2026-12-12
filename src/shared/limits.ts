@@ -47,3 +47,6 @@ export const HISTORY_MAX = 100;
 export const SESSION_IDLE_REVOKE_MS = 400 * 24 * 60 * 60 * 1000;
 /** "Other devices" at logout only counts devices used within this long. */
 export const OTHER_DEVICE_RECENT_MS = 14 * 24 * 60 * 60 * 1000;
+
+/** A cached friend presence older than this is asked again at that friend's hub (a lost `online` delivery heals). */
+export const PRESENCE_CACHE_TTL_MS = 5 * 60 * 1000;

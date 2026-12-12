@@ -7,7 +7,7 @@ import type {
   ActivityResolution,
   ActivityRow,
 } from '../../shared/activity';
-import { PBKDF2_ITERATIONS, SESSION_IDLE_REVOKE_MS } from '../../shared/limits';
+import { PBKDF2_ITERATIONS, PRESENCE_CACHE_TTL_MS, SESSION_IDLE_REVOKE_MS } from '../../shared/limits';
 import {
   CLOSE_POLICY,
   CLOSE_SESSION_REVOKED,
@@ -29,7 +29,7 @@ interface SocketState {
 const WS_OPEN = 1;
 /** Storage keys: one per revoked session id, and one marker that revokes every session. */
 const REVOKED_PREFIX = 'revoked:';
-/** Cached online state of a friend, filled by `deliver({ t: 'online' })`. */
+/** Cached online state of a friend, `{ online, at }`, filled by `deliver({ t: 'online' })` or an ask. */
 const PRESENCE_PREFIX = 'online:';
 const REVOKED_ALL = 'revokedAll';
 const ACTIVITY_SEEN = 'activity_seen_at';
@@ -529,7 +529,7 @@ export class UserHub extends DurableObject<Env> {
   async deliver(msg: ServerMsg): Promise<void> {
     // A friend's hub announces its online state here; keep it so presenceOf need not ask again.
     // (The bare key `online` is this hub's own announced state, a different thing.)
-    if (msg.t === 'online') this.ctx.storage.kv.put(PRESENCE_PREFIX + msg.userId, msg.online);
+    if (msg.t === 'online') this.ctx.storage.kv.put(PRESENCE_PREFIX + msg.userId, { online: msg.online, at: Date.now() });
     const payload = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
       const state = ws.deserializeAttachment() as SocketState | null;
@@ -556,28 +556,44 @@ export class UserHub extends DurableObject<Env> {
   }
 
   /**
-   * Online state of the given users, from the cache `deliver` keeps. A user not cached yet is
-   * asked once (their hub's `isOnline`) and remembered; a failed ask counts as offline and is
-   * not remembered. Callers pass friends only: presence is never shown for anyone else.
+   * Online state of the given users, from the cache `deliver` keeps. A user not cached yet, or
+   * cached longer than PRESENCE_CACHE_TTL_MS ago, is asked once (their hub's `isOnline`) and
+   * remembered, so a lost `online` delivery heals. A failed ask serves the old cached value
+   * (offline when there is none) and does not touch the entry. Callers pass friends only:
+   * presence is never shown for anyone else.
    */
   async presenceOf(ids: string[]): Promise<Record<string, boolean>> {
     const kv = this.ctx.storage.kv;
+    const read = (id: string): { online: boolean; at: number } | undefined => {
+      const v = kv.get<unknown>(PRESENCE_PREFIX + id);
+      // An entry from before timestamps (a bare boolean) reads as stale, not as a hit.
+      if (typeof v === 'boolean') return { online: v, at: 0 };
+      const e = v as { online?: unknown; at?: unknown } | undefined;
+      return e && typeof e.online === 'boolean' && typeof e.at === 'number'
+        ? { online: e.online, at: e.at }
+        : undefined;
+    };
     const out: Record<string, boolean> = {};
     await Promise.all(
       [...new Set(ids)].map(async (id) => {
-        const cached = kv.get<boolean>(PRESENCE_PREFIX + id);
-        if (cached !== undefined) {
-          out[id] = cached;
+        const cached = read(id);
+        if (cached && Date.now() - cached.at < PRESENCE_CACHE_TTL_MS) {
+          out[id] = cached.online;
           return;
         }
+        const asked = Date.now();
         try {
           const online = await this.env.USER_HUB.get(this.env.USER_HUB.idFromName(id)).isOnline();
-          // A delivery may have landed while we were asking; it is newer than our answer.
-          const settled = kv.get<boolean>(PRESENCE_PREFIX + id) ?? online;
-          kv.put(PRESENCE_PREFIX + id, settled);
-          out[id] = settled;
+          // A delivery that landed while we were asking is newer than our answer.
+          const now = read(id);
+          if (now && now.at >= asked) {
+            out[id] = now.online;
+            return;
+          }
+          kv.put(PRESENCE_PREFIX + id, { online, at: Date.now() });
+          out[id] = online;
         } catch {
-          out[id] = false;
+          out[id] = cached?.online ?? false;
         }
       }),
     );

@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
+import { PRESENCE_CACHE_TTL_MS } from '../../src/shared/limits';
 import type { RoomSummary } from '../../src/shared/protocol';
 import type { Env } from '../../src/worker/env';
 import { peersById } from '../../src/worker/presence';
@@ -92,6 +93,27 @@ describe('UserHub.presenceOf', () => {
     expect(await hub(a.user.id).presenceOf([b.user.id])).toEqual({ [b.user.id]: false });
   });
 
+  it('re-asks a cached entry older than five minutes, but not a fresh one', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await befriend(a, b); // Bob has no socket
+    const write = (online: boolean, at: number) =>
+      runInDurableObject(hub(a.user.id), (_i, state) => {
+        state.storage.kv.put(`online:${b.user.id}`, { online, at });
+      });
+
+    await write(true, Date.now() - PRESENCE_CACHE_TTL_MS - 1000); // a lost 'offline' delivery
+    expect(await hub(a.user.id).presenceOf([b.user.id])).toEqual({ [b.user.id]: false });
+
+    await write(true, Date.now() - 1000); // fresh: trusted, not asked
+    expect(await hub(a.user.id).presenceOf([b.user.id])).toEqual({ [b.user.id]: true });
+
+    await runInDurableObject(hub(a.user.id), (_i, state) => {
+      state.storage.kv.put(`online:${b.user.id}`, true); // old shape: stale
+    });
+    expect(await hub(a.user.id).presenceOf([b.user.id])).toEqual({ [b.user.id]: false });
+  });
+
   it("keeps the cache apart from the hub's own announced state", async () => {
     const a = await signup('Alice');
     const b = await signup('Bob');
@@ -102,7 +124,7 @@ describe('UserHub.presenceOf', () => {
       own: state.storage.kv.get<boolean>('online'),
       cached: state.storage.kv.get<boolean>(`online:${b.user.id}`),
     }));
-    expect(keys).toEqual({ own: true, cached: true });
+    expect(keys).toEqual({ own: true, cached: { online: true, at: expect.any(Number) } });
     sa.ws.close(1000, 'bye');
     await sa.closed;
   });
