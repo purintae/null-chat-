@@ -4,7 +4,12 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-11",
   "compatibility_flags": ["nodejs_compat"],
-  "vars": { "ENVIRONMENT": "dev", "VAPID_SUBJECT": "https://chatbynull.site" },
+  "vars": {
+    "ENVIRONMENT": "dev",
+    "VAPID_SUBJECT": "https://chatbynull.site",
+    // Dev key pair only; the private half is the dev secret VAPID_PRIVATE_JWK. Prod has its own pair (Task 19).
+    "VAPID_PUBLIC_KEY": "BNwlIHpfpUbS92OsZp6HGVhFJoUtRk1UWE4wskUqrNWpBWaJjzOUT9vTvOsE8dAYOqvkls3FIiJHhoUDc7jWcP8"
+  },
   // 03:17 Thailand time (UTC+7). Not inherited by env.production, so it is repeated there.
   "triggers": { "crons": ["17 20 * * *"] },
   // Inherited by env.production. /assets/* runs the worker first so a missing chunk is a 404
