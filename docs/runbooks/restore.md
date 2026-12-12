@@ -129,6 +129,7 @@ restore() {
 }
 ```
 
+- **shell บน Mac:** `bash` ของ macOS เป็นรุ่น 3.2 ซึ่งแตก `{…,…}` ใน JSON เป็นหลายคำเมื่ออยู่ใน `"$(… "{…}" …)"` ซ้อนกัน (เช่น `echo "ผล: $(restore drill "{\"name\":…,\"op\":…}")"`) ทำให้ได้ 400 `invalid_body` จึงให้สร้าง body ใส่ตัวแปรด้วย `printf` ก่อนแล้วส่ง `"$body"` (เจอตอนซ้อมบน prod 2026-12-12)
 - `wrangler secret put` มีผลทันทีโดยไม่ต้อง deploy ใหม่ ตรวจว่าได้แล้วด้วย `restore drill '{"name":"drill-ping","op":"read"}'` → `{"markers":[]}`
 - โค้ด route กู้ต้อง deploy อยู่แล้ว (dev: `npm run build && npx wrangler deploy`)
 
@@ -338,3 +339,23 @@ restore drill "{\"name\":\"$NAME\",\"op\":\"read\"}"                        # {"
 **สิ่งที่รอบแรกสอน (ก่อนแก้ runbook ตามหัวข้อเวลา):** object ซ้อมที่เพิ่งสร้างตอบ "This database has no history." และการขอ bookmark 4 วินาทีหลังข้อความที่ 3 ทำให้ห้องย้อนไปก่อนข้อความที่ 1 (ตัวเลขเวลาอยู่ในหัวข้อ "เวลาของ DO PITR")
 
 **tail:** ระหว่างซ้อมมี event ของ route กู้ 20 รายการ ไม่มีค่า token ปรากฏ (มีแค่ชื่อ header)
+
+## ผลซ้อมบน prod (Task 19 Step 5–7, 2026-12-12)
+
+> Jean อนุมัติในแชท ("อนุมัติ เริ่มเลย") และไม่ใช้แอประหว่างซ้อม · Worker prod เวอร์ชัน 04f14317 · บน prod มีผู้ใช้ 5 บัญชี (Jean และเพื่อน 4 บัญชี) จึงย่นช่วงย้อน D1 ให้สั้นที่สุด และ Jean เลือกซ้อมตอนนั้นเลย
+
+**ก่อนซ้อม:** export D1 ไว้นอก repo (ลบทิ้งหลังซ้อมผ่าน) · นับแถว users 5, sessions 5, login_requests 0, login_codes 0, relationships 1, rooms 1, room_members 2, rate_limits 5, user_blocks 0, attachments 0, app_state 0
+
+**D1 Time Travel (`null-chat`):** ใช้สคริปต์ที่เทียบ fingerprint (sha256 ของทุกแถวแยกตาราง) ก่อนจด B0 และหลังใส่แถวทดสอบ ถ้าไม่ตรง (มีคนอื่นเขียน) จะลบแถวทดสอบแล้วไม่ย้อน
+- fingerprint ก่อนและหลังใส่แถว `rate_limits('drill:1797079355')` ตรงกัน → `time-travel restore --bookmark=<B0>` ได้ `previous_bookmark` (undo)
+- จาก B0 ถึงย้อนเสร็จใช้ 3.9 วินาที
+- หลังย้อน fingerprint เท่ากับก่อนซ้อมทุกตาราง แถวทดสอบหาย จำนวนแถวเท่าเดิม และบัญชีของ Jean ยังเป็น admin ✓
+
+**route กู้ (ตั้ง token แล้ว):** ใช้ได้ทันทีหลัง `secret put` · token ผิด 403 · `drill` กับ id ห้องจริงของ Jean ได้ 400 `not_a_drill_name` ✓
+
+**DO ทดสอบ (`drill-1797079681`):** เขียน A → รอ 150 วินาที → bookmark → เขียน B (`read` = A, B) → `apply` 200 ใน 1.1 วินาที (`lastCursor` 1, `announced` 0) → `read` = **A** ✓ → `apply` ด้วย `undo` → `read` = A, B ✓ → `wipe` → `read` = ว่าง ✓
+- รอบแรกของสคริปต์ส่ง body ผิด (เรื่อง bash 3.2 ด้านบน) ทุกการเขียนได้ 400 จึงไม่มีอะไรถูกเขียน `apply` และ `undo` ของ object ซ้อมรอบนั้นตอบ 200 แล้วรันใหม่ด้วย token ใหม่จนผ่าน
+
+**ห้องจริงของ Jean:** ขอ `bookmark` ของเวลา 1 ชั่วโมงก่อนได้ (อ่านอย่างเดียว ไม่ apply) → PITR ใช้กับ object จริงบน prod ได้ ✓
+
+**ปิด token:** ลบ `RESTORE_TOKEN` ทุกรอบ แล้ว `/api/restore/bookmark` ได้ 404 · secret ที่เหลือบน prod มีแค่ `VAPID_PRIVATE_JWK`

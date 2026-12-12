@@ -44,6 +44,23 @@ npx wrangler deploy
 `CLOUDFLARE_ENV` is read at build time; a plain `npm run build` builds dev again, so build without it
 before the next dev deploy.
 
+Run the migrations and the deploy back to back: new code needs the new tables, while the old code keeps
+working on them (migrations only add), so a rollback to the previous version stays safe.
+
+What prod needs besides the code (all set up 2026-12-12):
+
+- **R2:** bucket `null-chat-files`, bound as `FILES`. Storage caps come from `src/shared/limits.ts`
+  (warn 8 GB, stop new files 9.5 GB); dev overrides them in its top-level `vars`, which prod does not
+  inherit (wrangler warns about that on purpose).
+- **Push:** prod has its own VAPID pair. The public key is `env.production.vars.VAPID_PUBLIC_KEY`; the
+  private key is the secret `VAPID_PRIVATE_JWK`, set by piping `node scripts/vapid-keys.mjs` into
+  `npx wrangler secret put VAPID_PRIVATE_JWK --env production` without printing it. A new pair makes
+  every existing subscription invalid, so each device has to turn notifications on again.
+- **Cron:** `17 20 * * *` (03:17 Thai time) runs `src/worker/cron.ts`: it clears expired rate limits and
+  sign-in requests, revokes idle sessions and deletes unfinished uploads.
+- **Secrets:** `VAPID_PRIVATE_JWK` only. `RESTORE_TOKEN` exists only during a restore or a drill and is
+  deleted right after (`docs/runbooks/restore.md`).
+
 To make a user admin: `scripts/make-admin.sh <username>` (dev) or
 `scripts/make-admin.sh <username> --env production`.
 
