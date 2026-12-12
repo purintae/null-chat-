@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockedValue, devicesValue, lastUsed, LOGOUT_QUESTION, logoutAsk, logoutStep, passwordValue, splitSessions } from '@/client/lib/more';
+import { blockedValue, devicesValue, lastUsed, LOGOUT_QUESTION, logoutAsk, logoutStep, otherDeviceCount, passwordValue, splitSessions } from '@/client/lib/more';
 
 describe('more tab values', () => {
   it('password row says whether one is set', () => {
@@ -87,5 +87,18 @@ describe('lastUsed', () => {
     const now = new Date(2026, 11, 11, 12, 0).getTime();
     expect(lastUsed({ lastSeenAt: now - 5 * 60_000 }, now)).toBe('ใช้ล่าสุด 5 นาทีที่แล้ว');
     expect(lastUsed({ lastSeenAt: now - 30_000 }, now)).toBe('ใช้ล่าสุด เมื่อสักครู่');
+  });
+});
+
+describe('otherDeviceCount', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = 1_800_000_000_000;
+  const s = (current: boolean, ago: number) => ({ id: `s${ago}${current}`, deviceLabel: 'x', lastSeenAt: now - ago, current });
+  it('counts only other sessions used within 14 days', () => {
+    expect(otherDeviceCount([s(true, 0), s(false, 3 * DAY), s(false, 20 * DAY)], now)).toBe(1);
+  });
+  it('keeps a device used exactly 14 days ago and ignores the current one', () => {
+    expect(otherDeviceCount([s(true, 0), s(false, 14 * DAY)], now)).toBe(1);
+    expect(otherDeviceCount([s(true, 0)], now)).toBe(0);
   });
 });

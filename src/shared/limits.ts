@@ -42,3 +42,8 @@ export const SYNC_GAP_MAX = 500;
 /** History page size: default and ceiling. */
 export const HISTORY_DEFAULT = 50;
 export const HISTORY_MAX = 100;
+
+/** A session unused for this long is revoked by the daily cleanup. */
+export const SESSION_IDLE_REVOKE_MS = 400 * 24 * 60 * 60 * 1000;
+/** "Other devices" at logout only counts devices used within this long. */
+export const OTHER_DEVICE_RECENT_MS = 14 * 24 * 60 * 60 * 1000;

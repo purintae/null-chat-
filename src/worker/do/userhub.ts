@@ -7,7 +7,7 @@ import type {
   ActivityResolution,
   ActivityRow,
 } from '../../shared/activity';
-import { PBKDF2_ITERATIONS } from '../../shared/limits';
+import { PBKDF2_ITERATIONS, SESSION_IDLE_REVOKE_MS } from '../../shared/limits';
 import {
   CLOSE_POLICY,
   CLOSE_SESSION_REVOKED,
@@ -329,6 +329,7 @@ export class UserHub extends DurableObject<Env> {
     };
     server.serializeAttachment(state);
     this.ctx.storage.kv.put('userId', userId);
+    this.pruneOldRevocations();
     await this.syncOnline();
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -563,6 +564,18 @@ export class UserHub extends DurableObject<Env> {
   async kickAll(): Promise<void> {
     this.ctx.storage.kv.put(REVOKED_ALL, Date.now());
     await this.closeRevoked(() => true);
+  }
+
+  /**
+   * Drops `revoked:<id>` keys older than SESSION_IDLE_REVOKE_MS: D1 deleted that session long ago, so
+   * its cookie no longer resolves. REVOKED_ALL stays: a disabled account never comes back.
+   */
+  private pruneOldRevocations(): void {
+    const kv = this.ctx.storage.kv;
+    const cutoff = Date.now() - SESSION_IDLE_REVOKE_MS;
+    for (const [key, revokedAt] of [...kv.list<number>({ prefix: REVOKED_PREFIX })]) {
+      if (revokedAt < cutoff) kv.delete(key);
+    }
   }
 
   private isRevoked(sessionId: string): boolean {

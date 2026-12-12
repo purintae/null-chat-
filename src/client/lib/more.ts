@@ -1,3 +1,4 @@
+import { OTHER_DEVICE_RECENT_MS } from '@/shared/limits';
 import type { SessionInfo } from '../api';
 import type { ConfirmOptions } from '../ui/confirm';
 import { activityTime } from './activity';
@@ -70,4 +71,9 @@ export function splitSessions(sessions: readonly SessionInfo[]): { current: Sess
 /** The line under another device's name: "ใช้ล่าสุด 5 นาทีที่แล้ว". */
 export function lastUsed(s: Pick<SessionInfo, 'lastSeenAt'>, now: number): string {
   return `ใช้ล่าสุด ${activityTime(s.lastSeenAt, now)}`;
+}
+
+/** Other devices used within OTHER_DEVICE_RECENT_MS: a long-forgotten session is not a way back in. */
+export function otherDeviceCount(sessions: readonly SessionInfo[], now: number): number {
+  return sessions.filter((s) => !s.current && now - s.lastSeenAt <= OTHER_DEVICE_RECENT_MS).length;
 }

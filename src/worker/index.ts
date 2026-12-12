@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { serveBuildAsset } from './assets';
+import { runDailyCleanup } from './cron';
 import { checkOrigin } from './auth/origin';
 import type { AppEnv, Env } from './env';
 import { activityRoutes } from './http/activity';
@@ -32,5 +33,13 @@ export default {
   fetch(req, env, ctx) {
     if (new URL(req.url).pathname.startsWith('/assets/')) return serveBuildAsset(req, env.ASSETS);
     return app.fetch(req, env, ctx);
+  },
+  scheduled(_event, env, ctx) {
+    ctx.waitUntil(
+      runDailyCleanup(env, Date.now()).then(
+        (report) => console.log(JSON.stringify({ event: 'daily-cleanup', ...report })),
+        (err) => console.error(JSON.stringify({ event: 'daily-cleanup-failed', error: String(err) })),
+      ),
+    );
   },
 } satisfies ExportedHandler<Env>;

@@ -2,7 +2,7 @@ import { ChevronRight, Copy, KeyRound, LogOut, ShieldBan, Smartphone, SquarePlus
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SessionInfo } from '../api';
 import { copyText } from '../lib/clipboard';
-import { blockedValue, devicesValue, LOGOUT_QUESTION, logoutAsk, logoutStep, passwordValue } from '../lib/more';
+import { blockedValue, devicesValue, LOGOUT_QUESTION, logoutAsk, logoutStep, otherDeviceCount, passwordValue } from '../lib/more';
 import { isStandalone } from '../lib/platform';
 import { useNav } from '../nav/NavProvider';
 import type { MorePage } from '../nav/routes';
@@ -70,7 +70,9 @@ export function More() {
     try {
       // Without a password, how many devices are in decides the warning, so it is asked again now
       // (the count on screen may be old: another device may have signed out since). Not known: null.
-      const count = me.hasPassword ? (sessions?.length ?? null) : ((await loadSessions())?.length ?? null);
+      const list = me.hasPassword ? sessions : await loadSessions();
+      // logoutAsk counts this device too: recent other devices + 1.
+      const count = list ? otherDeviceCount(list, Date.now()) + 1 : null;
       const ask = logoutAsk(me.hasPassword, count);
       const question = LOGOUT_QUESTION[ask];
       // The long body breaks between its phrases, not inside one ("อยู่" alone on a line).
