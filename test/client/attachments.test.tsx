@@ -99,13 +99,29 @@ it('a file going up shows a bar and "7.6 / 18.2 MB"', async () => {
 
 it('the line under the bubble: progress, retry, and the full-storage refusal with no retry', async () => {
   const retry = vi.fn();
-  await act(async () => root.render(<UploadLine upload={{ kind: 'uploading', pct: 64 }} onRetry={retry} />));
+  const remove = vi.fn();
+  await act(async () => root.render(<UploadLine upload={{ kind: 'uploading', pct: 64 }} onRetry={retry} onRemove={remove} />));
   expect(host.textContent).toBe('กำลังอัป 64%');
-  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'upload_failed', retryable: true }} onRetry={retry} />));
-  expect(host.textContent).toBe('อัปโหลดไม่สำเร็จ · แตะเพื่อลองใหม่');
+  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'upload_failed', retryable: true }} onRetry={retry} onRemove={remove} />));
+  expect(host.textContent).toContain('อัปโหลดไม่สำเร็จ · แตะเพื่อลองใหม่');
   await act(async () => (host.querySelector('button') as HTMLButtonElement).click());
   expect(retry).toHaveBeenCalledTimes(1);
-  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'storage_full', retryable: false }} onRetry={retry} />));
-  expect(host.textContent).toBe('ส่งไม่ได้ · พื้นที่เก็บไฟล์ของแอปเต็ม');
-  expect(host.querySelector('button')).toBeNull();
+  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'storage_full', retryable: false }} onRetry={retry} onRemove={remove} />));
+  expect(host.textContent).toContain('ส่งไม่ได้ · พื้นที่เก็บไฟล์ของแอปเต็ม');
+  // No retry, but it can be removed.
+  expect(host.textContent).not.toContain('แตะเพื่อลองใหม่');
+  const buttons = host.querySelectorAll('button');
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]!.textContent).toBe('ลบ');
+  await act(async () => buttons[0]!.click());
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
+it('a retryable failure offers both retry and remove', async () => {
+  const remove = vi.fn();
+  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'send_failed', retryable: true }} onRetry={() => undefined} onRemove={remove} />));
+  const buttons = host.querySelectorAll('button');
+  expect(buttons).toHaveLength(2);
+  await act(async () => buttons[1]!.click());
+  expect(remove).toHaveBeenCalledTimes(1);
 });

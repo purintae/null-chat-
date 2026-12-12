@@ -158,21 +158,34 @@ function UploadRing({ upload, onCancel }: { upload: OutboxStatus; onCancel(): vo
 }
 
 /** The line under my bubble while its files go: the progress, or what went wrong and what to do (Figma P6, P10.2). */
-export function UploadLine({ upload, onRetry }: { upload: OutboxStatus; onRetry(): void }) {
+export function UploadLine({ upload, onRetry, onRemove }: { upload: OutboxStatus; onRetry(): void; onRemove(): void }) {
   if (upload.kind === 'failed') {
+    // A failed message is never stuck: whatever the reason, "ลบ" drops it (R40: only `sending` has no way out).
+    const remove = (
+      <button type="button" onClick={onRemove} className={`flex min-h-[32px] cursor-pointer items-center gap-[4px] rounded-full pl-[8px] text-meta text-sub ${FOCUS_RING}`}>
+        <X aria-hidden className="size-[14px] shrink-0" />
+        ลบ
+      </button>
+    );
     if (upload.retryable) {
       return (
-        <button type="button" onClick={onRetry} className={`flex min-h-[32px] cursor-pointer items-center gap-[6px] rounded-full text-meta text-danger ${FOCUS_RING}`}>
-          <RefreshCw aria-hidden className="size-[14px] shrink-0" />
-          {upload.reason === 'send_failed' ? 'ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง' : 'อัปโหลดไม่สำเร็จ · แตะเพื่อลองใหม่'}
-        </button>
+        <div className="flex items-center gap-[8px]">
+          <button type="button" onClick={onRetry} className={`flex min-h-[32px] cursor-pointer items-center gap-[6px] rounded-full text-meta text-danger ${FOCUS_RING}`}>
+            <RefreshCw aria-hidden className="size-[14px] shrink-0" />
+            {upload.reason === 'send_failed' ? 'ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง' : 'อัปโหลดไม่สำเร็จ · แตะเพื่อลองใหม่'}
+          </button>
+          {remove}
+        </div>
       );
     }
     return (
-      <p role="status" className="flex min-h-[32px] items-center gap-[6px] text-meta text-danger">
-        <CircleAlert aria-hidden className="size-[14px] shrink-0" />
-        {upload.reason === 'storage_full' ? 'ส่งไม่ได้ · พื้นที่เก็บไฟล์ของแอปเต็ม' : upload.reason === 'too_big' ? 'ส่งไม่ได้ · ไฟล์ใหญ่เกิน 100 MB' : 'ส่งไม่ได้'}
-      </p>
+      <div className="flex items-center gap-[8px]">
+        <p role="status" className="flex min-h-[32px] items-center gap-[6px] text-meta text-danger">
+          <CircleAlert aria-hidden className="size-[14px] shrink-0" />
+          {upload.reason === 'storage_full' ? 'ส่งไม่ได้ · พื้นที่เก็บไฟล์ของแอปเต็ม' : upload.reason === 'too_big' ? 'ส่งไม่ได้ · ไฟล์ใหญ่เกิน 100 MB' : 'ส่งไม่ได้'}
+        </p>
+        {remove}
+      </div>
     );
   }
   const text = upload.kind === 'preparing' ? 'กำลังเตรียมไฟล์' : upload.kind === 'uploading' ? `กำลังอัป ${upload.pct}%` : 'กำลังส่ง';

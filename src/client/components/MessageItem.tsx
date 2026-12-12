@@ -274,7 +274,7 @@ export function MessageItem(p: Props) {
       </div>
 
       {mine && hasFiles && p.upload ? (
-        <UploadLine upload={p.upload} onRetry={p.onRetry} />
+        <UploadLine upload={p.upload} onRetry={p.onRetry} onRemove={p.onCancel} />
       ) : null}
       {mine && p.showStatus && failed && !(hasFiles && p.upload) && (
         <button
