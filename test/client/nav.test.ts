@@ -624,3 +624,32 @@ describe('NavProvider: the viewer', () => {
     expect([location.pathname, nav.depth, nav.route]).toEqual(['/r/x', 1, room('x')]);
   });
 });
+
+describe('NavProvider: a reload on a viewer URL', () => {
+  const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const root = createRoot(document.createElement('div'));
+  let len = 0;
+  beforeAll(async () => {
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+    // History as it stands after a reload: the base, the room and the viewer, all ours.
+    history.replaceState({ nullChatNav: 0 }, '', '/');
+    history.pushState({ nullChatNav: 1 }, '', '/r/x');
+    history.pushState({ nullChatNav: 2 }, '', '/r/x/v/a');
+    len = history.length;
+    const app = createElement(NavProvider, { initial: parsePath('/r/x/v/a'), children: createElement(Probe) });
+    await act(async () => root.render(createElement(StrictMode, null, app)));
+  });
+  afterAll(async () => {
+    await act(async () => root.unmount());
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it('opens the room, writes no extra history entries, and back walks to the chats base', async () => {
+    await vi.waitFor(() => expect(location.pathname).toBe('/r/x'));
+    expect(history.length).toBe(len);
+    expect([nav.depth, nav.route]).toEqual([1, room('x')]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/', 'chats', 0]);
+    expect(history.state).toEqual({ nullChatNav: 0 });
+  });
+});

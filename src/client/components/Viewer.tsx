@@ -1,8 +1,9 @@
 import { Share, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { peerDisplayName } from '../copy';
 import { fileUrl } from '../lib/media';
 import { downloadFile, fetchAsFile, fileNameOf, saveFile } from '../lib/saveMedia';
+import { EDGE_GUARD_PX } from '../lib/gesture';
 import { viewerItems, viewerStamp, type ViewerItem } from '../lib/viewer';
 import {
   clampPan,
@@ -26,7 +27,11 @@ import { useSession } from '../session';
 /** The focus ring on the viewer's always-dark ground (the app's ink ring would vanish on it). */
 const RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-media-ink';
 /** Figma P7: a round 48 px button, a flat 14% light fill. */
-const ROUND = `flex size-[48px] cursor-pointer items-center justify-center rounded-full bg-media-ink/14 text-media-ink active:bg-media-ink/25 disabled:cursor-default ${RING}`;
+const ROUND = `relative flex size-[48px] cursor-pointer items-center justify-center rounded-full bg-media-bg/55 text-media-ink disabled:cursor-default ${RING}`;
+/** The 14% light fill over a 55% dark base: Figma's look on the dark letterbox, and still dark over a bright picture (R55). */
+const ROUND_FILL = 'absolute inset-0 rounded-full bg-media-ink/14 group-active/round:bg-media-ink/25';
+/** Text that stays legible over a bright picture (R55). */
+const TEXT_SHADOW = '[text-shadow:0_0_6px_var(--color-media-bg),0_1px_3px_var(--color-media-bg)]';
 /** The part of a video's bottom edge left to its own controls: a swipe that starts there is theirs. */
 const VIDEO_CONTROLS_PX = 96;
 
@@ -54,8 +59,15 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  /** The picture's box in the stage, for clipping its blurred placeholder. */
+  const [fit, setFit] = useState<Size | null>(null);
+  useLayoutEffect(() => {
+    const rect = stage.current?.getBoundingClientRect();
+    if (rect) setFit(fitSize(item.width && item.height ? { w: item.width, h: item.height } : null, { w: rect.width, h: rect.height }));
+  }, [item.width, item.height]);
+
   const pointers = useRef(new Map<number, Point>());
-  const drag = useRef<{ x: number; y: number; t: number; from: Transform; moved: boolean; vx: number; lastX: number; lastT: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; t: number; from: Transform; moved: boolean; fromPinch: boolean; vx: number; lastX: number; lastT: number } | null>(null);
   const pinch = useRef<{ dist: number; centre: Point; from: Transform } | null>(null);
   const lastTap = useRef<Tap | null>(null);
 
@@ -66,7 +78,7 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
     return { rect, box, img: fitSize(item.width && item.height ? { w: item.width, h: item.height } : null, box) };
   };
   const startDrag = (e: PointerEvent, from: Transform, moved: boolean) => {
-    drag.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, from, moved, vx: 0, lastX: e.clientX, lastT: e.timeStamp };
+    drag.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, from, moved, fromPinch: false, vx: 0, lastX: e.clientX, lastT: e.timeStamp };
   };
   const pair = (): [Point, Point] | null => {
     const [a, b] = [...pointers.current.values()];
@@ -74,7 +86,7 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
   };
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.current.size === 1) startDrag(e, tfNow.current, false);
     const two = pointers.current.size === 2 ? pair() : null;
@@ -112,7 +124,7 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
     d.lastX = e.clientX;
     d.lastT = e.timeStamp;
     if (isZoomed(d.from)) setTf(panBy(d.from, dx, dy, s.img, s.box));
-    else if (d.x >= 24 && Math.abs(dx) > Math.abs(dy)) setPull(dx);
+    else if (!d.fromPinch && d.x >= EDGE_GUARD_PX && Math.abs(dx) > Math.abs(dy)) setPull(dx);
   };
 
   const onUp = (e: PointerEvent<HTMLDivElement>) => {
@@ -125,7 +137,7 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
       const t = tfNow.current;
       const settled = s && t.scale > 1.05 ? clampPan(t, s.img, s.box) : IDENTITY;
       setTf(settled);
-      drag.current = rest ? { x: rest.x, y: rest.y, t: e.timeStamp, from: settled, moved: true, vx: 0, lastX: rest.x, lastT: e.timeStamp } : null;
+      drag.current = rest ? { x: rest.x, y: rest.y, t: e.timeStamp, from: settled, moved: true, fromPinch: true, vx: 0, lastX: rest.x, lastT: e.timeStamp } : null;
       return;
     }
     const d = drag.current;
@@ -140,6 +152,7 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
       } else lastTap.current = tap;
       return;
     }
+    if (d.fromPinch) return;
     const verdict = swipeDecision({ dx: e.clientX - d.x, dy: e.clientY - d.y, scale: d.from.scale, width: s.box.w, startX: d.x, velocity: d.vx });
     if (verdict === 'next' && hasNext) onStep(1);
     else if (verdict === 'prev' && hasPrev) onStep(-1);
@@ -166,8 +179,13 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
       className="absolute inset-0 touch-none overflow-hidden select-none"
     >
       <div className="absolute inset-0" style={{ transform: asTransform(shown) }}>
-        {item.placeholder && <img aria-hidden alt="" src={item.placeholder} draggable={false} className="absolute inset-0 size-full object-contain blur-[10px]" />}
-        {thumb && <img aria-hidden alt="" src={thumb} draggable={false} className="absolute inset-0 size-full object-contain" />}
+        {/* Both go once the full picture is there: a transparent one would show them through. The blur is clipped to the picture's own box. */}
+        {!loaded && item.placeholder && fit && (
+          <div aria-hidden className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 overflow-hidden" style={{ width: fit.w, height: fit.h }}>
+            <img alt="" src={item.placeholder} draggable={false} className="size-full scale-110 object-cover blur-[10px]" />
+          </div>
+        )}
+        {!loaded && thumb && <img aria-hidden alt="" src={thumb} draggable={false} className="absolute inset-0 size-full object-contain" />}
         <img
           alt=""
           src={fileUrl(item.id)}
@@ -279,13 +297,12 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
     [items, at],
   );
 
-  // Focus: the close button on open; back to the tile that opened it on close (an album shows four
-  // tiles at most, so a picture past them falls back to what had focus when the viewer opened).
+  // Focus: the close button on open; back to the tile that opened it on close (the tile that carries
+  // this attachment's id: the "+N" tile of an album opens its own picture too).
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeButton.current?.focus({ preventScroll: true });
     return () => {
-      const tile = document.querySelector<HTMLElement>(`[data-attachment-id="${CSS.escape(attachmentId)}"]`) ?? opener;
+      const tile = document.querySelector<HTMLElement>(`[data-attachment-id="${CSS.escape(attachmentId)}"]`);
       if (tile?.isConnected) tile.focus({ preventScroll: true });
     };
   }, [attachmentId]);
@@ -322,6 +339,9 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
   }, [imageId]);
 
   const [saving, setSaving] = useState(false);
+  const saveAbort = useRef<AbortController | null>(null);
+  // Closing the viewer stops a video still being fetched for saving: nothing is shared or downloaded after.
+  useEffect(() => () => saveAbort.current?.abort(), []);
   const save = () => {
     if (!item || saving) return;
     const target = { url: fileUrl(item.id), name: fileNameOf(item) };
@@ -331,11 +351,17 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
       return;
     }
     setSaving(true);
-    void fetchAsFile(item)
+    const abort = new AbortController();
+    saveAbort.current = abort;
+    void fetchAsFile(item, abort.signal)
       .catch(() => null)
-      .then((file) => saveFile({ file, ...target }))
-      .catch(() => downloadFile(target.url, target.name))
-      .finally(() => setSaving(false));
+      .then((file) => (abort.signal.aborted ? undefined : saveFile({ file, ...target })))
+      .catch(() => {
+        if (!abort.signal.aborted) downloadFile(target.url, target.name);
+      })
+      .finally(() => {
+        if (!abort.signal.aborted) setSaving(false);
+      });
   };
 
   const peer = rooms?.find((r) => r.id === roomId)?.peer ?? null;
@@ -352,21 +378,23 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
           <ImageStage key={item.id} item={item} onStep={step} hasPrev={at > 0} hasNext={at < total - 1} />
         ))}
       <div className="pointer-events-none absolute inset-x-[16px] top-[calc(env(safe-area-inset-top)_+_4px)] grid grid-cols-[48px_1fr_48px] items-center">
-        <button ref={closeButton} type="button" aria-label="ปิด" onClick={back} className={`pointer-events-auto ${ROUND}`}>
-          <X aria-hidden className="size-[22px]" />
+        <button ref={closeButton} type="button" aria-label="ปิด" onClick={back} className={`group/round pointer-events-auto ${ROUND}`}>
+          <span aria-hidden className={ROUND_FILL} />
+          <X aria-hidden className="relative size-[22px]" />
         </button>
-        <p aria-live="polite" aria-atomic className="text-center text-body font-bold whitespace-nowrap">
+        <p aria-live="polite" aria-atomic className={`text-center text-body font-bold whitespace-nowrap ${TEXT_SHADOW}`}>
           <span aria-hidden>
             {at + 1} / {total}
           </span>
           <span className="sr-only">{item ? spoken : ''}</span>
         </p>
-        <button type="button" aria-label="บันทึกหรือแชร์" aria-busy={saving} disabled={!item || saving} onClick={save} className={`pointer-events-auto ${ROUND}`}>
-          <Share aria-hidden className="size-[22px]" />
+        <button type="button" aria-label="บันทึกหรือแชร์" aria-busy={saving} disabled={!item || saving} onClick={save} className={`group/round pointer-events-auto ${ROUND}`}>
+          <span aria-hidden className={ROUND_FILL} />
+          <Share aria-hidden className="relative size-[22px]" />
         </button>
       </div>
       {item && (
-        <div className="pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)_+_26px)] left-[16px] flex max-w-[calc(100%_-_32px)] flex-col gap-[2px]">
+        <div className={`pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)_+_26px)] left-[16px] flex max-w-[calc(100%_-_32px)] flex-col gap-[2px] ${TEXT_SHADOW}`}>
           {sender !== '' && <p className="truncate text-secondary font-bold">{sender}</p>}
           <p className="text-caption text-media-ink/80">{viewerStamp(item.createdAt, Date.now())}</p>
         </div>

@@ -188,8 +188,12 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     if (!seeded.current) {
       seeded.current = true;
       const { seed } = boot;
-      const reloaded = entryIndex(history.state) !== null && toPath(parsePath(location.pathname)) === seed.at(-1);
-      if (!reloaded) {
+      const ours = entryIndex(history.state) !== null;
+      const reloaded = ours && toPath(parsePath(location.pathname)) === seed.at(-1);
+      // A reload on a viewer's entry: the entry under it is the room's, already ours. Step back onto it
+      // (the viewer is never a first screen) instead of writing the base again over this one.
+      if (ours && parsePath(location.pathname).name === 'viewer') history.back();
+      else if (!reloaded) {
         history.replaceState(entry(0), '', seed[0]);
         seed.slice(1).forEach((path, i) => history.pushState(entry(i + 1), '', path));
       }

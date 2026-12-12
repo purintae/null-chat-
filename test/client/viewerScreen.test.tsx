@@ -125,4 +125,56 @@ describe('Viewer', () => {
     tile.remove();
     root = createRoot(host);
   });
+
+  const fire = (type: string, id: number, x: number, t: number) =>
+    act(async () => {
+      const stage = host.querySelector('[role="dialog"] > div')!;
+      const e = new PointerEvent(type, { pointerId: id, clientX: x, clientY: 100, bubbles: true, isPrimary: id === 1 });
+      Object.defineProperty(e, 'timeStamp', { value: t });
+      stage.dispatchEvent(e);
+    });
+
+  it('a finger left on the picture after a pinch never changes the item', async () => {
+    await open('b');
+    await fire('pointerdown', 1, 200, 0);
+    await fire('pointerdown', 2, 260, 10);
+    await fire('pointerup', 2, 260, 20);
+    await fire('pointermove', 1, 160, 30); // a fast drift, as a lifting finger makes
+    await fire('pointerup', 1, 160, 40);
+    expect(counter()).toContain('2 / 3');
+  });
+
+  it('a plain fast swipe still changes the item', async () => {
+    await open('b');
+    await fire('pointerdown', 1, 200, 0);
+    await fire('pointermove', 1, 100, 30);
+    await fire('pointerup', 1, 100, 40);
+    expect(counter()).toContain('3 / 3');
+  });
+
+  it('the picture layers under the full image go once it has loaded', async () => {
+    await open('a');
+    expect(host.querySelector('img[src="/api/files/a/thumb"]')).not.toBeNull();
+    const full = [...host.querySelectorAll('img')].find((i) => i.getAttribute('src') === '/api/files/a')!;
+    await act(async () => void full.dispatchEvent(new Event('load')));
+    expect(host.querySelector('img[src="/api/files/a/thumb"]')).toBeNull();
+  });
+
+  it('closing during a video save fetch aborts it and shares nothing', async () => {
+    const share = vi.fn(() => Promise.resolve());
+    const download = vi.fn();
+    vi.stubGlobal('navigator', { ...navigator, share, canShare: () => true });
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((_u: string, init?: RequestInit) => {
+      signal = init?.signal as AbortSignal;
+      return new Promise<Response>((_res, rej) => signal?.addEventListener('abort', () => rej(new DOMException('a', 'AbortError'))));
+    }));
+    await open('c');
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="บันทึกหรือแชร์"]')!.click());
+    await act(async () => root.unmount());
+    expect(signal?.aborted).toBe(true);
+    expect(share).not.toHaveBeenCalled();
+    expect(download).not.toHaveBeenCalled();
+    root = createRoot(host);
+  });
 });
