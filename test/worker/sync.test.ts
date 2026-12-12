@@ -89,11 +89,15 @@ describe('ChatRoom.eventsSince', () => {
     expect(ok.events[0]!.cursor).toBe(2);
   });
 
-  it('a cursor ahead of the room is empty; a non-member throws', async () => {
+  it('eventsSince with a cursor ahead of the room returns reset', async () => {
     const stub = await newRoom('alice', 'bob');
     await stub.send('alice', { id: uuid(), text: 'x' });
-    expect(await stub.eventsSince('bob', 99)).toEqual({ reset: false, events: [] });
-    expect(await rejection(stub, (i) => i.eventsSince('mallory', 0))).toBe(true);
+    // The room holds cursor 1: a device at 2 or 99 saw events this room no longer has (e.g. after a restore).
+    expect(await stub.eventsSince('bob', 2)).toEqual({ reset: true });
+    expect(await stub.eventsSince('bob', 99)).toEqual({ reset: true });
+    expect(await stub.eventsSince('bob', 1)).toEqual({ reset: false, events: [] });
+    // Membership is still checked first.
+    expect(await rejection(stub, (i) => i.eventsSince('mallory', 99))).toBe(true);
   });
 });
 

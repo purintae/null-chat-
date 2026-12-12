@@ -22,6 +22,7 @@ import { attachedTo, markAttached, resolveAttachments, revertAttached as revertA
 import { activityPush, messagePush, testPush, type PushPayload } from '../push/payload';
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
+import { storagePitr, type Pitr } from './pitr';
 
 /** Per-socket state, kept in the hibernation-safe attachment. */
 interface SocketState {
@@ -33,6 +34,8 @@ interface SocketState {
 }
 
 const WS_OPEN = 1;
+/** "Service restart": the hub is being restored; the device reconnects and says hello again. */
+const CLOSE_SERVICE_RESTART = 1012;
 /** Storage keys: one per revoked session id, and one marker that revokes every session. */
 const REVOKED_PREFIX = 'revoked:';
 /** Cached online state of a friend, `{ online, at }`, filled by `deliver({ t: 'online' })` or an ask. */
@@ -171,6 +174,10 @@ export class UserHub extends DurableObject<Env> {
   /** How a push request leaves the Worker. Tests replace it so nothing touches the network. */
   pushTransport: (r: Request) => Promise<Response> = (r) => fetch(r);
   private readonly pushing = new Set<Promise<void>>();
+  /** Identity of this session of the object: a restart (which completes a restore) makes a new one. */
+  readonly instance: string = crypto.randomUUID();
+  /** PITR on this object's storage. Tests replace it: local dev has no PITR. */
+  pitr: Pitr = storagePitr(this.ctx);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -720,6 +727,47 @@ export class UserHub extends DurableObject<Env> {
     this.ctx.storage.kv.put(REVOKED_ALL, Date.now());
     this.ctx.storage.sql.exec('DELETE FROM push_subs');
     await this.closeRevoked(() => true);
+  }
+
+  // ---- Restore (PITR) -----------------------------------------------------------------------
+
+  /** Bookmark of this hub's state at `at` (epoch ms, last 30 days). Read-only. */
+  async pitrBookmark(at: number): Promise<string> {
+    return this.pitr.bookmarkForTime(at);
+  }
+
+  /**
+   * Arms a restore to `bookmark`, closes every socket with 1012 so each device reconnects and says
+   * hello to the restored hub, and restarts the object right after replying (the restart completes
+   * the restore). Returns the undo bookmark and this session's identity.
+   */
+  async pitrRestore(bookmark: string): Promise<{ undo: string; instance: string }> {
+    const undo = await this.pitr.armRestore(bookmark);
+    for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, CLOSE_SERVICE_RESTART, 'restoring');
+    this.pitr.restart();
+    return { undo, instance: this.instance };
+  }
+
+  /**
+   * Run by the restore route on the restarted hub; false while this is still the session that
+   * armed the restore. Session revocation follows D1: the restore may bring back the push
+   * subscription of a session revoked since the bookmark, and a revoked device must not get pushes.
+   */
+  async afterRestore(oldInstance: string): Promise<boolean> {
+    if (oldInstance === this.instance) return false;
+    const userId = this.ctx.storage.kv.get<string>('userId');
+    const subs = this.pushSubs();
+    if (userId && subs.length > 0) {
+      const { results } = await this.env.DB.prepare(
+        `SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id
+          WHERE s.user_id = ? AND s.revoked_at IS NULL AND u.disabled_at IS NULL`,
+      )
+        .bind(userId)
+        .all<{ id: string }>();
+      const live = new Set(results.map((r) => r.id));
+      await this.pushDropSessions([...new Set(subs.map((s) => s.sessionId))].filter((id) => !live.has(id)));
+    }
+    return true;
   }
 
   // ---- Web Push (spec 7.5) -------------------------------------------------------------------

@@ -4,6 +4,7 @@ import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYN
 import type { Message, RoomEvent } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments } from '../files/service';
+import { storagePitr, type Pitr } from './pitr';
 
 export type SendResult =
   | { ok: true; seq: number; createdAt: number }
@@ -31,6 +32,18 @@ interface MessageRow extends Record<string, SqlStorageValue> {
 
 export type EventsSinceResult = { reset: true } | { reset: false; events: RoomEvent[] };
 
+/** What `pitrRestore` hands the restore route. */
+export interface PitrArmed {
+  /** Bookmark of the state just before the restore: applying it undoes the restore. */
+  undo: string;
+  /** The session that armed the restore; `afterRestore` refuses while it still answers. */
+  instance: string;
+  /** The highest cursor this (rolled-back) session ever handed out. */
+  lastCursor: number;
+}
+
+export type AfterRestoreResult = { ok: true; lastCursor: number } | { ok: false };
+
 export interface RoomSummaryData {
   lastCursor: number;
   lastMessage: Message | null;
@@ -57,6 +70,13 @@ interface FullMessageRow extends Record<string, SqlStorageValue> {
 }
 
 export class ChatRoom extends DurableObject<Env> {
+  /** Identity of this session of the object: a restart (which completes a restore) makes a new one. */
+  readonly instance: string = crypto.randomUUID();
+  /** PITR on this object's storage. Tests replace it: local dev has no PITR. */
+  pitr: Pitr = storagePitr(this.ctx);
+  /** Set once a restore is armed: the restore will roll this session back, so it acks no more writes. */
+  private frozen = false;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = this.ctx.storage.sql;
@@ -105,6 +125,7 @@ export class ChatRoom extends DurableObject<Env> {
     roomId: string,
     members: { userId: string; role: 'owner' | 'member'; canSend?: boolean }[],
   ): Promise<void> {
+    this.assertWritable();
     const sql = this.ctx.storage.sql;
     sql.exec('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)', 'room_id', roomId);
     for (const m of members) {
@@ -118,6 +139,7 @@ export class ChatRoom extends DurableObject<Env> {
   }
 
   async setCanSend(userId: string, canSend: boolean): Promise<void> {
+    this.assertWritable();
     this.ctx.storage.sql.exec('UPDATE members SET can_send = ? WHERE user_id = ?', canSend ? 1 : 0, userId);
   }
 
@@ -130,6 +152,8 @@ export class ChatRoom extends DurableObject<Env> {
     userId: string,
     input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] },
   ): Promise<SendResult> {
+    // A restore is armed: refused (the device's outbox retries), never acked and then rolled back.
+    if (this.frozen) return { ok: false, reason: 'invalid' };
     const sql = this.ctx.storage.sql;
     const outcome = this.ctx.storage.transactionSync((): SendResult & { created?: RoomEvent } => {
       // 1. A retry by the original sender returns the stored result even if they
@@ -208,6 +232,7 @@ export class ChatRoom extends DurableObject<Env> {
 
   /** Edits the sender's own, still-visible message. */
   async edit(userId: string, id: string, text: string): Promise<EditResult> {
+    if (this.frozen) return { ok: false, reason: 'invalid' };
     const sql = this.ctx.storage.sql;
     const outcome = this.ctx.storage.transactionSync((): EditResult & { event?: RoomEvent; roomId?: string } => {
       const own = this.checkOwn(userId, id);
@@ -240,6 +265,7 @@ export class ChatRoom extends DurableObject<Env> {
    * contiguous. Repeating an unsend is a no-op.
    */
   async unsend(userId: string, id: string): Promise<UnsendResult> {
+    if (this.frozen) return { ok: false, reason: 'not_allowed' };
     const sql = this.ctx.storage.sql;
     let fileIds: string[] = [];
     const outcome = this.ctx.storage.transactionSync((): UnsendResult & { event?: RoomEvent; roomId?: string } => {
@@ -288,12 +314,16 @@ export class ChatRoom extends DurableObject<Env> {
   }
 
   /**
-   * Events after `cursor`, ascending. More than SYNC_GAP_MAX of them means the
-   * device is too far behind to replay and must reload from scratch.
+   * Events after `cursor`, ascending. The device must reload from scratch (reset) when it is too
+   * far behind to replay (more than SYNC_GAP_MAX events), when its cursor is ahead of the room (it
+   * saw events a restore took away), or when its cursor is at or below the room's reset floor (it
+   * was handed out before a restore, so it may name events the room no longer has).
    */
   async eventsSince(userId: string, cursor: number): Promise<EventsSinceResult> {
     const sql = this.ctx.storage.sql;
     this.requireMember(userId);
+    const floor = this.resetFloor();
+    if (cursor > this.nextCursor() - 1 || (floor !== null && cursor <= floor)) return { reset: true };
     const rows = sql
       .exec('SELECT payload FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?', cursor, SYNC_GAP_MAX + 1)
       .toArray();
@@ -349,6 +379,7 @@ export class ChatRoom extends DurableObject<Env> {
    * past `delivered` raises `delivered` too, so delivered is never below read.
    */
   async mark(userId: string, kind: 'read' | 'delivered', seq: number): Promise<void> {
+    if (this.frozen) return; // a restore is armed: the mark would be rolled back anyway
     const sql = this.ctx.storage.sql;
     const outcome = this.ctx.storage.transactionSync((): { roomId: string; events: RoomEvent[] } => {
       const roomId = this.requireMember(userId).roomId;
@@ -434,6 +465,108 @@ export class ChatRoom extends DurableObject<Env> {
     };
   }
 
+  // ---- Restore (PITR) -----------------------------------------------------------------------
+
+  /** Bookmark of this object's state at `at` (epoch ms, last 30 days). Read-only. */
+  async pitrBookmark(at: number): Promise<string> {
+    return this.pitr.bookmarkForTime(at);
+  }
+
+  /**
+   * Arms a restore to `bookmark` and restarts the object right after replying (the restart
+   * completes the restore). Writes are refused from before the arming until the restart, so
+   * `lastCursor` is the highest cursor this session will ever have handed out. A failed arming
+   * leaves the room as it was.
+   */
+  async pitrRestore(bookmark: string): Promise<PitrArmed> {
+    if (this.frozen) throw new Error('a restore is already armed');
+    this.frozen = true;
+    let undo: string;
+    try {
+      undo = await this.pitr.armRestore(bookmark);
+    } catch (err) {
+      this.frozen = false;
+      throw err;
+    }
+    // A wiped drill object has no tables left: nothing was handed out.
+    const lastCursor = this.hasTable('meta') ? this.nextCursor() - 1 : 0;
+    this.pitr.restart();
+    return { undo, instance: this.instance, lastCursor };
+  }
+
+  /**
+   * Run by the restore route on the restarted object, with what `pitrRestore` returned. Refused
+   * while this is still the session that armed the restore. Every cursor up to `lastCursor` was
+   * handed out before the restore and may name events the room no longer has, so it becomes the
+   * reset floor (devices holding one reload the room). New cursors start at `lastCursor + 2`: the
+   * reload cursor (`lastCursor + 1`, which has no event) sits above the floor, and nothing handed
+   * out before is ever reused. Both only move up, so a repeated or late call changes nothing.
+   */
+  async afterRestore(lastCursor: number, oldInstance: string): Promise<AfterRestoreResult> {
+    if (oldInstance === this.instance) return { ok: false };
+    if (!Number.isSafeInteger(lastCursor) || lastCursor < 0) throw new Error('invalid cursor');
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      const floor = Math.max(this.resetFloor() ?? 0, lastCursor);
+      sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('reset_floor', ?)", String(floor));
+      const next = Math.max(this.nextCursor(), lastCursor + 2);
+      sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_cursor', ?)", String(next));
+    });
+    return { ok: true, lastCursor: this.nextCursor() - 1 };
+  }
+
+  // ---- Restore drill (objects named `drill-…` that are not rooms) ----------------------------
+
+  /** Stores a marker. False, writing nothing, on a real room (one with `meta.room_id`). */
+  async drillWrite(marker: string): Promise<boolean> {
+    if (this.isRoom()) return false;
+    this.assertWritable();
+    const sql = this.ctx.storage.sql;
+    sql.exec('CREATE TABLE IF NOT EXISTS drill (n INTEGER PRIMARY KEY, marker TEXT NOT NULL, at INTEGER NOT NULL)');
+    sql.exec('INSERT INTO drill (marker, at) VALUES (?, ?)', marker, Date.now());
+    return true;
+  }
+
+  /** The markers in write order. Null on a real room. */
+  async drillRead(): Promise<string[] | null> {
+    if (this.isRoom()) return null;
+    if (!this.hasTable('drill')) return [];
+    return this.ctx.storage.sql
+      .exec('SELECT marker FROM drill ORDER BY n')
+      .toArray()
+      .map((r) => r.marker as string);
+  }
+
+  /** Deletes all of this object's storage. False, deleting nothing, on a real room. */
+  async drillWipe(): Promise<boolean> {
+    if (this.isRoom()) return false;
+    this.assertWritable();
+    await this.ctx.storage.deleteAll();
+    return true;
+  }
+
+  private assertWritable(): void {
+    if (this.frozen) throw new Error('a restore is armed');
+  }
+
+  /** Whether this object is a room. A wiped drill object has no tables at all. */
+  private isRoom(): boolean {
+    return this.hasTable('meta') && this.roomId() !== '';
+  }
+
+  private hasTable(name: string): boolean {
+    return (
+      this.ctx.storage.sql.exec("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?", name).toArray()
+        .length > 0
+    );
+  }
+
+  /** Cursors at or below this reset the device (set after a restore); null when the room was never restored. */
+  private resetFloor(): number | null {
+    const v = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = 'reset_floor'").toArray()[0]?.value;
+    return v === undefined || v === null ? null : Number(v);
+  }
+
   private roomId(): string {
     const v = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = 'room_id'").toArray()[0]?.value;
     return typeof v === 'string' ? v : '';
@@ -517,6 +650,7 @@ export class ChatRoom extends DurableObject<Env> {
 
   /** Stores an event at its cursor and advances `next_cursor`. */
   private appendEvent(event: RoomEvent): void {
+    this.assertWritable();
     const sql = this.ctx.storage.sql;
     sql.exec('INSERT INTO events (cursor, kind, payload) VALUES (?, ?, ?)', event.cursor, event.kind, JSON.stringify(event));
     sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_cursor', ?)", String(event.cursor + 1));

@@ -10,6 +10,7 @@ import { fileRoutes } from './http/files';
 import { friendRoutes } from './http/friends';
 import { loginRoutes } from './http/login';
 import { pushRoutes } from './http/push';
+import { restoreRoutes } from './http/restore';
 import { roomRoutes } from './http/rooms';
 import { sessionRoutes } from './http/sessions';
 import { socketRoutes } from './http/socket';
@@ -31,6 +32,8 @@ app.route('/', roomRoutes);
 app.route('/', fileRoutes);
 app.route('/', activityRoutes);
 app.route('/', pushRoutes);
+// No session here: RESTORE_TOKEN is the key, and without it every /api/restore/* route is a 404.
+app.route('/restore', restoreRoutes);
 
 /** `/api/*` is the API; `/assets/*` (also worker-first) is the build's files, 404 when missing. */
 export default {

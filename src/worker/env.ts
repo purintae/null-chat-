@@ -20,6 +20,11 @@ export interface Env {
   /** Optional overrides of the storage caps in bytes (src/shared/limits.ts has the defaults). Only dev sets them. */
   STORAGE_WARN_BYTES?: string;
   STORAGE_BLOCK_BYTES?: string;
+  /**
+   * Token for the restore routes (`/api/restore/*`). A secret set only for a drill or a real restore,
+   * then deleted; while it is unset every restore route answers 404.
+   */
+  RESTORE_TOKEN?: string;
 }
 
 /** Hono generics shared by every route and middleware. */
