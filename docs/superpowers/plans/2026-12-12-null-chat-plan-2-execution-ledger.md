@@ -125,6 +125,6 @@ Baseline (d090020): typecheck OK, worker 160/160, client 483/483.
 - Controller: scratch worktree `claude/plan-2-spikes` removed after its commits were cherry-picked.
 
 ## Session 1 end state (2026-12-12)
-- Tasks 1–8 complete and reviewed; branch `claude/plan-2-64c0d9` (not pushed, not merged). Dev runs this branch (version dd058bf8) with migration 0003 applied to dev D1. Prod untouched (no deploy, no D1 write; the empty `null-chat-files` bucket exists).
+- Tasks 1–8 complete and reviewed; branch `claude/plan-2-64c0d9` pushed to origin at Jean's request (no PR yet, not merged). Dev runs this branch (version dd058bf8) with migration 0003 applied to dev D1. Prod untouched (no deploy, no D1 write; the empty `null-chat-files` bucket exists).
 - Next: Task 9 (Web Push crypto + VAPID) → 10 → 11 → 12, and Task 13 → 14 → 15 → 16, Task 17 after 13; Task 18 = Jean's round-1 acceptance on dev; Task 19 = prod gate (two approvals).
 - Carry into later dispatches: R13 (presence TTL), R14 (0003 guard), R15 (viewer items to Task 18 + Simulator check before Task 16), Task 19 note (apply 0003 then deploy back to back), Jean's 7 design decisions above, the deferred minors list for the final review.
