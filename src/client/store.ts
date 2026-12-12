@@ -28,6 +28,8 @@ export type LocalMessage = Message & {
 export interface PendingOp {
   edit?: { text: string; entities: Message['entities']; editedAt: number };
   deletedAt?: number;
+  /** The latest `message.preview` seen before the message (null clears it). */
+  preview?: Message['linkPreview'];
 }
 
 export interface RoomState {
@@ -148,7 +150,7 @@ export function markAcked(state: RoomState, id: string, ack: { seq: number; crea
 }
 
 function tombstone(m: LocalMessage, deletedAt: number): LocalMessage {
-  return { ...m, text: null, entities: [], attachmentIds: [], attachments: [], deletedAt };
+  return { ...m, text: null, entities: [], attachmentIds: [], attachments: [], linkPreview: null, deletedAt };
 }
 
 /**
@@ -174,6 +176,7 @@ function mergeServerCopy(
   if (!op) return { message: m, ops };
   if (m.deletedAt === null) {
     if (op.edit && op.edit.editedAt > (m.editedAt ?? 0)) m = { ...m, ...op.edit };
+    if (op.preview !== undefined) m = { ...m, linkPreview: op.preview };
     if (op.deletedAt !== undefined) m = tombstone(m, op.deletedAt);
   }
   const rest = { ...ops };
@@ -239,6 +242,13 @@ function applyOne(d: Draft, e: RoomEvent): void {
       const m = d.messages.get(e.id);
       if (m) d.messages.set(e.id, tombstone(m, e.deletedAt));
       else d.pendingOps = { ...d.pendingOps, [e.id]: { ...d.pendingOps[e.id], deletedAt: e.deletedAt } };
+      return;
+    }
+    case 'message.preview': {
+      const m = d.messages.get(e.id);
+      // A local copy that is not the server's yet takes it when the server's copy arrives, like an early edit.
+      if (!m || m.status !== 'sent') d.pendingOps = { ...d.pendingOps, [e.id]: { ...d.pendingOps[e.id], preview: e.preview } };
+      else if (m.deletedAt === null) d.messages.set(e.id, { ...m, linkPreview: e.preview });
       return;
     }
     case 'member.read':

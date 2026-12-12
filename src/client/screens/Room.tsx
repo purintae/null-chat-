@@ -78,6 +78,7 @@ export function Room({ roomId }: { roomId: string }) {
   const topBar = useRef<HTMLDivElement>(null);
   const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const didInitialScroll = useRef(false);
   const nearBottom = useRef(true);
   const lastScrollTop = useRef(-1);
@@ -151,6 +152,24 @@ export function Room({ roomId }: { roomId: string }) {
     if (nearBottom.current) pinToBottom();
     markSeen();
   });
+  // The list's own content grows without the scroller's box changing: a link preview card lands after its
+  // message, a picture or a longer edit settles. A reader at the bottom stays there; one scrolled up is left alone.
+  const listShown = !loadFailed && ready && messages.length > 0;
+  const onGrow = useRef(() => {});
+  useLayoutEffect(() => {
+    onGrow.current = () => {
+      if (!didInitialScroll.current) return;
+      if (nearBottom.current) pinToBottom();
+      markSeen();
+    };
+  });
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!listShown || !el) return;
+    const ro = new ResizeObserver(() => onGrow.current());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [listShown]);
 
   // Snapshot the unread position once, when the room first shows messages.
   useEffect(() => {
@@ -313,7 +332,7 @@ export function Room({ roomId }: { roomId: string }) {
     body = <p className="px-[16px] py-[48px] text-center text-secondary text-sub">ยังไม่มีข้อความ ทักทายกันได้เลย</p>;
   } else {
     body = (
-      <>
+      <div ref={content}>
         {roomMeta?.hasMore && (
           <div className="flex justify-center pt-[8px]">
             <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={() => fetchOlder(true)} />
@@ -338,7 +357,7 @@ export function Room({ roomId }: { roomId: string }) {
           onOpenMenu={menu.openMenu}
           onReply={target.reply}
         />
-      </>
+      </div>
     );
   }
 

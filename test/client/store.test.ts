@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { LinkPreview } from '@/shared/files';
 import type { Message, RoomEvent } from '@/shared/protocol';
 import {
   addPending,
@@ -36,6 +37,8 @@ function msg(id: string, seq: number, over: Partial<Message> = {}): Message {
     ...over,
   };
 }
+const card: LinkPreview = { url: 'https://example.com/', title: 'T', description: null, siteName: 'Example', image: null };
+const preview = (cursor: number, id: string, p: LinkPreview | null): RoomEvent => ({ cursor, kind: 'message.preview', id, preview: p });
 const created = (cursor: number, m: Message): RoomEvent => ({ cursor, kind: 'message.created', message: m });
 
 describe('store', () => {
@@ -186,6 +189,53 @@ describe('store', () => {
       t = applyEvents(t, [created(2, msg('z', 1))]);
       expect(t.messages.get('z')?.text).toBeNull();
       expect(t.messages.get('z')?.deletedAt).toBe(8);
+    });
+  });
+
+  describe('link preview', () => {
+    it('message.preview sets the card on a known message and advances the cursor', () => {
+      let s = applyEvents(emptyRoom(), [created(1, msg('a', 1))]);
+      s = applyEvents(s, [preview(2, 'a', card)]);
+      expect(s.messages.get('a')?.linkPreview).toEqual(card);
+      expect(s.cursor).toBe(2);
+    });
+    it('a preview that arrives before its message is held and applied when it comes', () => {
+      let s = applyEvents(emptyRoom(), [preview(1, 'a', card)]);
+      expect(s.pendingOps.a).toEqual({ preview: card });
+      s = applyEvents(s, [created(2, msg('a', 1))]);
+      expect(s.messages.get('a')?.linkPreview).toEqual(card);
+      expect(s.pendingOps.a).toBeUndefined();
+      let t = applyEvents(emptyRoom(), [preview(1, 'b', card)]);
+      t = mergeMessages(t, [msg('b', 1)]);
+      expect(t.messages.get('b')?.linkPreview).toEqual(card);
+    });
+    it('the last early preview wins, and an early null clears the card', () => {
+      let s = applyEvents(emptyRoom(), [preview(1, 'a', card), preview(2, 'a', { ...card, title: 'U' })]);
+      s = applyEvents(s, [created(3, msg('a', 1))]);
+      expect(s.messages.get('a')?.linkPreview?.title).toBe('U');
+      let t = applyEvents(emptyRoom(), [preview(1, 'b', null)]);
+      t = applyEvents(t, [created(2, msg('b', 1, { linkPreview: card }))]);
+      expect(t.messages.get('b')?.linkPreview).toBeNull();
+    });
+    it('preview: null removes the card', () => {
+      let s = applyEvents(emptyRoom(), [created(1, msg('a', 1, { linkPreview: card }))]);
+      s = applyEvents(s, [preview(2, 'a', null)]);
+      expect(s.messages.get('a')?.linkPreview).toBeNull();
+    });
+    it('an unsent message keeps no card, and a late or early preview for it is dropped', () => {
+      let s = applyEvents(emptyRoom(), [created(1, msg('a', 1, { linkPreview: card })), { cursor: 2, kind: 'message.deleted', id: 'a', deletedAt: 9 }]);
+      expect(s.messages.get('a')?.linkPreview).toBeNull();
+      s = applyEvents(s, [preview(3, 'a', card)]);
+      expect(s.messages.get('a')?.linkPreview).toBeNull();
+      let t = applyEvents(emptyRoom(), [{ cursor: 1, kind: 'message.deleted', id: 'z', deletedAt: 8 }, preview(2, 'z', card)]);
+      t = applyEvents(t, [created(3, msg('z', 1))]);
+      expect(t.messages.get('z')).toMatchObject({ deletedAt: 8, linkPreview: null });
+    });
+    it('a local sending copy takes a preview that came first', () => {
+      let s = addPending(emptyRoom(), { id: 'p', roomId: 'r1', senderId: 'u1', text: 'x' });
+      s = applyEvents(s, [preview(1, 'p', card)]);
+      s = applyEvents(s, [created(2, msg('p', 1, { text: 'x' }))]);
+      expect(s.messages.get('p')).toMatchObject({ status: 'sent', linkPreview: card });
     });
   });
 

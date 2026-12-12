@@ -1,6 +1,7 @@
 import { Ellipsis, RefreshCw, Reply } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
+import { splitLinks } from '../lib/linkify';
 import type { OutboxStatus } from '../files/outbox';
 import { clockTime } from '../lib/format';
 import { isMedia, viewAttachments } from '../lib/media';
@@ -9,6 +10,7 @@ import { statusText } from '../lib/messageStatus';
 import { messageGap } from '../lib/room';
 import type { LocalMessage } from '../store';
 import { FOCUS_RING } from '../ui/Button';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { AttachmentBody, TimePill, UploadLine, type OpenMedia } from './AttachmentBubble';
 
 export interface ReplyPreview {
@@ -88,6 +90,9 @@ export function MessageItem(p: Props) {
   const timeOnMedia = hasFiles && caption === null && !failed && p.reply === null && p.upload === undefined && files.every(isMedia);
   const going = hasFiles && p.upload !== undefined && p.upload.kind !== 'failed';
   const mediaOnly = hasFiles && caption === null && p.reply === null && files.every(isMedia);
+  const card = deleted ? null : message.linkPreview;
+  /** Edge to edge, 262 wide (Figma P8): a bubble with files or a link preview; its text and time carry their own padding. */
+  const wide = hasFiles || card !== null;
   const bubble = mine ? 'bg-bubble-mine text-on-mine' : 'bg-bubble-peer text-ink';
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
   const timeContent = (
@@ -117,6 +122,8 @@ export function MessageItem(p: Props) {
     }),
   );
   const swipe = useRef<SwipeTrack | null>(null);
+  /** The press moved the bubble sideways: the click that ends it is a swipe's, not a tap on a link. */
+  const slid = useRef(false);
   const [slide, setSlide] = useState(AT_REST);
   const sliding = slide.offset > 0;
 
@@ -139,6 +146,7 @@ export function MessageItem(p: Props) {
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    slid.current = false;
     if (menuable) {
       endPress();
       holding.current = e.pointerId;
@@ -161,6 +169,7 @@ export function MessageItem(p: Props) {
     swipe.current = next.phase === 'ignored' ? null : next;
     const offset = swipeOffset(next);
     const armed = swipeArmed(next);
+    if (offset > 0) slid.current = true;
     // (Moves come faster than renders: compare with what was last asked for, not the rendered state.)
     setSlide((cur) => (cur.offset === offset && cur.armed === armed ? cur : offset === 0 && !armed ? AT_REST : { offset, armed }));
   }
@@ -172,6 +181,11 @@ export function MessageItem(p: Props) {
     if (t && e.type === 'pointerup' && swipeArmed(t)) p.onSwipeReply();
     setSlide(AT_REST);
   }
+
+  const onLinkClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (slid.current) e.preventDefault();
+  };
+  const linked = useMemo(() => (caption === null ? null : splitLinks(caption)), [caption]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.target !== e.currentTarget || !menuable) return;
@@ -225,10 +239,10 @@ export function MessageItem(p: Props) {
           // It snaps back with an ease-out and no overshoot (spec 10.4); it follows the finger with no lag.
           className={`relative flex max-w-full min-w-0 flex-col rounded-[20px] select-none [-webkit-touch-callout:none] [touch-action:pan-y_pinch-zoom] ${
             sliding ? 'transition-[scale,box-shadow]' : 'transition-[scale,box-shadow,translate]'
-          } duration-200 ease-out ${hasFiles ? 'w-[262px] overflow-hidden' : 'gap-[4px] px-[14px] py-[9px]'} ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
+          } duration-200 ease-out ${wide ? 'w-[262px] overflow-hidden' : 'gap-[4px] px-[14px] py-[9px]'} ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
         >
           {p.reply && !deleted && (
-            <div className={hasFiles ? 'px-[14px] pt-[9px]' : 'contents'}>
+            <div className={wide ? 'px-[14px] pt-[9px]' : 'contents'}>
               <ReplyQuote reply={p.reply} mine={mine} tabStop={p.tabStop} onJump={p.onJumpToReply} />
             </div>
           )}
@@ -247,12 +261,25 @@ export function MessageItem(p: Props) {
           {deleted ? (
             <p className={`text-body ${meta}`}>ยกเลิกข้อความแล้ว</p>
           ) : (
-            caption !== null && <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${hasFiles ? 'px-[14px] pt-[9px]' : ''}`}>{caption}</p>
+            linked !== null && (
+              <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${wide ? `px-[14px] pt-[9px] ${card ? 'pb-[9px]' : ''}` : ''}`}>
+                {linked.map((part, i) =>
+                  part.href === null ? (
+                    part.text
+                  ) : (
+                    <a key={i} href={part.href} target="_blank" rel="noopener noreferrer" draggable={false} tabIndex={p.tabStop ? 0 : -1} onClick={onLinkClick} className="cursor-pointer underline">
+                      {part.text}
+                    </a>
+                  ),
+                )}
+              </p>
+            )
           )}
+          {card && <LinkPreviewCard preview={card} mine={mine} tabStop={p.tabStop} time={failed ? null : timeContent} onLinkClick={onLinkClick} />}
           {/* A failed send has no time: it never reached the server (Figma D11). */}
           {/* While its files go there is no time yet (Figma P6): the row keeps its space (invisible) so nothing
               moves at the ack, except under a picture alone, where the time later lands on the picture. */}
-          {!failed && !timeOnMedia && !(going && mediaOnly) && (
+          {!failed && !timeOnMedia && !(going && mediaOnly) && !card && (
             <p aria-hidden={going || undefined} className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta} ${hasFiles ? 'px-[14px] pt-[4px] pb-[9px]' : ''} ${going ? 'invisible' : ''}`}>{timeContent}</p>
           )}
         </div>
