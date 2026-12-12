@@ -68,3 +68,9 @@ Baseline (d090020): typecheck OK, worker 160/160, client 483/483.
 
 ## Progress
 
+- Controller: buckets `null-chat-dev-files` and `null-chat-files` created 2026-12-12 02:13Z (R7). R2 free tier read from the pricing page (workspace `r2-pricing.md`).
+- Task 5: implementer dispatched (base f6fef94, sonnet).
+- Tasks 1–3: spike agent dispatched in scratch worktree `claude/plan-2-spikes` @ f6fef94 (sonnet, R1/R2); phases A code → controller deploys dev → B measure → Jean's iPhone check → C write-up.
+- Task 4: design agent dispatched (opus, R4), Figma only.
+- Task 5: implementer DONE_WITH_CONCERNS, commit 807acb3 (base f6fef94). Worker 164, client 485, build OK. Decisions: `revokedAll` key kept (it marks a disabled/deleted account); idle revoke = one D1 batch `UPDATE … RETURNING` + one `kickSessions` per affected user; More.tsx passes `otherDeviceCount(...) + 1` so `logoutAsk` is unchanged. Review dispatched.
+- minor (deferred, pre-existing): worker suite prints two "uncaught exception" lines from ChatRoom (`no such table: members`, `not a member`); present in the d090020 baseline too.
