@@ -5,6 +5,7 @@ import { countdown } from '../lib/format';
 import { useSession } from '../session';
 import { useConfirm } from '../ui/confirm';
 import { toast } from '../ui/toast';
+import { serverNow } from '../clock';
 
 interface Req {
   requestId: string;
@@ -38,7 +39,7 @@ export function LoginApprovalDialog() {
 
   const ask = useCallback(
     (req: Req) => {
-      const left = req.expiresAt - Date.now();
+      const left = req.expiresAt - serverNow();
       if (asked.current.has(req.requestId) || left < MIN_LEFT_MS) return;
       asked.current.add(req.requestId);
       const stop = new AbortController();
@@ -75,7 +76,7 @@ export function LoginApprovalDialog() {
   // answered (here from its row, or on another device) or expired closes.
   useEffect(() => {
     if (!items) return;
-    const now = Date.now();
+    const now = serverNow();
     for (const i of items) {
       if (i.kind !== 'login.request' || !i.refId) continue;
       if (i.resolution !== null) open.current.get(i.refId)?.abort();
@@ -108,7 +109,7 @@ export function LoginApprovalDialog() {
 function LoginCountdown({ expiresAt }: { expiresAt: number }) {
   const now = useNow(1000);
   const left = expiresAt - now;
-  const [warn] = useState(() => expiresAt - Date.now() > 60_000);
+  const [warn] = useState(() => expiresAt - serverNow() > 60_000);
   return (
     <>
       ถ้าไม่ใช่คุณ ให้กดปฏิเสธ <span className="whitespace-nowrap">คำขอนี้หมดอายุใน</span>{' '}

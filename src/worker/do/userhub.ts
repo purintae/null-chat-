@@ -330,6 +330,8 @@ export class UserHub extends DurableObject<Env> {
       beatAt: Date.now(),
     };
     server.serializeAttachment(state);
+    // First frame: the server's clock, so the device can correct its own for countdowns.
+    server.send(JSON.stringify({ t: 'clock', now: Date.now() } satisfies ServerMsg));
     this.ctx.storage.kv.put('userId', userId);
     this.pruneOldRevocations();
     await this.syncOnline();

@@ -15,6 +15,7 @@ import { useRemovalFocus } from '../../ui/removalFocus';
 import { Screen } from '../../ui/Screen';
 import { toast } from '../../ui/toast';
 import { NavBar } from '../../ui/TopBar';
+import { serverNow } from '../../clock';
 
 const DEVICE_ICON: Record<DeviceKind, LucideIcon> = { phone: Smartphone, tablet: Tablet, computer: Laptop };
 
@@ -98,7 +99,7 @@ export function Devices() {
   }
 
   const { current, others } = splitSessions(sessions);
-  const now = Date.now();
+  const now = serverNow();
 
   return (
     <Screen bar={bar}>

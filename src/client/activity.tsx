@@ -5,6 +5,7 @@ import { appendOlder, applySeen, cursorOf, mergeFirstPage, outcomeKey, seenMark,
 import { useSession } from './session';
 import { ACK_TIMEOUT_MS } from './socket';
 import { toast } from './ui/toast';
+import { serverNow } from './clock';
 
 export interface Activity {
   /** Newest first, with the outcomes this device already knows; null until the first load. */
@@ -180,7 +181,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
           loginChecks.current.delete(requestId);
           void load().then((ok) => {
             const row = feedRef.current?.items.find((i) => i.kind === 'login.request' && i.refId === requestId);
-            if (!ok || !row || row.resolution !== null || (row.data.expiresAt ?? 0) <= Date.now()) return;
+            if (!ok || !row || row.resolution !== null || (row.data.expiresAt ?? 0) <= serverNow()) return;
             setOutcomes((o) => {
               const { [key]: _gone, ...rest } = o;
               return rest;
@@ -248,7 +249,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const items = useMemo(() => (feed ? withOutcomes(feed.items, outcomes, Date.now()) : null), [feed, outcomes]);
+  const items = useMemo(() => (feed ? withOutcomes(feed.items, outcomes, serverNow()) : null), [feed, outcomes]);
 
   const value = useMemo<Activity>(
     () => ({
@@ -270,14 +271,14 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * Date.now(), again every `everyMs` while `on` (a countdown, relative times), and at once when the
+ * serverNow(), again every `everyMs` while `on` (a countdown, relative times), and at once when the
  * page shows again (a background page's timers are slowed down).
  */
 export function useNow(everyMs: number, on = true): number {
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   useEffect(() => {
     if (!on) return;
-    const tick = () => setNow(Date.now());
+    const tick = () => setNow(serverNow());
     tick();
     const t = setInterval(tick, everyMs);
     document.addEventListener('visibilitychange', tick);

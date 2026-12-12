@@ -13,6 +13,7 @@ import { Button, FOCUS_RING } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
 import { TextField } from '../ui/TextField';
 import { failedToast, toast } from '../ui/toast';
+import { serverNow } from '../clock';
 
 const POLL_MS = 2000;
 const CODE_FIELD = 'admin-code';
@@ -39,7 +40,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
   const { username } = saved;
   const [request, setRequest] = useState<PendingLogin | null>(saved.request);
   const [phase, setPhase] = useState<WaitPhase>('waiting');
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState(() => serverNow());
   const [device] = useState(() => deviceLabelFromUa(navigator.userAgent));
   const onSignedInRef = useRef(onSignedIn);
   onSignedInRef.current = onSignedIn;
@@ -81,7 +82,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
   const ticking = shown === 'waiting' && request !== null;
   useEffect(() => {
     if (!ticking) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(timer);
   }, [ticking]);
 
@@ -100,7 +101,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function tick() {
       if (cancelled || !request) return;
-      if (Date.now() >= request.expiresAt) {
+      if (serverNow() >= request.expiresAt) {
         setPhase('expired');
         return;
       }
@@ -131,7 +132,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
       const next = await api.requestLogin(username);
       toast.dismiss(FAILED);
       writeSignin(safeStorage('session'), { username, request: next });
-      setNow(Date.now());
+      setNow(serverNow());
       setRequest(next);
       setPhase('waiting');
     } catch (err) {

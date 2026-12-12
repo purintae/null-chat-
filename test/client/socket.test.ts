@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientMsg, ServerMsg } from '@/shared/protocol';
 import { ChatSocket } from '@/client/socket';
+import { clockOffset, resetClock } from '@/client/clock';
 
 class FakeWS {
   static instances: FakeWS[] = [];
@@ -87,6 +88,17 @@ afterEach(() => {
 });
 
 describe('ChatSocket', () => {
+  it('feeds the clock frame to the server clock and does not pass it on', () => {
+    resetClock();
+    vi.setSystemTime(1_000);
+    const { received } = setup(); // the upgrade request leaves at 1_000
+    last().open();
+    vi.setSystemTime(1_200);
+    last().receive({ t: 'clock', now: 10_000 });
+    expect(received).toEqual([]);
+    expect(clockOffset()).toBe(8_900); // midpoint 1_100
+  });
+
   it('sends hello with cursors on open', () => {
     const { statuses } = setup();
     last().open();

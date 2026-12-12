@@ -56,7 +56,9 @@ export type ServerMsg =
   | { t: 'rooms.changed' }
   | { t: 'friends.changed' }
   | { t: 'activity.changed' }
-  | { t: 'activity.seen'; seenAt: number };
+  | { t: 'activity.seen'; seenAt: number }
+  /** The first frame on every socket: the server's clock, for countdowns on this device. */
+  | { t: 'clock'; now: number };
 
 /** WebSocket close codes used by the server. */
 export const CLOSE_POLICY = 1008;

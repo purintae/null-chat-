@@ -51,8 +51,11 @@ export interface TestSocket {
   closed: Promise<{ code: number; reason: string }>;
 }
 
-/** Opens `/api/socket` as the user behind `cookie`; messages are queued for `next()`. */
-export async function openSocket(cookie: string): Promise<TestSocket> {
+/**
+ * Opens `/api/socket` as the user behind `cookie`; messages are queued for `next()`. The clock
+ * frame every socket starts with is dropped unless `keepClock` is set.
+ */
+export async function openSocket(cookie: string, opts: { keepClock?: boolean } = {}): Promise<TestSocket> {
   const res = await SELF.fetch(`${ORIGIN}/api/socket`, {
     headers: { Upgrade: 'websocket', Origin: ORIGIN, Cookie: cookie },
   });
@@ -65,6 +68,7 @@ export async function openSocket(cookie: string): Promise<TestSocket> {
   ws.addEventListener('message', (ev) => {
     if (ev.data === 'pong') return; // auto-response, not a ServerMsg
     const msg = JSON.parse(ev.data as string) as ServerMsg;
+    if (msg.t === 'clock' && !opts.keepClock) return;
     const w = waiters.shift();
     if (w) w(msg);
     else queue.push(msg);

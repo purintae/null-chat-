@@ -18,6 +18,7 @@ import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
 import { toast } from '../ui/toast';
 import { LargeTitleBar } from '../ui/TopBar';
+import { serverNow } from '../clock';
 
 /** Opened as a home-screen app (iOS sets `navigator.standalone`; others match the display mode). */
 function openedStandalone(): boolean {
@@ -72,7 +73,7 @@ export function More() {
       // (the count on screen may be old: another device may have signed out since). Not known: null.
       const list = me.hasPassword ? sessions : await loadSessions();
       // logoutAsk counts this device too: recent other devices + 1.
-      const count = list ? otherDeviceCount(list, Date.now()) + 1 : null;
+      const count = list ? otherDeviceCount(list, serverNow()) + 1 : null;
       const ask = logoutAsk(me.hasPassword, count);
       const question = LOGOUT_QUESTION[ask];
       // The long body breaks between its phrases, not inside one ("อยู่" alone on a line).

@@ -1,6 +1,7 @@
 import type { ActivityPage } from '@/shared/activity';
 import type { Message, RoomSummary } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
+import { noteServerTime } from './clock';
 
 export class ApiError extends Error {
   constructor(
@@ -13,12 +14,14 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const sentAt = Date.now();
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (method === 'GET' && path === '/me') noteDateHeader(res, sentAt);
   let data: unknown = null;
   try {
     data = await res.json();
@@ -30,6 +33,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     throw new ApiError(res.status, typeof err === 'string' ? err : undefined);
   }
   return data as T;
+}
+
+/**
+ * The `Date` header has whole seconds only, so the true time is somewhere in [date, date + 1 s):
+ * the sample is taken at the middle and counted as 1 s coarse, so it never beats a socket sample
+ * on a shorter round trip alone.
+ */
+function noteDateHeader(res: Response, sentAt: number): void {
+  const date = Date.parse(res.headers.get('date') ?? '');
+  if (Number.isFinite(date)) noteServerTime(date + 500, sentAt, Date.now(), 1000);
 }
 
 const get = <T>(p: string) => call<T>('GET', p);

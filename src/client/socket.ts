@@ -1,4 +1,5 @@
 import { CLOSE_POLICY, CLOSE_SESSION_REVOKED, type ClientMsg, type ServerMsg } from '@/shared/protocol';
+import { noteServerTime } from './clock';
 
 export type SocketStatus = 'connecting' | 'open' | 'closed';
 type SendMsg = Extract<ClientMsg, { t: 'send' }>;
@@ -129,6 +130,7 @@ export class ChatSocket {
 
   private open(): void {
     this.handlers.onStatus('connecting');
+    const sentAt = Date.now();
     const ws = new WebSocket(this.url);
     this.ws = ws;
     let opened = false;
@@ -158,6 +160,10 @@ export class ChatSocket {
       try {
         m = JSON.parse(String(ev.data)) as ServerMsg;
       } catch {
+        return;
+      }
+      if (m.t === 'clock') {
+        noteServerTime(m.now, sentAt, Date.now());
         return;
       }
       this.onServer(m);

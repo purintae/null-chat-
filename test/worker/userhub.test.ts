@@ -39,6 +39,18 @@ describe('socket upgrade', () => {
 });
 
 describe('UserHub sockets', () => {
+  it('first frame after upgrade is clock', async () => {
+    const { cookie } = await signup('Jean');
+    const before = Date.now();
+    const sock = await openSocket(cookie, { keepClock: true });
+    const first = await sock.next();
+    expect(first.t).toBe('clock');
+    const now = (first as { now: number }).now;
+    expect(now).toBeGreaterThanOrEqual(before);
+    expect(now).toBeLessThanOrEqual(Date.now());
+    sock.ws.close();
+  });
+
   it('deliver reaches every open socket of the user', async () => {
     const { cookie, user } = await signup('Jean');
     const a = await openSocket(cookie);
@@ -131,7 +143,9 @@ describe('UserHub sockets', () => {
     const { cookie } = await signup('Jean');
     const sock = await openSocket(cookie);
     const pong = new Promise<string>((resolve) =>
-      sock.ws.addEventListener('message', (ev) => resolve(ev.data as string)),
+      sock.ws.addEventListener('message', (ev) => {
+        if (ev.data === 'pong') resolve('pong');
+      }),
     );
     sock.ws.send('ping');
     expect(await pong).toBe('pong');

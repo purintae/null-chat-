@@ -21,6 +21,7 @@ import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
 import { toast } from '../ui/toast';
 import { LargeTitleBar } from '../ui/TopBar';
+import { serverNow } from '../clock';
 
 /**
  * The activity tab's root (spec 9, Figma 03, D14): friend requests, accepted requests and sign-ins,
@@ -51,12 +52,12 @@ export function Activity() {
   // when a login request runs out; the seconds of a countdown tick in its own line (LiveLeft), so
   // the rows around it are not drawn again every second.
   useNow(30_000, showing && awake);
-  const now = Date.now();
+  const now = serverNow();
   const nextEnd = items?.reduce((end, i) => (isLiveLogin(i, now) ? Math.min(end, i.data.expiresAt!) : end), Infinity) ?? Infinity;
   const [, wake] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (!Number.isFinite(nextEnd) || !showing) return;
-    const t = setTimeout(wake, Math.max(0, nextEnd - Date.now()) + 50);
+    const t = setTimeout(wake, Math.max(0, nextEnd - serverNow()) + 50);
     return () => clearTimeout(t);
   }, [nextEnd, showing]);
 
