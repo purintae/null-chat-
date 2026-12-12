@@ -22,6 +22,7 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "null-chat-dev-files" }],
   "durable_objects": {
     "bindings": [
       { "name": "USER_HUB", "class_name": "UserHub" },
@@ -48,6 +49,7 @@
           "migrations_dir": "migrations"
         }
       ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "null-chat-files" }],
       "durable_objects": {
         "bindings": [
           { "name": "USER_HUB", "class_name": "UserHub" },
