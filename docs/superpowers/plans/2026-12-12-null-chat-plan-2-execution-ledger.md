@@ -74,3 +74,10 @@ Baseline (d090020): typecheck OK, worker 160/160, client 483/483.
 - Task 4: design agent dispatched (opus, R4), Figma only.
 - Task 5: implementer DONE_WITH_CONCERNS, commit 807acb3 (base f6fef94). Worker 164, client 485, build OK. Decisions: `revokedAll` key kept (it marks a disabled/deleted account); idle revoke = one D1 batch `UPDATE … RETURNING` + one `kickSessions` per affected user; More.tsx passes `otherDeviceCount(...) + 1` so `logoutAsk` is unchanged. Review dispatched.
 - minor (deferred, pre-existing): worker suite prints two "uncaught exception" lines from ChatRoom (`no such table: members`, `not a member`); present in the d090020 baseline too.
+- Task 5: complete (commits f6fef94..807acb3, review clean). ⚠️ "cron registers on deploy" → checked at the next dev deploy from this branch (the spike deploy is based on f6fef94, before Task 5).
+- Task 5: minor (deferred): `cron.ts:162` copies the per-user id array on each row (O(n²), tiny sets); unbounded DELETEs have no row cap; no log line when kicked users exceed the ~49 subrequest budget; `pruneOldRevocations` scans all `revoked:` keys on every socket accept; cron string repeated in both envs (config not inherited).
+- Task 6: implementer dispatched (base 850cfbd, sonnet).
+- Tasks 1–3: Phase A done (spike code in scratch worktree, uncommitted). Controller deployed dev from it: version 86cb2c81 (FILES → null-chat-dev-files); smoke /api/health ok, /__spike/media 200, preview 401 unsigned. Phase B (measure) started.
+- Task 2 Step 1: Jean says the R2 enable page asked for a payment method and she added a card (2026-12-12).
+- Task 6: implementer DONE_WITH_CONCERNS, commit 6a42603 (base 850cfbd); worker 170, client 485. Concern = stale `online:<id>` cache after unfriend → re-friend (and ex-friends never evicted) → correctness, sent back before review (handling-reports).
+- Task 6: fix before review → commit 939fef5 `forgetPresence` called from makeFriends/blockUser/unfriend on both hubs + re-friend test. Review dispatched (850cfbd..939fef5). Task 7 implementer dispatched.
