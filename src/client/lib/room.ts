@@ -23,6 +23,34 @@ export function showScrollDown(b: ScrollBox): boolean {
   return distanceFromBottom(b) > b.clientHeight;
 }
 
+/** A bottom edge this close below the composer's top still counts as above it (subpixel layout). */
+const SEEN_SLACK_PX = 1;
+
+/**
+ * The newest message the reader has seen, by its index down the list (spec 7.2: read once it
+ * scrolls into view, not as soon as the room opens). Seen means its bottom edge has come up above
+ * the composer's top (`viewBottom`); one still under the composer, even in part, is not. Messages
+ * scrolled up past the header count, since the reader passed them. Bottoms only grow down the list,
+ * so a binary search reads few of them. `bottomOf` gives null for a message not on the page, which
+ * never counts. -1 when none is seen.
+ */
+export function lastSeenIndex(count: number, bottomOf: (i: number) => number | null, viewBottom: number): number {
+  let lo = 0;
+  let hi = count - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const bottom = bottomOf(mid);
+    if (bottom !== null && bottom <= viewBottom + SEEN_SLACK_PX) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
 /**
  * Messages from the peer after `sinceId` (the last message when the reader left the bottom):
  * the count on the jump-to-latest button. Unsent ones don't count; an unknown id counts none.

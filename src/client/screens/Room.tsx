@@ -7,6 +7,7 @@ import { usePasswordNudge } from '../components/room/PasswordNudge';
 import { useComposerTarget } from '../components/room/useComposerTarget';
 import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
 import { Timeline } from '../components/room/Timeline';
+import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
 import { peerDisplayName } from '../copy';
 import { messageSnippet } from '../lib/media';
@@ -96,7 +97,7 @@ export function Room({ roomId }: { roomId: string }) {
     () => (state ? state.order.map((id) => state.messages.get(id)).filter((m): m is NonNullable<typeof m> => !!m) : []),
     [state],
   );
-  const topSeq = useMemo(() => messages.reduce((n, m) => (m.status === 'sent' && m.seq > n ? m.seq : n), 0), [messages]);
+  const sent = useMemo(() => messages.filter((m) => m.status === 'sent'), [messages]);
   const firstId = messages[0]?.id;
   const last = messages[messages.length - 1];
 
@@ -140,14 +141,16 @@ export function Room({ roomId }: { roomId: string }) {
     setAnchor(firstUnreadSeq(messages, me.id, state.members[me.id]?.lastReadSeq ?? 0));
   }, [ready, anchor, state, messages, me.id]);
 
-  // Mark read while the room is open and the page is visible.
-  useEffect(() => {
-    if (!ready || topSeq <= 0) return;
-    markRead(roomId, topSeq);
-    const onVis = () => markRead(roomId, topSeq);
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, [ready, roomId, topSeq, markRead]);
+  // Read is what has scrolled into view above the composer (spec 7.2), from the first scroll on: a
+  // reader scrolled up to older messages leaves the new ones unread. onScroll asks again.
+  const markSeen = useMarkSeen({
+    roomId,
+    sent,
+    readSeq: state?.members[me.id]?.lastReadSeq ?? 0,
+    started: ready && anchor !== undefined,
+    bar: bottomBar,
+    markRead,
+  });
 
   // First scroll: the "new messages" line just under the header, else the bottom.
   useLayoutEffect(() => {
@@ -211,6 +214,7 @@ export function Room({ roomId }: { roomId: string }) {
     }
     lastScrollTop.current = el.scrollTop;
     syncScroll(last?.id ?? null);
+    markSeen();
     if (el.scrollTop < 60) fetchOlder(false);
   }
 

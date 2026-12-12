@@ -10,6 +10,7 @@ import {
   enterSends,
   fitTextarea,
   isNearBottom,
+  lastSeenIndex,
   messageGap,
   short,
   showScrollDown,
@@ -34,6 +35,28 @@ describe('scroll position', () => {
     expect(showScrollDown(box(2200 - 800))).toBe(false);
     expect(showScrollDown(box(2200 - 801))).toBe(true);
     expect(showScrollDown(box(0, 700, 800))).toBe(false); // a short room never scrolls
+  });
+});
+
+describe('lastSeenIndex', () => {
+  // Bottom edges on screen, down the list; the composer's top is at 700.
+  const at = (bottoms: (number | null)[]) => (i: number) => bottoms[i] ?? null;
+  it('is the last message at the bottom of the room', () => expect(lastSeenIndex(4, at([100, 300, 500, 670]), 700)).toBe(3));
+  it('stops at the composer: a reader scrolled up has not seen what is still under it', () =>
+    expect(lastSeenIndex(5, at([-400, 200, 640, 760, 1200]), 700)).toBe(2));
+  it('needs the whole message above the composer, not just its top', () => expect(lastSeenIndex(2, at([300, 701.5]), 700)).toBe(0));
+  it('allows 1 px of rounding at the edge', () => expect(lastSeenIndex(2, at([300, 700.8]), 700)).toBe(1));
+  it('counts messages scrolled up past the header (the reader passed them)', () => expect(lastSeenIndex(3, at([-900, -300, 900]), 700)).toBe(1));
+  it('is -1 when nothing is above the composer or the room is empty', () => {
+    expect(lastSeenIndex(2, at([800, 900]), 700)).toBe(-1);
+    expect(lastSeenIndex(0, at([]), 700)).toBe(-1);
+  });
+  it('never counts a message that is not on the page', () => expect(lastSeenIndex(3, at([100, 200, null]), 700)).toBe(1));
+  it('reads few positions in a long room (it runs on every scroll)', () => {
+    let reads = 0;
+    const i = lastSeenIndex(1000, (k) => (reads++, k * 10), 4000);
+    expect(i).toBe(400);
+    expect(reads).toBeLessThanOrEqual(12);
   });
 });
 
