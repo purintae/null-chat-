@@ -354,6 +354,19 @@ describe('message pushes', () => {
     sock.ws.close();
   });
 
+  it('a late, older event does not overwrite a newer unread in room_badge', async () => {
+    const alice = await signup('Alice');
+    const bob = await signup('Bob');
+    const roomId = await befriend(alice, bob);
+    const badge = () =>
+      runInDurableObject(hubOf(bob), (_i, state) => state.storage.sql.exec('SELECT unread, cursor FROM room_badge').toArray());
+    await hubOf(bob).onRoomEvent(roomId, created(roomId, alice.user.id, 'new', 5), 4);
+    await hubOf(bob).onRoomEvent(roomId, created(roomId, alice.user.id, 'old', 3), 2); // arrives late
+    expect(await badge()).toEqual([{ unread: 4, cursor: 5 }]);
+    await hubOf(bob).onRoomEvent(roomId, { cursor: 6, kind: 'member.read', userId: bob.user.id, seq: 5 }, 0);
+    expect(await badge()).toEqual([{ unread: 0, cursor: 6 }]);
+  });
+
   it('a push failure never throws out of onRoomEvent', async () => {
     const alice = await signup('Alice');
     const bob = await signup('Bob');

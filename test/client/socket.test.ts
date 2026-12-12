@@ -111,17 +111,18 @@ describe('ChatSocket', () => {
     last().open();
     sock.sendChat(chat('m1'));
     sock.sendChat(chat('m2'));
-    expect(last().frames().filter((f) => f !== 'ping').map((f) => (f as ClientMsg).t)).toEqual(['hello', 'send']);
+    expect(last().frames().filter((f) => f !== 'ping').map((f) => (f as ClientMsg).t)).toEqual(['hello', 'presence', 'send']);
     last().drop();
     vi.advanceTimersByTime(500);
     expect(FakeWS.instances).toHaveLength(2);
     last().open();
     const f = last().frames() as ClientMsg[];
     expect(f[0]).toEqual({ t: 'hello', cursors: { r1: 7 } });
-    expect(f[1]).toEqual(chat('m1'));
-    expect(f).toHaveLength(2); // m2 still waits for m1's ack
+    expect(f[1]).toEqual({ t: 'presence', visible: true, roomId: null }); // right after hello
+    expect(f[2]).toEqual(chat('m1'));
+    expect(f).toHaveLength(3); // m2 still waits for m1's ack
     last().receive({ t: 'ack', id: 'm1', seq: 1, createdAt: 1 });
-    expect((last().frames() as ClientMsg[])[2]).toEqual(chat('m2'));
+    expect((last().frames() as ClientMsg[])[3]).toEqual(chat('m2'));
   });
 
   it('queue sends one at a time and preserves order', () => {
@@ -409,19 +410,28 @@ describe('ChatSocket', () => {
       setVisibility('visible');
       setup();
       last().open();
-      vi.advanceTimersByTime(25_000);
-      expect(presences(last())).toEqual([{ t: 'presence', visible: true, roomId: null }]);
+      // The open itself already said so, with no room active.
+      expect(last().frames().slice(0, 2)).toEqual([
+        { t: 'hello', cursors: { r1: 7 } },
+        { t: 'presence', visible: true, roomId: null },
+      ]);
+      beats(1);
+      expect(presences(last())).toEqual([
+        { t: 'presence', visible: true, roomId: null },
+        { t: 'presence', visible: true, roomId: null },
+      ]);
     });
 
     it('sends nothing while hidden, and resumes when visible again', () => {
       const spy = setVisibility('hidden');
       setup();
       last().open();
+      expect(presences(last())).toEqual([{ t: 'presence', visible: false, roomId: null }]); // the open only
       beats(4);
-      expect(presences(last())).toEqual([]);
+      expect(presences(last())).toHaveLength(1);
       spy.mockReturnValue('visible');
       beats(1);
-      expect(presences(last())).toHaveLength(1);
+      expect(presences(last())).toHaveLength(2);
     });
 
     it('stops with the socket: none after a close, and a reconnect does not double the beat', () => {
@@ -433,8 +443,8 @@ describe('ChatSocket', () => {
       vi.advanceTimersByTime(500);
       last().open();
       vi.advanceTimersByTime(25_000);
-      expect(presences(first)).toEqual([]);
-      expect(presences(last())).toHaveLength(1);
+      expect(presences(first)).toHaveLength(1); // its open only, nothing after the drop
+      expect(presences(last())).toHaveLength(2); // its open plus exactly one beat
     });
   });
 

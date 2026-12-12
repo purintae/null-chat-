@@ -179,7 +179,7 @@ export class UserHub extends DurableObject<Env> {
          endpoint TEXT PRIMARY KEY, session_id TEXT, p256dh TEXT, auth TEXT,
          created_at INTEGER, fails INTEGER DEFAULT 0)`,
     );
-    this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room_badge (room_id TEXT PRIMARY KEY, unread INTEGER)');
+    this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room_badge (room_id TEXT PRIMARY KEY, unread INTEGER, cursor INTEGER NOT NULL DEFAULT 0)');
   }
 
   /**
@@ -739,9 +739,12 @@ export class UserHub extends DurableObject<Env> {
     await this.deliver({ t: 'events', roomId, events: [event] });
     try {
       this.ctx.storage.sql.exec(
-        'INSERT INTO room_badge (room_id, unread) VALUES (?1, ?2) ON CONFLICT(room_id) DO UPDATE SET unread = ?2',
+        // Monotonic by event cursor: a late, older event must not overwrite a newer unread.
+        `INSERT INTO room_badge (room_id, unread, cursor) VALUES (?1, ?2, ?3)
+         ON CONFLICT(room_id) DO UPDATE SET unread = ?2, cursor = ?3 WHERE excluded.cursor >= room_badge.cursor`,
         roomId,
         unread,
+        event.cursor,
       );
       if (event.kind !== 'message.created') return;
       const userId = this.ctx.storage.kv.get<string>('userId');

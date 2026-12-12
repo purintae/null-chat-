@@ -148,7 +148,8 @@ export class ChatSocket {
       }, STABLE_MS);
       this.handlers.onStatus('open');
       this.send({ t: 'hello', cursors: this.opts.getCursors?.() ?? {} });
-      if (this.activeRoom !== null) this.sendPresence();
+      // Always: a device on the chat list (no room) is on screen too, and the server must know at once.
+      this.sendPresence();
       this.startPing();
       this.pump();
     };
