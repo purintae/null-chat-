@@ -65,8 +65,9 @@ const BARS: Record<Chrome, { top: string; bottom: string }> = {
  * The bar's own surface: a class for its root, and the scroll-edge wash to put first inside it.
  * The bar's root must reach the screen's edge (its padding takes the safe area), so the wash does too.
  */
-export function useBarChrome(edge: 'top' | 'bottom') {
-  const chrome = CHROME;
+/** `override` exists only for the room's composer bar trial (ruling R63, trial B). */
+export function useBarChrome(edge: 'top' | 'bottom', override?: Chrome) {
+  const chrome = override ?? CHROME;
   return { chrome, className: BARS[chrome][edge], backdrop: scrollEdge(edge, chrome) };
 }
 
