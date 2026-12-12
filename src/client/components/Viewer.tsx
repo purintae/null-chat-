@@ -58,13 +58,16 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
   const [pull, setPull] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  /** A picture sent as a file has no stored size: its own, once loaded, stands in (the fit is held at the stage until then). */
+  const [natural, setNatural] = useState<Size | null>(null);
+  const known: Size | null = item.width && item.height ? { w: item.width, h: item.height } : natural;
 
   /** The picture's box in the stage, for clipping its blurred placeholder. */
   const [fit, setFit] = useState<Size | null>(null);
   useLayoutEffect(() => {
     const rect = stage.current?.getBoundingClientRect();
-    if (rect) setFit(fitSize(item.width && item.height ? { w: item.width, h: item.height } : null, { w: rect.width, h: rect.height }));
-  }, [item.width, item.height]);
+    if (rect) setFit(fitSize(known, { w: rect.width, h: rect.height }));
+  }, [known?.w, known?.h]);
 
   const pointers = useRef(new Map<number, Point>());
   const drag = useRef<{ x: number; y: number; t: number; from: Transform; moved: boolean; fromPinch: boolean; vx: number; lastX: number; lastT: number } | null>(null);
@@ -75,7 +78,7 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
     const rect = stage.current?.getBoundingClientRect();
     if (!rect) return null;
     const box = { w: rect.width, h: rect.height };
-    return { rect, box, img: fitSize(item.width && item.height ? { w: item.width, h: item.height } : null, box) };
+    return { rect, box, img: fitSize(known, box) };
   };
   const startDrag = (e: PointerEvent, from: Transform, moved: boolean) => {
     drag.current = { x: e.clientX, y: e.clientY, t: e.timeStamp, from, moved, fromPinch: false, vx: 0, lastX: e.clientX, lastT: e.timeStamp };
@@ -191,7 +194,11 @@ function ImageStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
           src={fileUrl(item.id)}
           draggable={false}
           decoding="async"
-          onLoad={() => setLoaded(true)}
+          onLoad={(e) => {
+            const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+            if (w > 0 && h > 0) setNatural({ w, h });
+            setLoaded(true);
+          }}
           onError={() => setFailed(true)}
           className={`absolute inset-0 size-full object-contain ${loaded ? 'opacity-100' : 'opacity-0'}`}
         />
@@ -324,8 +331,8 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
   // An image is fetched as a File once it is the current one, so "บันทึกหรือแชร์" can call share()
   // inside the tap (R49). A video is fetched on the tap.
   const [ready, setReady] = useState<{ id: string; file: File } | null>(null);
-  const imageId = item?.kind === 'image' ? item.id : undefined;
-  const imageItem = item?.kind === 'image' ? item : undefined;
+  const imageId = item && item.kind !== 'video' ? item.id : undefined;
+  const imageItem = item && item.kind !== 'video' ? item : undefined;
   useEffect(() => {
     if (!imageItem) return;
     const abort = new AbortController();
@@ -345,7 +352,7 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
   const save = () => {
     if (!item || saving) return;
     const target = { url: fileUrl(item.id), name: fileNameOf(item) };
-    if (item.kind === 'image') {
+    if (item.kind !== 'video') {
       // Straight into saveFile: no await first, so share() runs inside this tap.
       void saveFile({ file: ready?.id === item.id ? ready.file : null, ...target });
       return;

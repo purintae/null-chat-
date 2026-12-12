@@ -36,6 +36,16 @@ describe('viewerItems', () => {
     expect(items.map((i) => i.id)).toEqual(['a', 'b']);
   });
 
+  it('includes a file whose mime is an inline picture, in order, and skips other files (R61)', () => {
+    const pic = (id: string, mime: string): Attachment => ({ ...att(id, 'file'), mime, width: null, height: null, hasThumb: false });
+    const { items, index } = viewerItems(
+      [msg('m1', 1, [att('a'), pic('p', 'image/png'), pic('d', 'application/pdf'), pic('h', 'application/octet-stream')]), msg('m2', 2, [pic('w', 'image/webp')])],
+      'p',
+    );
+    expect(items.map((i) => i.id)).toEqual(['a', 'p', 'w']);
+    expect(index).toBe(1);
+  });
+
   it('skips a message that is still going up (no seq yet)', () => {
     const { items } = viewerItems([msg('m1', 1, [att('a')]), msg('m2', 0, [att('b')], { status: 'sending' }), msg('m3', 0, [att('c')], { status: 'failed' })], 'a');
     expect(items.map((i) => i.id)).toEqual(['a']);

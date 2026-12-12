@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import type { OutboxStatus } from '../files/outbox';
 import { albumAspect, albumLayout, bubbleBox, fileTypeLabel, formatBytes, formatDuration, isMedia, MEDIA_MAX_W, progressText, type ViewAttachment } from '../lib/media';
 import { currentPlatform } from '../lib/platform';
+import { isInlineMime } from '@/shared/files';
 import { fetchAsFile } from '../lib/saveMedia';
 import { FOCUS_RING } from '../ui/Button';
 import { toast } from '../ui/toast';
@@ -291,7 +292,7 @@ function useGone(url: string | null): boolean {
   return gone;
 }
 
-function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mine: boolean; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void }) {
+function FileRow({ a, mine, tabStop, upload, onCancel, onOpen }: { a: ViewAttachment; mine: boolean; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void; onOpen(): void }) {
   const gone = useGone(a.fullUrl);
   const [busy, setBusy] = useState(false);
   // The fetched file, kept while the room is open when iOS refused the share (the tap had lapsed): the next tap shares it at once.
@@ -354,6 +355,15 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
       </span>
     </>
   );
+
+  // A picture sent as a file opens in the viewer like a photo (R61); the row stays a file row.
+  if (a.fullUrl && a.id && !uploading && !gone && a.kind === 'file' && isInlineMime(a.mime)) {
+    return (
+      <button type="button" data-attachment-id={a.id} onClick={onOpen} tabIndex={tabStop ? 0 : -1} aria-label={`เปิดรูป ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer text-left ${ROW_FOCUS}`}>
+        {body}
+      </button>
+    );
+  }
 
   // Tapping a file downloads it (R41); a file still going up, or gone, is not a link. In the iOS home-screen
   // app a download navigates the app to a file page with no way back, so there it opens beside the app.
@@ -437,7 +447,7 @@ export function AttachmentBody(p: {
         <MediaBlock messageId={p.messageId} media={media} tabStop={p.tabStop} overlayTime={p.overlayTime} upload={p.upload} onOpenMedia={p.onOpenMedia} onCancel={p.onCancel} />
       )}
       {rest.map((f) => (
-        <FileRow key={f.key} a={f} mine={p.mine} tabStop={p.tabStop} upload={p.upload} onCancel={p.onCancel} />
+        <FileRow key={f.key} a={f} mine={p.mine} tabStop={p.tabStop} upload={p.upload} onCancel={p.onCancel} onOpen={() => f.id && p.onOpenMedia(p.messageId, f.id)} />
       ))}
     </>
   );

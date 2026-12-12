@@ -73,6 +73,28 @@ it('a file is a download link with its size, type and "sent as file"', async () 
   expect(host.textContent).toContain('3.1 MB · HEIC · ส่งเป็นไฟล์');
 });
 
+it('a picture sent as a file opens in the viewer on a tap: no link, no fetch, the row keeps its look (R61)', async () => {
+  const open = vi.fn();
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  await show([view({ kind: 'file', mime: 'image/png', name: 'IMG_0916.PNG', size: 3_100_000, thumbUrl: null, width: null, height: null, id: 'p1', fullUrl: '/api/files/p1' })], undefined, { onOpenMedia: open });
+  expect(host.querySelector('a')).toBeNull();
+  const row = host.querySelector('button') as HTMLButtonElement;
+  expect(row.getAttribute('aria-label')).toBe('เปิดรูป IMG_0916.PNG');
+  expect(row.getAttribute('data-attachment-id')).toBe('p1');
+  expect(host.textContent).toContain('3.1 MB · PNG · ส่งเป็นไฟล์');
+  fetchMock.mockClear();
+  await act(async () => row.click());
+  expect(open).toHaveBeenCalledWith('m1', 'p1');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('a PDF row is still a download link, not a viewer opener', async () => {
+  await show([view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]);
+  expect(host.querySelector('a')?.getAttribute('aria-label')).toBe('ดาวน์โหลด CV.pdf');
+  expect(host.querySelector('button')).toBeNull();
+});
+
 it('a file opens beside the app (new tab, no download) in the iOS home-screen app', async () => {
   const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
   vi.stubGlobal('matchMedia', () => ({ matches: true }));

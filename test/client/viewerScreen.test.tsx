@@ -108,6 +108,18 @@ describe('Viewer', () => {
     expect((host.querySelector('[role="dialog"] > div') as HTMLElement).className).toContain('touch-none');
   });
 
+  it('shows a picture sent as a file from the full file alone (no size, thumb or placeholder), contained', async () => {
+    const file: Attachment = { ...att('f1', 'file'), mime: 'image/png', width: null, height: null, hasThumb: false };
+    setRoom([msg('m1', 1, 'u1', [att('a'), file])]);
+    await open('f1');
+    expect(counter()).toContain('2 / 2');
+    const imgs = [...host.querySelectorAll('img')];
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0]!.getAttribute('src')).toBe('/api/files/f1');
+    expect(imgs[0]!.className).toContain('object-contain');
+    expect(host.querySelector('video')).toBeNull();
+  });
+
   it('closes itself when nothing is left to show', async () => {
     setRoom([]);
     await open('a');
