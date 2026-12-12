@@ -4,6 +4,10 @@ import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
+import { toLocalAttachments } from './files/local';
+import { Outbox, type OutboxStatus, type Refusal } from './files/outbox';
+import type { PreparedFile } from './files/resize';
+import { uploadOne } from './files/upload';
 import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { badgeCount, totalUnread as sumUnread, withNotify } from './lib/roomPreview';
@@ -20,6 +24,8 @@ import {
   markFailed,
   markSending,
   mergeMessages,
+  releasedPreviewUrls,
+  removePending,
   resetRoom,
   type RoomState,
 } from './store';
@@ -51,6 +57,15 @@ export interface Rooms {
   /** Make sure a message is in memory (paging back if needed). */
   ensureMessage(roomId: string, id: string): Promise<boolean>;
   send(roomId: string, text: string, replyToId?: string): boolean;
+  /**
+   * A message with files (already prepared). Shows the pending message(s) at once and queues the uploads; more
+   * than 10 files become several messages. Returns the files that were not attached (too big / empty).
+   */
+  sendFiles(roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] };
+  /** Where each message with files is (by message id); gone once the server acked it. */
+  outboxStatus: Record<string, OutboxStatus>;
+  /** Stop a message with files that is not confirmed yet and drop it. */
+  cancelSend(roomId: string, id: string): void;
   retry(roomId: string, id: string): void;
   edit(roomId: string, id: string, text: string): boolean;
   unsend(roomId: string, id: string): boolean;
@@ -114,6 +129,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, true>>>({});
   const [changeFailures, setChangeFailures] = useState<Record<string, number>>({});
+  const [outboxStatus, setOutboxStatus] = useState<Record<string, OutboxStatus>>({});
 
   const roomsRef = useRef<RoomSummary[] | null>(null);
   const statesRef = useRef<Record<string, RoomState>>({});
@@ -140,6 +156,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const update = useCallback((roomId: string, fn: (s: RoomState) => RoomState): RoomState => {
     const cur = statesRef.current[roomId] ?? emptyRoom();
     const next = fn(cur);
+    // Preview URLs of my own pending files go when the server's copy replaces them, or they are cancelled.
+    for (const url of releasedPreviewUrls(cur, next)) URL.revokeObjectURL(url);
     if (next !== cur || !statesRef.current[roomId]) {
       statesRef.current = { ...statesRef.current, [roomId]: next };
       setStates(statesRef.current);
@@ -328,14 +346,66 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     [meId, socket, update],
   );
 
+  // ---- messages with files: the outbox keeps the uploads, the store shows the pending message ----
+
+  const outboxRef = useRef<Outbox | null>(null);
+  if (outboxRef.current === null) {
+    outboxRef.current = new Outbox({ upload: uploadOne, sendChat: (m) => socket.sendChat(m), newId: () => uuidv7() });
+  }
+  const outbox = outboxRef.current;
+
+  useEffect(() => {
+    return outbox.subscribe((entries) => {
+      const next: Record<string, OutboxStatus> = {};
+      for (const e of entries) {
+        next[e.id] = e.status;
+        if (e.status.kind === 'failed') update(e.roomId, (s) => markFailed(s, e.id));
+      }
+      setOutboxStatus(next);
+    });
+  }, [outbox, update]);
+
+  const sendFiles = useCallback(
+    (roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] } => {
+      const t = text.trim();
+      if (t.length > MESSAGE_MAX) return { refused: [] };
+      const res = outbox.enqueue(roomId, uuidv7(), files, t, replyToId ? { replyToId } : {});
+      for (const m of res.messages) {
+        const attachments = toLocalAttachments(m.files, () => uuidv7());
+        update(roomId, (s) =>
+          addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
+        );
+      }
+      return { refused: res.refused };
+    },
+    [meId, outbox, update],
+  );
+
+  const cancelSend = useCallback(
+    (roomId: string, id: string) => {
+      outbox.cancel(id);
+      update(roomId, (s) => removePending(s, id));
+    },
+    [outbox, update],
+  );
+
   const retry = useCallback(
     (roomId: string, id: string) => {
       const m = statesRef.current[roomId]?.messages.get(id);
       if (!m || m.status !== 'failed' || m.text === null) return;
+      const queued = outbox.get(id);
+      if (queued) {
+        // A message with files: the outbox decides (storage_full is not offered again).
+        if (queued.status.kind === 'failed' && queued.status.retryable) {
+          update(roomId, (s) => markSending(s, id));
+          outbox.retry(id);
+        }
+        return;
+      }
       update(roomId, (s) => markSending(s, id));
       socket.sendChat({ t: 'send', roomId, id, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}) });
     },
-    [socket, update],
+    [outbox, socket, update],
   );
 
   // ---- edit / unsend: no ack within the ack timeout, or a nack, shows a notice ----
@@ -483,6 +553,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           break;
         case 'ack':
           settleChange(m.id, true);
+          outbox.ack(m.id);
           // My message is stored: show it as sent now, not only when its created event arrives.
           for (const [roomId, s] of Object.entries(statesRef.current)) {
             const local = s.messages.get(m.id);
@@ -498,16 +569,17 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       }
     };
     return subscribe(handler);
-  }, [handleEvents, load, meId, refreshRooms, settleChange, showTyping, subscribe, update]);
+  }, [handleEvents, load, meId, outbox, refreshRooms, settleChange, showTyping, subscribe, update]);
 
   useEffect(
     () =>
       subscribeSendFailed((id) => {
+        outbox.sendFailed(id);
         for (const [roomId, s] of Object.entries(statesRef.current)) {
           if (s.messages.has(id)) update(roomId, (st) => markFailed(st, id));
         }
       }),
-    [subscribeSendFailed, update],
+    [outbox, subscribeSendFailed, update],
   );
 
   // hello cursors: every loaded room
@@ -545,8 +617,12 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       for (const t of typingTimers.current.values()) clearTimeout(t);
       for (const b of readBatchers.current.values()) b.cancel();
       for (const w of changeWaits.current.values()) clearTimeout(w.timer);
+      for (const e of outbox.entries()) outbox.cancel(e.id);
+      for (const s of Object.values(statesRef.current)) {
+        for (const m of s.messages.values()) for (const a of m.localAttachments ?? []) if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      }
     },
-    [],
+    [outbox],
   );
 
   const typingUsers = useCallback((roomId: string) => Object.keys(typingMap[roomId] ?? {}), [typingMap]);
@@ -570,6 +646,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       loadOlder,
       ensureMessage,
       send,
+      sendFiles,
+      outboxStatus,
+      cancelSend,
       retry,
       edit,
       unsend,
@@ -582,7 +661,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       setNotify,
       totalUnread,
     }),
-    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures, setNotify, totalUnread],
+    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, sendFiles, outboxStatus, cancelSend, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures, setNotify, totalUnread],
   );
   return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;
 }

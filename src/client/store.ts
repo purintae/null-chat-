@@ -1,6 +1,29 @@
+import type { AttachmentKind } from '@/shared/files';
 import type { Message, RoomEvent } from '@/shared/protocol';
 
-export type LocalMessage = Message & { status: 'sending' | 'sent' | 'failed' };
+/**
+ * A file of my own message that the server has not confirmed yet. It has no server id: `localId` is only
+ * for list keys. `previewUrl` is an object URL (the picture, or a video's poster; null when there is none)
+ * that the app revokes when the server's copy replaces the pending message or it is cancelled.
+ */
+export interface LocalAttachment {
+  localId: string;
+  kind: AttachmentKind;
+  mime: string;
+  size: number;
+  name: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  placeholder: string | null;
+  previewUrl: string | null;
+}
+
+export type LocalMessage = Message & {
+  status: 'sending' | 'sent' | 'failed';
+  /** Only on my own pending message with files; gone once the server's copy replaces it. */
+  localAttachments?: LocalAttachment[];
+};
 
 export interface PendingOp {
   edit?: { text: string; entities: Message['entities']; editedAt: number };
@@ -48,7 +71,7 @@ function place(messages: Map<string, LocalMessage>, order: string[], id: string)
 
 export function addPending(
   state: RoomState,
-  msg: { id: string; roomId: string; senderId: string; text: string; replyToId?: string },
+  msg: { id: string; roomId: string; senderId: string; text: string; replyToId?: string; attachments?: LocalAttachment[] },
 ): RoomState {
   if (state.messages.has(msg.id)) return state;
   const local: LocalMessage = {
@@ -56,7 +79,7 @@ export function addPending(
     roomId: msg.roomId,
     seq: 0,
     senderId: msg.senderId,
-    type: 'text',
+    type: msg.attachments && msg.attachments.length > 0 ? 'attachment' : 'text',
     text: msg.text,
     entities: [],
     attachmentIds: [],
@@ -70,9 +93,30 @@ export function addPending(
     editedAt: null,
     deletedAt: null,
     status: 'sending',
+    ...(msg.attachments && msg.attachments.length > 0 ? { localAttachments: msg.attachments } : {}),
   };
   const messages = new Map(state.messages).set(msg.id, local);
   return { ...state, messages, order: [...state.order, msg.id] };
+}
+
+/** Cancel: drops a message the server never confirmed. A confirmed one stays. */
+export function removePending(state: RoomState, id: string): RoomState {
+  const m = state.messages.get(id);
+  if (!m || m.status === 'sent') return state;
+  const messages = new Map(state.messages);
+  messages.delete(id);
+  return { ...state, messages, order: state.order.filter((x) => x !== id) };
+}
+
+/** Preview URLs that `prev` held and `next` no longer does (replaced by the server's copy, or cancelled): revoke them. */
+export function releasedPreviewUrls(prev: RoomState, next: RoomState): string[] {
+  const out: string[] = [];
+  for (const [id, m] of prev.messages) {
+    if (!m.localAttachments?.length) continue;
+    if (next.messages.get(id)?.localAttachments?.length) continue;
+    for (const a of m.localAttachments) if (a.previewUrl) out.push(a.previewUrl);
+  }
+  return out;
 }
 
 function setStatus(state: RoomState, id: string, from: LocalMessage['status'], to: LocalMessage['status']): RoomState {

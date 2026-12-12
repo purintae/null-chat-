@@ -1,4 +1,5 @@
 import type { ActivityPage } from '@/shared/activity';
+import type { AttachmentKind } from '@/shared/files';
 import type { Message, RoomSummary } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import { noteServerTime } from './clock';
@@ -76,6 +77,18 @@ export interface HistoryQuery {
   limit?: number;
 }
 
+export interface CreateAttachmentBody {
+  kind: AttachmentKind;
+  mime: string;
+  size: number;
+  name?: string;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  placeholder?: string;
+  hasThumb: boolean;
+}
+
 export const api = {
   signup: (profileName: string) => post<{ user: Me }>('/signup', { profileName }),
   me: () => get<{ user: Me }>('/me'),
@@ -111,6 +124,9 @@ export const api = {
     const qs = p.toString();
     return get<Message[]>(`/rooms/${enc(roomId)}/messages${qs ? `?${qs}` : ''}`);
   },
+
+  /** Reserves space for one file and returns its id; the bytes follow in `PUT /attachments/:id/blob` (files/upload.ts). */
+  createAttachment: (roomId: string, body: CreateAttachmentBody) => post<{ id: string }>(`/rooms/${enc(roomId)}/attachments`, body),
 
   /** The activity list (spec 9), newest first; an older page from the last item's time and id. */
   activity: (before?: number, beforeId?: string) => {

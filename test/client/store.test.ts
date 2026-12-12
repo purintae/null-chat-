@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, RoomEvent } from '@/shared/protocol';
-import { addPending, applyEvents, emptyRoom, loadInitial, markAcked, markFailed, mergeMessages, resetRoom } from '@/client/store';
+import {
+  addPending,
+  applyEvents,
+  emptyRoom,
+  loadInitial,
+  markAcked,
+  markFailed,
+  mergeMessages,
+  releasedPreviewUrls,
+  removePending,
+  resetRoom,
+  type LocalAttachment,
+} from '@/client/store';
 
 function msg(id: string, seq: number, over: Partial<Message> = {}): Message {
   return {
@@ -228,5 +240,35 @@ describe('markAcked', () => {
     expect(s.messages.get('p1')?.status).toBe('sent');
     expect(markAcked(s, 'p1', { seq: 9, createdAt: 9 })).toBe(s);
     expect(markAcked(s, 'nope', { seq: 9, createdAt: 9 })).toBe(s);
+  });
+});
+
+describe('pending messages with local files', () => {
+  const la = (url: string | null): LocalAttachment => ({
+    localId: 'l1', kind: 'image', mime: 'image/jpeg', size: 5, name: 'a.jpg', width: 1, height: 1, durationMs: null, placeholder: null, previewUrl: url,
+  });
+  const pending = () => addPending(emptyRoom(), { id: 'm1', roomId: 'r1', senderId: 'u1', text: '', attachments: [la('blob:a'), la(null)] });
+
+  it('shows my own files at once as an attachment message', () => {
+    const m = pending().messages.get('m1')!;
+    expect(m.type).toBe('attachment');
+    expect(m.localAttachments).toHaveLength(2);
+    expect(m.attachments).toEqual([]);
+  });
+  it('releases the preview urls when the server copy replaces the pending one, not at ack', () => {
+    const p = pending();
+    expect(releasedPreviewUrls(p, markAcked(p, 'm1', { seq: 1, createdAt: 5 }))).toEqual([]);
+    const replaced = mergeMessages(p, [msg('m1', 1, { type: 'attachment', text: '' })]);
+    expect(replaced.messages.get('m1')!.localAttachments).toBeUndefined();
+    expect(releasedPreviewUrls(p, replaced)).toEqual(['blob:a']);
+  });
+  it('cancel drops a pending message and releases its urls, but never a confirmed one', () => {
+    const p = pending();
+    const gone = removePending(p, 'm1');
+    expect(gone.messages.has('m1')).toBe(false);
+    expect(gone.order).toEqual([]);
+    expect(releasedPreviewUrls(p, gone)).toEqual(['blob:a']);
+    const sent = markAcked(p, 'm1', { seq: 1, createdAt: 5 });
+    expect(removePending(sent, 'm1')).toBe(sent);
   });
 });
