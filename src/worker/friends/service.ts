@@ -295,22 +295,21 @@ export async function listFriends(env: Env, me: string): Promise<FriendLists> {
     .bind(me)
     .all<ListRow>();
 
-  // Presence is shown to friends only: other rows never ask a hub.
-  const online = new Map<string, boolean>();
-  await Promise.all(
-    results.filter((r) => r.status === 'friends').map(async (r) => {
-      try {
-        online.set(r.user_id, await hubStub(env, r.user_id).isOnline());
-      } catch {
-        online.set(r.user_id, false);
-      }
-    }),
-  );
+  // Presence is shown to friends only: other rows never reach the cache.
+  const friendIds = results.filter((r) => r.status === 'friends').map((r) => r.user_id);
+  let online: Record<string, boolean> = {};
+  if (friendIds.length > 0) {
+    try {
+      online = await hubStub(env, me).presenceOf(friendIds);
+    } catch {
+      online = {};
+    }
+  }
   const peer = (r: ListRow): Peer => ({
     userId: r.user_id,
     username: r.username,
     profileName: r.profile_name,
-    online: online.get(r.user_id) ?? false,
+    online: online[r.user_id] ?? false,
     roomId: r.room_id,
   });
 

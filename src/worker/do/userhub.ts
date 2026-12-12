@@ -29,6 +29,8 @@ interface SocketState {
 const WS_OPEN = 1;
 /** Storage keys: one per revoked session id, and one marker that revokes every session. */
 const REVOKED_PREFIX = 'revoked:';
+/** Cached online state of a friend, filled by `deliver({ t: 'online' })`. */
+const PRESENCE_PREFIX = 'online:';
 const REVOKED_ALL = 'revokedAll';
 const ACTIVITY_SEEN = 'activity_seen_at';
 const ACTIVITY_KEEP = 200;
@@ -523,6 +525,9 @@ export class UserHub extends DurableObject<Env> {
 
   /** Sends to every open socket of this user; a revoked session's socket gets nothing. */
   async deliver(msg: ServerMsg): Promise<void> {
+    // A friend's hub announces its online state here; keep it so presenceOf need not ask again.
+    // (The bare key `online` is this hub's own announced state, a different thing.)
+    if (msg.t === 'online') this.ctx.storage.kv.put(PRESENCE_PREFIX + msg.userId, msg.online);
     const payload = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
       const state = ws.deserializeAttachment() as SocketState | null;
@@ -541,6 +546,35 @@ export class UserHub extends DurableObject<Env> {
 
   async isOnline(): Promise<boolean> {
     return this.openSockets().length > 0;
+  }
+
+  /**
+   * Online state of the given users, from the cache `deliver` keeps. A user not cached yet is
+   * asked once (their hub's `isOnline`) and remembered; a failed ask counts as offline and is
+   * not remembered. Callers pass friends only: presence is never shown for anyone else.
+   */
+  async presenceOf(ids: string[]): Promise<Record<string, boolean>> {
+    const kv = this.ctx.storage.kv;
+    const out: Record<string, boolean> = {};
+    await Promise.all(
+      [...new Set(ids)].map(async (id) => {
+        const cached = kv.get<boolean>(PRESENCE_PREFIX + id);
+        if (cached !== undefined) {
+          out[id] = cached;
+          return;
+        }
+        try {
+          const online = await this.env.USER_HUB.get(this.env.USER_HUB.idFromName(id)).isOnline();
+          // A delivery may have landed while we were asking; it is newer than our answer.
+          const settled = kv.get<boolean>(PRESENCE_PREFIX + id) ?? online;
+          kv.put(PRESENCE_PREFIX + id, settled);
+          out[id] = settled;
+        } catch {
+          out[id] = false;
+        }
+      }),
+    );
+    return out;
   }
 
   /**
