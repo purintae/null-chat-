@@ -5,7 +5,7 @@ import { THUMB_MAX_BYTES } from '../../src/shared/limits';
 import type { RoomSummary } from '../../src/shared/protocol';
 import type { Me, Peer } from '../../src/shared/types';
 import type { Env } from '../../src/worker/env';
-import { setAvatar, storageUsed } from '../../src/worker/files/service';
+import { removeAvatar, setAvatar, storageUsed } from '../../src/worker/files/service';
 import { befriend, clearR2, fillStorage, getRaw, JPEG, JUNK, MP4, PNG, put, type U } from './files-helpers';
 import { del, get, ORIGIN, openSocket, post, signup, type TestSocket } from './helpers';
 
@@ -185,7 +185,7 @@ describe('PUT /api/me/avatar', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = await setAvatar(failing, a.user.id, new Request(`${ORIGIN}/api/me/avatar`, { method: 'PUT', body: JPEG(40) as BodyInit }));
     quiet.mockRestore();
-    expect(r.ok).toBe(false);
+    expect(r).toEqual({ ok: false, status: 500, error: 'upload_failed' });
     expect(await expectSettled(a)).toBe(old);
     expect(await storageUsed(env)).toBe(PNG(100).length);
   });
@@ -262,6 +262,39 @@ describe('DELETE /api/me/avatar', () => {
     expect(await env.DB.prepare('SELECT deleted_at FROM attachments WHERE id = ?').bind(id).first()).toEqual({ deleted_at: expect.any(Number) });
     expect((await del('/api/me/avatar', a.cookie)).status).toBe(204);
     expect((await del('/api/me/avatar')).status).toBe(401);
+  });
+});
+
+describe('DELETE when the clean-up fails', () => {
+  it('still clears avatarId and reports the change; the stale row goes with the next change', async () => {
+    const a = await signup('Alice');
+    const id = await setPhoto(a);
+    // D1 answers everything but the stale-row query.
+    const db = {
+      prepare: (sql: string) =>
+        sql.includes('id IS NOT (SELECT avatar_id')
+          ? {
+              bind: () => ({
+                all: async () => {
+                  throw new Error('d1 down');
+                },
+              }),
+            }
+          : env.DB.prepare(sql),
+      batch: (stmts: D1PreparedStatement[]) => env.DB.batch(stmts),
+    } as unknown as D1Database;
+    const logged: string[] = [];
+    const quiet = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void logged.push(args.map(String).join(' ')));
+    const changed = await removeAvatar({ ...env, DB: db } as Env, a.user.id);
+    quiet.mockRestore();
+    expect(changed).toBe(true);
+    expect(logged.some((l) => l.includes('avatar-cleanup-failed'))).toBe(true);
+    expect((await me(a)).avatarId).toBeNull();
+    expect(await liveAvatarRows(a.user.id)).toEqual([{ id, status: 'attached' }]); // left behind, stale
+
+    expect((await del('/api/me/avatar', a.cookie)).status).toBe(204);
+    expect(await expectSettled(a)).toBeNull();
+    expect(await storageUsed(env)).toBe(0);
   });
 });
 

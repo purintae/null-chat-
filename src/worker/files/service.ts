@@ -461,7 +461,7 @@ async function readCapped(req: Request, cap: number): Promise<Uint8Array | 'too_
  * batch ever points back at it, so the rows read here are still stale when they are deleted. A parallel PUT's
  * `uploading` row is never among them.
  */
-async function clearStaleAvatars(env: Env, userId: string): Promise<number> {
+async function clearStaleAvatars(env: Env, userId: string): Promise<void> {
   const { results } = await env.DB.prepare(
     `SELECT id FROM attachments
       WHERE uploader_id = ?1 AND purpose = 'avatar' AND status = 'attached' AND deleted_at IS NULL
@@ -470,7 +470,15 @@ async function clearStaleAvatars(env: Env, userId: string): Promise<number> {
     .bind(userId)
     .all<{ id: string }>();
   await deleteAttachments(env, results.map((r) => r.id));
-  return results.length;
+}
+
+/** `clearStaleAvatars` after the change has committed: a failure is logged, and the next PUT or DELETE clears every stale row. */
+async function clearStaleAvatarsQuietly(env: Env, userId: string): Promise<void> {
+  try {
+    await clearStaleAvatars(env, userId);
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'avatar-cleanup-failed', error: String(err).slice(0, 200) }));
+  }
 }
 
 /**
@@ -522,22 +530,21 @@ export async function setAvatar(env: Env, userId: string, req: Request): Promise
     return avatarFail(500, 'upload_failed');
   }
 
-  // The photo is set; a failed clean-up is retried by the next change, which clears every stale row, not only this one's.
-  try {
-    await clearStaleAvatars(env, userId);
-  } catch (err) {
-    console.error(JSON.stringify({ event: 'avatar-cleanup-failed', error: String(err).slice(0, 200) }));
-  }
+  // The photo is set: a failed clean-up does not fail the request.
+  await clearStaleAvatarsQuietly(env, userId);
   await growthSideEffects(env);
   return { ok: true, avatarId: id };
 }
 
-/** No profile photo: `users.avatar_id` is cleared and every stale photo row deleted. True when anything changed. */
+/**
+ * No profile photo: `users.avatar_id` is cleared, then every stale photo row deleted. True when I had a photo. Once the
+ * NULL is stored the photo is gone from my profile, so a failed clean-up does not fail the request.
+ */
 export async function removeAvatar(env: Env, userId: string): Promise<boolean> {
   const res = await env.DB.prepare('UPDATE users SET avatar_id = NULL WHERE id = ? AND avatar_id IS NOT NULL').bind(userId).run();
   // A PUT that commits after the line above keeps its photo: it is `users.avatar_id` again, so not stale.
-  const cleared = await clearStaleAvatars(env, userId);
-  return res.meta.changes > 0 || cleared > 0;
+  await clearStaleAvatarsQuietly(env, userId);
+  return res.meta.changes > 0;
 }
 
 // ---- deleting ------------------------------------------------------------------------------------
