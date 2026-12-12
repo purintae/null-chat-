@@ -35,7 +35,7 @@ afterEach(async () => {
 async function show(files: ViewAttachment[], upload?: OutboxStatus, extra: { onOpenMedia?: (m: string, a: string) => void; onCancel?: () => void } = {}) {
   await act(async () =>
     root.render(
-      <AttachmentBody messageId="m1" mine files={files} tabStop overlayTime={null} upload={upload} onOpenMedia={extra.onOpenMedia ?? (() => undefined)} onCancel={extra.onCancel ?? (() => undefined)} />,
+      <AttachmentBody roomId="r1" messageId="m1" mine files={files} tabStop overlayTime={null} upload={upload} onOpenMedia={extra.onOpenMedia ?? (() => undefined)} onCancel={extra.onCancel ?? (() => undefined)} />,
     ),
   );
 }
@@ -322,7 +322,7 @@ it('iOS app: a tap still fetches and shares under StrictMode', async () => {
   await act(async () =>
     root.render(
       <StrictMode>
-        <AttachmentBody messageId="m1" mine files={[view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]} tabStop overlayTime={null} upload={undefined} onOpenMedia={() => undefined} onCancel={() => undefined} />
+        <AttachmentBody roomId="r1" messageId="m1" mine files={[view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]} tabStop overlayTime={null} upload={undefined} onOpenMedia={() => undefined} onCancel={() => undefined} />
       </StrictMode>,
     ),
   );

@@ -250,6 +250,7 @@ export function MessageItem(p: Props) {
           )}
           {hasFiles && (
             <AttachmentBody
+              roomId={message.roomId}
               messageId={message.id}
               mine={mine}
               files={files}

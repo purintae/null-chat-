@@ -1,0 +1,173 @@
+import { LOCAL_MESSAGES_PER_ROOM } from '@/shared/limits';
+import type { RoomSummary } from '@/shared/protocol';
+import type { Me } from '@/shared/types';
+import type { LocalMessage, RoomState } from '../store';
+import { roomRange, type AccountDb, type StoredMessage, type StoredRoom } from './db';
+
+/** Writes wait this long after the last change (snapshots and drafts alike). */
+export const SAVE_DEBOUNCE_MS = 500;
+
+/** Runs `fn` when the page goes away or into the background, where a pending write must not be lost. */
+export function onPageHide(fn: () => void): () => void {
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') fn();
+  };
+  addEventListener('pagehide', fn);
+  document.addEventListener('visibilitychange', onVisibility);
+  return () => {
+    removeEventListener('pagehide', fn);
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
+}
+
+/** A server message as stored: its local-only fields left out. */
+function stored(m: LocalMessage): StoredMessage {
+  const { status: _status, localAttachments: _local, ...rest } = m;
+  return rest;
+}
+
+/**
+ * What a snapshot keeps of a room: the newest `LOCAL_MESSAGES_PER_ROOM` sent messages by seq. My own
+ * messages that are not the server's copy yet (sending, failed, or acked while still holding their
+ * local files) are left out; so are buffered ops and `stale`.
+ */
+function keptMessages(state: RoomState): LocalMessage[] {
+  return [...state.messages.values()]
+    .filter((m) => m.status === 'sent' && m.seq > 0 && !m.localAttachments?.length)
+    .sort((a, b) => b.seq - a.seq)
+    .slice(0, LOCAL_MESSAGES_PER_ROOM);
+}
+
+/**
+ * Stores the room as of `state` (spec 7.3): its newest messages, the cursor they were applied up to and
+ * the members' read/delivered marks. It replaces the room's earlier rows, and the room's thumbs of any
+ * message no longer kept go with them.
+ */
+export async function saveRoomSnapshot(db: AccountDb, roomId: string, state: RoomState): Promise<void> {
+  const kept = keptMessages(state);
+  const files = new Set(kept.flatMap((m) => m.attachments.map((a) => a.id)));
+  const room: StoredRoom = { roomId, cursor: state.cursor, members: state.members };
+  await db.run(async (d) => {
+    const tx = d.transaction(['rooms', 'messages', 'thumbs'], 'readwrite');
+    const messages = tx.objectStore('messages');
+    void messages.delete(roomRange(roomId));
+    for (const m of kept) void messages.put(stored(m));
+    void tx.objectStore('rooms').put(room);
+    const thumbs = tx.objectStore('thumbs');
+    for (const id of await thumbs.index('roomId').getAllKeys(roomId)) if (!files.has(id)) void thumbs.delete(id);
+    await tx.done;
+  });
+}
+
+/** Every stored room as state to start from: loaded, not stale, `seen` = `cursor`. */
+export async function loadRoomSnapshots(db: AccountDb): Promise<Record<string, RoomState>> {
+  const out = await db.run(async (d) => {
+    const tx = d.transaction(['rooms', 'messages'], 'readonly');
+    const states: Record<string, RoomState> = {};
+    for (const room of await tx.objectStore('rooms').getAll()) {
+      const rows = (await tx.objectStore('messages').getAll(roomRange(room.roomId))).sort((a, b) => a.seq - b.seq);
+      states[room.roomId] = {
+        messages: new Map(rows.map((m) => [m.id, { ...m, status: 'sent' as const }])),
+        order: rows.map((m) => m.id),
+        cursor: room.cursor,
+        seen: room.cursor,
+        pendingOps: {},
+        stale: false,
+        members: room.members,
+      };
+    }
+    await tx.done;
+    return states;
+  });
+  return out ?? {};
+}
+
+export async function saveMe(db: AccountDb, me: Me): Promise<void> {
+  await db.run((d) => d.put('meta', me, 'me'));
+}
+
+export async function loadMe(db: AccountDb): Promise<Me | null> {
+  return ((await db.run((d) => d.get('meta', 'me'))) as Me | undefined) ?? null;
+}
+
+/**
+ * Keeps the latest good rooms list (shown when `/api/rooms` fails, so an offline start can open a room).
+ * The snapshots, drafts and thumbs of rooms that are not in it any more are dropped.
+ */
+export async function saveRoomList(db: AccountDb, list: RoomSummary[]): Promise<void> {
+  const keep = new Set(list.map((r) => r.id));
+  await db.run(async (d) => {
+    const tx = d.transaction(['meta', 'rooms', 'messages', 'drafts', 'thumbs'], 'readwrite');
+    void tx.objectStore('meta').put(list, 'roomList');
+    for (const roomId of await tx.objectStore('rooms').getAllKeys()) {
+      if (keep.has(roomId)) continue;
+      void tx.objectStore('rooms').delete(roomId);
+      void tx.objectStore('messages').delete(roomRange(roomId));
+    }
+    for (const roomId of await tx.objectStore('drafts').getAllKeys()) if (!keep.has(roomId)) void tx.objectStore('drafts').delete(roomId);
+    let cursor = await tx.objectStore('thumbs').index('roomId').openKeyCursor();
+    while (cursor) {
+      if (!keep.has(cursor.key)) void tx.objectStore('thumbs').delete(cursor.primaryKey);
+      cursor = await cursor.continue();
+    }
+    await tx.done;
+  });
+}
+
+export async function loadRoomList(db: AccountDb): Promise<RoomSummary[] | null> {
+  return ((await db.run((d) => d.get('meta', 'roomList'))) as RoomSummary[] | undefined) ?? null;
+}
+
+export interface SnapshotSaver {
+  /** The room's state changed: save it after the debounce. */
+  mark(roomId: string): void;
+  /** Save what is marked now. */
+  flush(): void;
+  /** Stop: nothing marked is saved any more. */
+  dispose(): void;
+}
+
+/**
+ * Saves changed rooms `SAVE_DEBOUNCE_MS` after the last change, and at once when the page hides. `read`
+ * gives the state to save, or undefined for a room that is not to be saved (not loaded). Closing the
+ * database cancels whatever is pending.
+ */
+export function createSnapshotSaver(db: AccountDb | null, read: (roomId: string) => RoomState | undefined): SnapshotSaver {
+  const dirty = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done = db === null || db.closed;
+  let offHide = () => {};
+  let offClose = () => {};
+  const flush = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (done || !db) return;
+    for (const roomId of dirty) {
+      const state = read(roomId);
+      if (state) void saveRoomSnapshot(db, roomId, state);
+    }
+    dirty.clear();
+  };
+  const dispose = () => {
+    done = true;
+    clearTimeout(timer);
+    timer = undefined;
+    dirty.clear();
+    offHide();
+    offClose();
+  };
+  if (!done && db) {
+    offHide = onPageHide(flush);
+    offClose = db.onClose(dispose);
+  }
+  return {
+    mark(roomId) {
+      if (done) return;
+      dirty.add(roomId);
+      clearTimeout(timer);
+      timer = setTimeout(flush, SAVE_DEBOUNCE_MS);
+    },
+    flush,
+    dispose,
+  };
+}

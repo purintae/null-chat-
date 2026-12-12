@@ -11,6 +11,8 @@ import { uploadOne } from './files/upload';
 import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { badgeCount, totalUnread as sumUnread, withNotify } from './lib/roomPreview';
+import { useLocal } from './local/context';
+import { createSnapshotSaver, saveRoomList, type SnapshotSaver } from './local/persist';
 import { closeRoomNotifications, setBadge } from './push/push';
 import { useSession } from './session';
 import { ACK_TIMEOUT_MS } from './socket';
@@ -104,6 +106,16 @@ function oldestSeq(state: RoomState): number {
   return min;
 }
 
+/** A room read from the device is loaded: older pages exist when its oldest kept message is not the first. */
+function hydratedMeta(states: Record<string, RoomState>): Record<string, RoomMeta> {
+  const out: Record<string, RoomMeta> = {};
+  for (const [roomId, s] of Object.entries(states)) {
+    const oldest = oldestSeq(s);
+    out[roomId] = { status: 'ready', hasMore: Number.isFinite(oldest) && oldest > 1 };
+  }
+  return out;
+}
+
 /** Seed the members' cursors from the room summary (events only ever raise them). */
 function seedMembers(state: RoomState, summary: RoomSummary): RoomState {
   const members = { ...state.members };
@@ -117,23 +129,35 @@ function seedMembers(state: RoomState, summary: RoomSummary): RoomState {
   return { ...state, members };
 }
 
-/** The one holder of room state, the rooms list and the realtime frames for the signed-in user. */
+/**
+ * The one holder of room state, the rooms list and the realtime frames for the signed-in user. It starts
+ * from what the account's cache on this device holds (spec 7.3): those rooms count as loaded, so their
+ * cursors go in the socket's first hello and what came since applies on top. Loaded rooms are saved back
+ * after each change (debounced), and the last good rooms list is kept for when the network is down.
+ */
 export function RoomsProvider({ children }: { children: ReactNode }) {
   const { me, socket, status, subscribe, subscribeSendFailed, setCursorSource } = useSession();
+  const local = useLocal();
+  const localRef = useRef(local);
+  localRef.current = local;
+  const [hydrated] = useState(() => local?.hydrated ?? { states: {}, rooms: null });
 
-  const [rooms, setRooms] = useState<RoomSummary[] | null>(null);
+  const [rooms, setRooms] = useState<RoomSummary[] | null>(hydrated.rooms);
   const [roomsError, setRoomsError] = useState(false);
   const [friendsVersion, setFriendsVersion] = useState(0);
-  const [states, setStates] = useState<Record<string, RoomState>>({});
-  const [meta, setMetaState] = useState<Record<string, RoomMeta>>({});
+  const [states, setStates] = useState<Record<string, RoomState>>(hydrated.states);
+  const [meta, setMetaState] = useState<Record<string, RoomMeta>>(() => hydratedMeta(hydrated.states));
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, true>>>({});
   const [changeFailures, setChangeFailures] = useState<Record<string, number>>({});
   const [outboxStatus, setOutboxStatus] = useState<Record<string, OutboxStatus>>({});
 
-  const roomsRef = useRef<RoomSummary[] | null>(null);
-  const statesRef = useRef<Record<string, RoomState>>({});
-  const loadedRef = useRef(new Set<string>());
+  const roomsRef = useRef<RoomSummary[] | null>(hydrated.rooms);
+  /** The last list fetch failed (the list shown, if any, is the cached one). */
+  const roomsFailed = useRef(false);
+  const statesRef = useRef<Record<string, RoomState>>(hydrated.states);
+  const [hydratedIds] = useState(() => new Set(Object.keys(hydrated.states)));
+  const loadedRef = useRef(hydratedIds);
   const loadToken = useRef<Record<string, number>>({});
   const viewingRef = useRef<string | null>(null);
   const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -151,6 +175,22 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const changeWaits = useRef(new Map<string, { roomId: string; timer: ReturnType<typeof setTimeout> }>());
   const meId = me.id;
 
+  // Saves a loaded room (one still in the list) after it changed; nothing once the cache is closed.
+  const saverRef = useRef<SnapshotSaver | null>(null);
+  const db = local?.db ?? null;
+  useEffect(() => {
+    const saver = createSnapshotSaver(db, (roomId) =>
+      loadedRef.current.has(roomId) && (roomsRef.current?.some((r) => r.id === roomId) ?? true) ? statesRef.current[roomId] : undefined,
+    );
+    saverRef.current = saver;
+    return () => {
+      // Leaving (the page stays): what changed is saved now. After a sign-out the cache is closed: nothing is.
+      saver.flush();
+      saver.dispose();
+      if (saverRef.current === saver) saverRef.current = null;
+    };
+  }, [db]);
+
   // ---- state plumbing -------------------------------------------------------
 
   const update = useCallback((roomId: string, fn: (s: RoomState) => RoomState): RoomState => {
@@ -161,6 +201,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     if (next !== cur || !statesRef.current[roomId]) {
       statesRef.current = { ...statesRef.current, [roomId]: next };
       setStates(statesRef.current);
+      saverRef.current?.mark(roomId);
     }
     return next;
   }, []);
@@ -183,10 +224,17 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           let list = await api.rooms();
           for (const [roomId, track] of notifyTracks.current) list = withNotify(list, roomId, notifyShown(track));
           roomsRef.current = list;
+          roomsFailed.current = false;
           setRooms(list);
           setRoomsError(false);
           setOnline({});
+          // Kept for an offline start; the rooms that left the list take their cache with them.
+          const cache = localRef.current;
+          if (cache?.db) void saveRoomList(cache.db, list);
+          cache?.drafts.retain(new Set(list.map((r) => r.id)));
         } catch {
+          // A list already shown (the cached one when offline) stays.
+          roomsFailed.current = true;
           setRoomsError(true);
           break;
         }
@@ -276,6 +324,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         if (loadToken.current[roomId] !== token) return;
         const next = update(roomId, (s) => seedMembers(loadInitial(s, { cursor: summary.lastCursor, messages }), summary));
         loadedRef.current.add(roomId);
+        saverRef.current?.mark(roomId);
         setMeta(roomId, { status: 'ready', hasMore: messages.length >= PAGE });
         if (next.stale) socket.resync({ [roomId]: next.cursor });
         const top = highestSeq(next);
@@ -599,11 +648,12 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     void refreshRooms();
   }, [refreshRooms]);
 
-  // After a reconnect: re-send the latest delivered/read and catch up the lists.
+  // After a reconnect: re-send the latest delivered/read and catch up the lists. Also on the first open
+  // when the list could not be fetched before it (an offline start shows the cached one).
   const wasOpen = useRef(false);
   useEffect(() => {
     if (status !== 'open') return;
-    if (wasOpen.current) {
+    if (wasOpen.current || roomsFailed.current) {
       for (const f of resendFrames(latestDelivered.current, latestRead.current)) socket.send(f);
       void refreshRooms();
       setFriendsVersion((v) => v + 1);

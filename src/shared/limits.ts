@@ -87,3 +87,6 @@ export const PREVIEW_MAX_REDIRECTS = 3;
 export const PREVIEW_IMAGE_MAX_BYTES = 1_000_000;
 /** Bytes of a page read for its tags. From the CPU spike: docs/superpowers/spikes/2026-12-link-preview-cpu.md */
 export const PREVIEW_MAX_HTML_BYTES = 131_072;
+
+/** The device's offline cache keeps this many of a room's newest messages (by seq). */
+export const LOCAL_MESSAGES_PER_ROOM = 200;

@@ -404,6 +404,7 @@ export function Room({ roomId }: { roomId: string }) {
             <RoomInfoError onRetry={refreshRooms} />
           ) : (
             <Composer
+              roomId={roomId}
               disabledReason={banner === 'offline' ? 'offline' : null}
               waiting={!summary}
               replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: messageSnippet(replyTarget, 80) } : null}

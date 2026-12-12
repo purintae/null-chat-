@@ -28,6 +28,7 @@ afterEach(async () => {
 
 type Over = Partial<Parameters<typeof Composer>[0]>;
 const props = (o: Over = {}) => ({
+  roomId: 'r1',
   disabledReason: null,
   waiting: false,
   replyTo: null,

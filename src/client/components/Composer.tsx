@@ -4,12 +4,15 @@ import { MESSAGE_MAX } from '@/shared/limits';
 import type { PreparedFile } from '../files/resize';
 import { refusalToasts, type Refused } from '../lib/media';
 import { canSubmit, counterVisible, enterSends, fitTextarea } from '../lib/room';
+import { useDraft } from '../local/drafts';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { toast } from '../ui/toast';
 import { AttachButton, AttachTray, useTray } from './AttachPicker';
 import { COMPOSER_CONTEXT_ID, ComposerBar } from './room/ComposerBar';
 
 interface Props {
+  /** The room whose draft the field holds (spec 7.3). */
+  roomId: string;
   /** 'offline': the field still takes text but the send button is off until the device is back (spec 12). */
   disabledReason: 'offline' | null;
   /** The room's summary is not known yet (so neither is canSend): the field and send wait. */
@@ -39,35 +42,30 @@ function finePointer(): boolean {
  * The composer (spec 7.2, Figma 02): a plain textarea (the kit has none) on `field` with a
  * `field-stroke` border, radius 24, 48 px and growing to about five lines, and the tinted glass send button.
  * Its text is at least 16 px, or iOS zooms the page when it takes focus.
- * Editing (D11) puts the message's text in the field and turns send into "บันทึก" (`check`); what
- * was typed before comes back once the edit is saved or cancelled. A reply keeps what is typed.
+ * What is typed is the room's draft (spec 7.3): kept on the device, back after leaving the room or
+ * closing the app, gone once sent (text or files) or emptied. Editing (D11) puts the message's text in
+ * the field and turns send into "บันทึก" (`check`); that text is never saved, and the draft typed before
+ * comes back once the edit is saved or cancelled. A reply keeps what is typed.
  * The + button picks files into a tray over the field (Figma P1); what is typed goes with them as their caption.
  */
-export function Composer({ disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onEdit, onCancel, onTyping }: Props) {
-  const [text, setText] = useState('');
+export function Composer({ roomId, disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onEdit, onCancel, onTyping }: Props) {
+  const [draft, setDraft, clearDraft] = useDraft(roomId);
+  // While editing, the field holds the message's text instead of the draft.
+  const [editText, setEditText] = useState('');
+  const text = editing ? editText : draft;
+  const setText = editing ? setEditText : setDraft;
   const [error, setError] = useState<string | null>(null);
   const tray = useTray();
   const area = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const latestText = useRef(text);
-  useEffect(() => {
-    latestText.current = text;
-  });
 
-  // The draft typed before an edit began, put back when the edit ends (saved or not).
-  const draft = useRef<string | null>(null);
   const editingId = editing?.id;
   const editingText = editing?.text;
   useEffect(() => {
-    if (editingId !== undefined) {
-      if (draft.current === null) draft.current = latestText.current;
-      setText(editingText ?? '');
-      setError(null);
-      area.current?.focus({ preventScroll: true });
-    } else if (draft.current !== null) {
-      setText(draft.current);
-      draft.current = null;
-    }
+    if (editingId === undefined) return;
+    setEditText(editingText ?? '');
+    setError(null);
+    area.current?.focus({ preventScroll: true });
   }, [editingId, editingText]);
   const replyKey = replyTo?.text;
   useEffect(() => {
@@ -136,12 +134,12 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
       );
       for (const t of refusalToasts(refused)) toast(t.title, { id: t.id, description: t.description });
       tray.clear();
-      setText('');
+      clearDraft();
       return;
     }
     const ok = editing ? onEdit(editing.id, text) : onSend(text);
-    // A saved edit gives the field back its draft (the effect above); a sent message empties it.
-    if (ok && !editing) setText('');
+    // A saved edit gives the field back its draft; a sent message empties it (and the draft goes).
+    if (ok && !editing) clearDraft();
     else if (!ok) setError('ส่งไม่ได้ในตอนนี้ ลองอีกครั้ง');
   }
 

@@ -48,6 +48,15 @@ export function attachmentPhrase(files: readonly { kind: Attachment['kind']; nam
   return `ไฟล์ ${n} รายการ`;
 }
 
+/** What a chat row says before a draft (Figma P12: with the colon, bold in ink, not red: it is no error). */
+export const DRAFT_LABEL = 'แบบร่าง:';
+
+/** A draft as the chat row shows it, on one line; null for none (whitespace only is none). */
+export function draftPreview(text: string | undefined): string | null {
+  const line = (text ?? '').replace(/\s+/g, ' ').trim();
+  return line === '' ? null : line;
+}
+
 /** The chats tab's count: unread across every room, muted ones too (spec 6.4, like LINE). */
 export function totalUnread(rooms: readonly RoomSummary[] | null, states: Readonly<Record<string, RoomState>>, meId: string): number {
   let total = 0;
@@ -69,14 +78,15 @@ export function withNotify(rooms: RoomSummary[], roomId: string, notify: RoomSum
 
 /**
  * What a screen reader says for a chat row (the row's aria-label replaces its contents): name,
- * online, unread count, last message, time, muted. Comma-separated so each part gets a pause.
+ * online, unread count, last message (or the draft in its place), time, muted. Comma-separated so
+ * each part gets a pause.
  */
-export function chatRowLabel(row: { name: string; online: boolean; unread: number; preview: string; time: string; muted: boolean }): string {
+export function chatRowLabel(row: { name: string; online: boolean; unread: number; preview: string; draft?: string | null; time: string; muted: boolean }): string {
   return [
     row.name,
     row.online && 'ออนไลน์',
     row.unread > 0 && `ยังไม่อ่าน ${row.unread} ข้อความ`,
-    row.preview,
+    row.draft ? `${DRAFT_LABEL} ${row.draft}` : row.preview,
     row.time,
     row.muted && 'ปิดแจ้งเตือนอยู่',
   ]

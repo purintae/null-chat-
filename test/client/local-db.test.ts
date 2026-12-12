@@ -1,0 +1,579 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
+import { act, createElement as h, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Attachment } from '@/shared/files';
+import { LOCAL_MESSAGES_PER_ROOM, THUMB_MAX_BYTES } from '@/shared/limits';
+import type { Message, RoomSummary, ServerMsg } from '@/shared/protocol';
+import type { Me } from '@/shared/types';
+import { ApiError } from '@/client/api';
+import { AttachmentBody } from '@/client/components/AttachmentBubble';
+import type { ViewAttachment } from '@/client/lib/media';
+import { bootAccount, enterAccount, openLocalAccount, signOutLocal, type LocalAccount } from '@/client/local/account';
+import { LocalContext } from '@/client/local/context';
+import { openAccountDb, wipeAccount, wipeOtherAccounts } from '@/client/local/db';
+import { createSnapshotSaver, loadMe, loadRoomList, loadRoomSnapshots, saveRoomList, saveRoomSnapshot } from '@/client/local/persist';
+import { getThumb, putThumb } from '@/client/local/thumbs';
+import { RoomsProvider, useRooms, type Rooms } from '@/client/rooms';
+import { SessionProvider, useSession, type Session } from '@/client/session';
+import { addPending, emptyRoom, loadInitial, markAcked, markFailed, type RoomState } from '@/client/store';
+
+vi.mock('@/client/push/push', () => ({
+  disablePush: vi.fn(async () => {}),
+  resyncPush: vi.fn(async () => {}),
+  setBadge: vi.fn(),
+  closeRoomNotifications: vi.fn(async () => {}),
+}));
+const apiMock = vi.hoisted(() => ({
+  me: vi.fn<() => Promise<{ user: Me }>>(),
+  rooms: vi.fn<() => Promise<RoomSummary[]>>(),
+  history: vi.fn<(roomId: string, q: unknown) => Promise<Message[]>>(),
+  logout: vi.fn<() => Promise<unknown>>(),
+}));
+vi.mock('@/client/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/client/api')>()), api: apiMock }));
+
+/** A WebSocket the test drives: open it, feed it frames, close it with a code. */
+class FakeWS {
+  static all: FakeWS[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  constructor(public url: string) {
+    FakeWS.all.push(this);
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = 3;
+  }
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  receive(m: ServerMsg) {
+    this.onmessage?.({ data: JSON.stringify(m) });
+  }
+  drop(code: number) {
+    this.readyState = 3;
+    this.onclose?.({ code });
+  }
+  frames(): { t: string; [k: string]: unknown }[] {
+    return this.sent.filter((s) => s !== 'ping').map((s) => JSON.parse(s) as { t: string });
+  }
+  static get last(): FakeWS {
+    return FakeWS.all[FakeWS.all.length - 1]!;
+  }
+}
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+beforeAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+});
+afterAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+const me = (id: string, over: Partial<Me> = {}): Me => ({ id, username: `${id.toLowerCase()}-aaaaaa`, profileName: id, isAdmin: false, hasPassword: false, avatarId: null, ...over });
+const msg = (seq: number, over: Partial<Message> = {}): Message => ({
+  id: `m${seq}`, roomId: 'r1', seq, senderId: 'u2', type: 'text', text: `ข้อความ ${seq}`, entities: [], attachmentIds: [], attachments: [],
+  replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: seq, editedAt: null, deletedAt: null,
+  ...over,
+});
+const summary = (id: string, over: Partial<RoomSummary> = {}): RoomSummary => ({
+  id, kind: 'direct', peer: null, lastCursor: 0, lastMessage: null, unread: 0, canSend: true, notify: 'all', blockedByMe: false, members: [],
+  ...over,
+});
+const file = (id: string): Attachment => ({
+  id, kind: 'image', mime: 'image/jpeg', size: 1000, name: null, width: 100, height: 100, durationMs: null, placeholder: null, hasThumb: true,
+});
+const roomWith = (messages: Message[], cursor: number): RoomState => loadInitial(emptyRoom(), { cursor, messages });
+const jpeg = (bytes = 3) => new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' });
+const dbNames = async () => (await indexedDB.databases()).map((d) => d.name).sort();
+const storedDrafts = async (local: LocalAccount) => {
+  const out: Record<string, string> = {};
+  await local.db!.run(async (d) => {
+    for (const k of await d.getAllKeys('drafts')) out[String(k)] = (await d.get('drafts', k))!;
+  });
+  return out;
+};
+
+let host: HTMLDivElement;
+let root: Root;
+let rooms: Rooms;
+let session: Session;
+const onSignedOut = vi.fn();
+function Probe() {
+  rooms = useRooms();
+  session = useSession();
+  return null;
+}
+/** The signed-in tree as App renders it: the account's cache, the session (with the real socket) and the rooms. */
+async function mount(local: LocalAccount, user: Me, opts: { offline?: boolean; extra?: ReactNode } = {}): Promise<FakeWS> {
+  const before = FakeWS.all.length;
+  await act(async () =>
+    root.render(
+      h(LocalContext.Provider, {
+        value: local,
+        children: h(SessionProvider, {
+          me: user,
+          offline: opts.offline ?? false,
+          pendingAdd: null,
+          clearPendingAdd: () => {},
+          onSignedOut,
+          children: h(RoomsProvider, { children: [h(Probe, { key: 'p' }), opts.extra ?? null] }),
+        }),
+      }),
+    ),
+  );
+  expect(FakeWS.all.length).toBe(before + 1);
+  return FakeWS.last;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  globalThis.indexedDB = new IDBFactory();
+  localStorage.clear();
+  FakeWS.all = [];
+  vi.stubGlobal('WebSocket', FakeWS);
+  onSignedOut.mockReset();
+  apiMock.me.mockReset();
+  apiMock.rooms.mockReset().mockResolvedValue([summary('r1')]);
+  apiMock.history.mockReset().mockResolvedValue([]);
+  apiMock.logout.mockReset().mockResolvedValue({});
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('snapshots', () => {
+  it('snapshot keeps the newest 200 messages and the cursor they were applied up to', async () => {
+    const db = await openAccountDb('A');
+    const many = Array.from({ length: 250 }, (_, i) => msg(i + 1));
+    let s = roomWith(many, 260);
+    s = { ...s, seen: 270, stale: true, pendingOps: { old: { deletedAt: 5 } }, members: { u2: { lastReadSeq: 240, lastDeliveredSeq: 250 } } };
+    // Mine, not confirmed (sending, failed) or confirmed by its ack but still holding its local files: none is kept.
+    s = addPending(s, { id: 'p1', roomId: 'r1', senderId: 'A', text: 'กำลังส่ง' });
+    s = markFailed(addPending(s, { id: 'p2', roomId: 'r1', senderId: 'A', text: 'ส่งไม่สำเร็จ' }), 'p2');
+    const local = { localId: 'l1', kind: 'image' as const, mime: 'image/jpeg', size: 1, name: null, width: 1, height: 1, durationMs: null, placeholder: null, previewUrl: 'blob:x' };
+    s = markAcked(addPending(s, { id: 'p3', roomId: 'r1', senderId: 'A', text: '', attachments: [local] }), 'p3', { seq: 251, createdAt: 251 });
+
+    await saveRoomSnapshot(db, 'r1', s);
+    const back = (await loadRoomSnapshots(db)).r1!;
+    expect(back.order).toHaveLength(LOCAL_MESSAGES_PER_ROOM);
+    expect(back.order[0]).toBe('m51');
+    expect(back.order[back.order.length - 1]).toBe('m250');
+    expect(back.messages.get('m250')).toEqual({ ...many[249], status: 'sent' });
+    expect([...back.messages.values()].every((m) => m.status === 'sent' && m.localAttachments === undefined)).toBe(true);
+    expect(back.cursor).toBe(260);
+    // Hydrated: seen is the cursor, nothing is waiting, and the room is not stale.
+    expect(back.seen).toBe(260);
+    expect(back.stale).toBe(false);
+    expect(back.pendingOps).toEqual({});
+    expect(back.members).toEqual({ u2: { lastReadSeq: 240, lastDeliveredSeq: 250 } });
+
+    // A later save replaces the room's earlier rows.
+    await saveRoomSnapshot(db, 'r1', roomWith([msg(1), msg(2)], 3));
+    const again = (await loadRoomSnapshots(db)).r1!;
+    expect(again.order).toEqual(['m1', 'm2']);
+    expect(again.cursor).toBe(3);
+    db.close();
+  });
+
+  it('saves a changed loaded room 500 ms after its last change, at once when the page hides, and never a room that is not loaded', async () => {
+    const db = await openAccountDb('A');
+    const states: Record<string, RoomState> = { r1: roomWith([msg(1)], 1), r2: roomWith([msg(1, { roomId: 'r2' })], 1) };
+    const loaded = new Set(['r1']);
+    const saver = createSnapshotSaver(db, (id) => (loaded.has(id) ? states[id] : undefined));
+    saver.mark('r1');
+    saver.mark('r2');
+    await vi.advanceTimersByTimeAsync(400);
+    saver.mark('r1');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(await loadRoomSnapshots(db)).toEqual({});
+    await vi.advanceTimersByTimeAsync(100);
+    await vi.waitFor(async () => expect(Object.keys(await loadRoomSnapshots(db))).toEqual(['r1']));
+
+    states.r1 = roomWith([msg(1), msg(2)], 2);
+    saver.mark('r1');
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.waitFor(async () => expect((await loadRoomSnapshots(db)).r1!.cursor).toBe(2));
+
+    states.r1 = roomWith([msg(1), msg(2), msg(3)], 3);
+    saver.mark('r1');
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    try {
+      document.dispatchEvent(new Event('visibilitychange'));
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    }
+    await vi.waitFor(async () => expect((await loadRoomSnapshots(db)).r1!.cursor).toBe(3));
+    saver.dispose();
+    db.close();
+  });
+
+  it('hydrate then hello with the snapshot cursor; events since apply on top without duplicates', async () => {
+    const seed = await enterAccount(me('A'));
+    await saveRoomSnapshot(seed.db!, 'r1', { ...roomWith([msg(1), msg(2), msg(3)], 5), members: { u2: { lastReadSeq: 3, lastDeliveredSeq: 3 } } });
+    await saveRoomSnapshot(seed.db!, 'r2', roomWith([msg(41, { roomId: 'r2' }), msg(42, { roomId: 'r2' })], 50));
+    seed.close();
+
+    const local = await openLocalAccount('A');
+    apiMock.rooms.mockResolvedValue([summary('r1', { lastCursor: 7 }), summary('r2', { lastCursor: 50 })]);
+    const ws = await mount(local, me('A'));
+    // Hydrated before the socket's first hello: both rooms are loaded and their cursors go in it.
+    expect(rooms.states.r1!.order).toEqual(['m1', 'm2', 'm3']);
+    expect(rooms.meta.r1).toEqual({ status: 'ready', hasMore: false });
+    expect(rooms.meta.r2).toEqual({ status: 'ready', hasMore: true });
+    await act(async () => ws.open());
+    expect(ws.frames()[0]).toEqual({ t: 'hello', cursors: { r1: 5, r2: 50 } });
+
+    // Opening a hydrated room does not fetch its history again.
+    await act(async () => rooms.openRoom('r1'));
+    expect(apiMock.history).not.toHaveBeenCalled();
+
+    // The replay overlaps what the snapshot holds: nothing is shown twice.
+    await act(async () =>
+      ws.receive({
+        t: 'events',
+        roomId: 'r1',
+        events: [
+          { cursor: 5, kind: 'message.created', message: msg(3) },
+          { cursor: 6, kind: 'message.created', message: msg(4) },
+          { cursor: 7, kind: 'message.created', message: msg(5) },
+          { cursor: 7, kind: 'message.created', message: msg(5) },
+        ],
+      }),
+    );
+    expect(rooms.states.r1!.order).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(rooms.states.r1!.cursor).toBe(7);
+
+    // ...and the change is saved after the debounce.
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(async () => expect((await loadRoomSnapshots(local.db!)).r1!.cursor).toBe(7));
+
+    // A reset reloads the room as before.
+    apiMock.history.mockResolvedValue([msg(1), msg(2)]);
+    await act(async () => ws.receive({ t: 'reset', roomId: 'r1' }));
+    await vi.waitFor(() => expect(rooms.states.r1!.order).toEqual(['m1', 'm2']));
+    expect(apiMock.history).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('rooms list', () => {
+  it('the last good rooms list shows when /api/rooms fails; a fresh one replaces it and drops the rooms that left it', async () => {
+    const seed = await enterAccount(me('A'));
+    await saveRoomList(seed.db!, [summary('r1'), summary('r2')]);
+    await saveRoomSnapshot(seed.db!, 'r2', roomWith([msg(1, { roomId: 'r2', attachments: [file('f2')] })], 1));
+    await putThumb(seed.db!, 'f2', 'r2', jpeg());
+    seed.drafts.set('r2', 'ร่างในห้องที่หายไป');
+    seed.drafts.flush();
+    await vi.waitFor(async () => expect(await storedDrafts(seed)).toEqual({ r2: 'ร่างในห้องที่หายไป' }));
+    seed.close();
+
+    const local = await openLocalAccount('A');
+    apiMock.rooms.mockRejectedValue(new TypeError('Failed to fetch'));
+    const ws = await mount(local, me('A'), { offline: true });
+    // Offline: the cached list, not "โหลดรายการแชทไม่สำเร็จ".
+    expect(rooms.rooms!.map((r) => r.id)).toEqual(['r1', 'r2']);
+    expect(rooms.roomsError).toBe(true);
+
+    // The socket opens: the list is asked again and the fresh one wins.
+    apiMock.rooms.mockResolvedValue([summary('r1')]);
+    apiMock.me.mockResolvedValue({ user: me('A') });
+    await act(async () => ws.open());
+    await vi.waitFor(() => expect(rooms.rooms!.map((r) => r.id)).toEqual(['r1']));
+    await vi.waitFor(async () => expect((await loadRoomList(local.db!))!.map((r) => r.id)).toEqual(['r1']));
+    expect(Object.keys(await loadRoomSnapshots(local.db!))).toEqual([]);
+    expect(await storedDrafts(local)).toEqual({});
+    expect(local.drafts.get('r2')).toBe('');
+    expect(await getThumb(local.db!, 'f2')).toBeNull();
+  });
+});
+
+describe('thumbs', () => {
+  it('thumbs are kept only for the messages a snapshot keeps, capped in size, and go with the account', async () => {
+    const db = await openAccountDb('A');
+    await putThumb(db, 'f1', 'r1', jpeg());
+    await putThumb(db, 'f2', 'r1', jpeg());
+    await putThumb(db, 'f3', 'r2', jpeg());
+    await putThumb(db, 'big', 'r1', jpeg(THUMB_MAX_BYTES + 1));
+    expect(await getThumb(db, 'big')).toBeNull();
+
+    await saveRoomSnapshot(db, 'r1', roomWith([msg(1, { type: 'attachment', attachments: [file('f1')] })], 1));
+    expect(await getThumb(db, 'f1')).not.toBeNull();
+    expect(await getThumb(db, 'f2')).toBeNull();
+    // Another room's thumbs are not this snapshot's business.
+    expect(await getThumb(db, 'f3')).not.toBeNull();
+    const back = await getThumb(db, 'f1');
+    expect(back!.type).toBe('image/jpeg');
+    expect(back!.size).toBe(3);
+
+    await wipeAccount('A');
+    expect(db.closed).toBe(true);
+    expect(await dbNames()).toEqual([]);
+  });
+
+  const view = (id: string): ViewAttachment => ({
+    key: id, kind: 'image', mime: 'image/jpeg', size: 1000, name: null, width: 100, height: 100, durationMs: null, placeholder: null,
+    thumbUrl: `/api/files/${id}/thumb`, fullUrl: `/api/files/${id}`, id,
+  });
+  const showBubble = async (local: LocalAccount, files: ViewAttachment[]) =>
+    act(async () =>
+      root.render(
+        h(LocalContext.Provider, {
+          value: local,
+          children: h(AttachmentBody, { roomId: 'r1', messageId: 'm1', mine: false, files, tabStop: true, overlayTime: null, upload: undefined, onOpenMedia: () => {}, onCancel: () => {} }),
+        }),
+      ),
+    );
+  const pictures = () => Array.from(host.querySelectorAll<HTMLImageElement>('img:not([aria-hidden])'));
+
+  it('the bubble shows a stored thumb from IndexedDB, else the network one, which it stores once loaded', async () => {
+    const local = await openLocalAccount('A');
+    await putThumb(local.db!, 'a1', 'r1', jpeg());
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(new Uint8Array([9, 9]), { status: 200, headers: { 'content-type': 'image/jpeg', 'content-length': '2' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    await showBubble(local, [view('a1'), view('a2')]);
+    await vi.waitFor(() => expect(pictures()).toHaveLength(2));
+    const [stored, network] = pictures();
+    expect(stored!.getAttribute('src')).toMatch(/^blob:/);
+    expect(network!.getAttribute('src')).toBe('/api/files/a2/thumb');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => network!.dispatchEvent(new Event('load')));
+    await vi.waitFor(async () => expect(await getThumb(local.db!, 'a2')).not.toBeNull());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/files/a2/thumb');
+  });
+
+  it('offline with no stored thumb: the placeholder and "load failed", never "ไฟล์นี้ถูกลบแล้ว"', async () => {
+    const local = await openLocalAccount('A');
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
+    await showBubble(local, [view('a3')]);
+    await vi.waitFor(() => expect(pictures()).toHaveLength(1));
+    await act(async () => pictures()[0]!.dispatchEvent(new Event('error')));
+    await vi.waitFor(() => expect(host.textContent).toContain('โหลดไม่ได้'));
+    expect(host.textContent).not.toContain('ไฟล์นี้ถูกลบแล้ว');
+  });
+});
+
+describe('wiping', () => {
+  it('wipeAccount removes messages, drafts and thumbs; signing in as B after A never reads A', async () => {
+    const a = await enterAccount(me('A'));
+    await saveRoomSnapshot(a.db!, 'r1', roomWith([msg(1, { attachments: [file('f1')] })], 1));
+    await saveRoomList(a.db!, [summary('r1')]);
+    await putThumb(a.db!, 'f1', 'r1', jpeg());
+    a.drafts.set('r1', 'ความลับของ A');
+    a.drafts.flush();
+    await vi.waitFor(async () => expect(await storedDrafts(a)).toEqual({ r1: 'ความลับของ A' }));
+    localStorage.setItem('nc.A.something', '1');
+    localStorage.setItem('nc.installSkipped', '1');
+    expect(localStorage.getItem('nc.current')).toBe('A');
+
+    await signOutLocal(a);
+    expect(await dbNames()).toEqual([]);
+    expect(localStorage.getItem('nc.A.something')).toBeNull();
+    expect(localStorage.getItem('nc.current')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('nc.accounts') ?? '[]')).toEqual([]);
+    // A device-level key is not the account's.
+    expect(localStorage.getItem('nc.installSkipped')).toBe('1');
+
+    const b = await enterAccount(me('B'));
+    expect(b.hydrated.states).toEqual({});
+    expect(b.hydrated.rooms).toBeNull();
+    expect(b.drafts.get('r1')).toBe('');
+    expect(await getThumb(b.db!, 'f1')).toBeNull();
+    expect((await loadMe(b.db!))!.id).toBe('B');
+    expect(await dbNames()).toEqual(['nullchat:B']);
+  });
+
+  it("an account left behind (its sign-out never ran) is wiped when another signs in, before that one's data is read", async () => {
+    const a = await enterAccount(me('A'));
+    await saveRoomSnapshot(a.db!, 'r1', roomWith([msg(1)], 1));
+    a.close();
+    const b = await enterAccount(me('B'));
+    expect(b.hydrated.states).toEqual({});
+    await vi.waitFor(async () => expect(await dbNames()).toEqual(['nullchat:B']));
+    expect(JSON.parse(localStorage.getItem('nc.accounts')!)).toEqual(['B']);
+  });
+
+  it('wipeOtherAccounts reads nc.accounts where indexedDB.databases is missing', async () => {
+    for (const id of ['A', 'B', 'C']) (await openAccountDb(id)).close();
+    Object.defineProperty(indexedDB, 'databases', { value: undefined, configurable: true });
+    try {
+      await wipeOtherAccounts('B');
+    } finally {
+      delete (indexedDB as { databases?: unknown }).databases;
+    }
+    expect(await dbNames()).toEqual(['nullchat:B']);
+    expect(JSON.parse(localStorage.getItem('nc.accounts')!)).toEqual(['B']);
+  });
+
+  it('sign-out closes the handle and cancels pending writes first; nothing written afterwards reopens the wiped DB', async () => {
+    const local = await enterAccount(me('A'));
+    const db = local.db!;
+    const saver = createSnapshotSaver(db, () => roomWith([msg(1)], 1));
+    saver.mark('r1');
+    local.drafts.set('r1', 'ยังพิมพ์อยู่');
+
+    const wiped = signOutLocal(local);
+    expect(db.closed).toBe(true);
+    // Late writers: the debounces' time passing, a flush on unmount, a pagehide flush, a thumb store resolving, a direct save.
+    await vi.advanceTimersByTimeAsync(1000);
+    local.drafts.flush();
+    saver.flush();
+    window.dispatchEvent(new Event('pagehide'));
+    await putThumb(db, 'f1', 'r1', jpeg());
+    await saveRoomSnapshot(db, 'r1', roomWith([msg(1)], 1));
+    await saveRoomList(db, [summary('r1')]);
+    await wiped;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await dbNames()).toEqual([]);
+    saver.dispose();
+  });
+
+  it("another tab wiping this account closes this tab's handle, which stops writing", async () => {
+    const db = await openAccountDb('A');
+    const onClosed = vi.fn();
+    db.onClose(onClosed);
+    await wipeAccount('A');
+    expect(db.closed).toBe(true);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    await saveRoomSnapshot(db, 'r1', roomWith([msg(1)], 1));
+    expect(await dbNames()).toEqual([]);
+  });
+
+  it.each([
+    ['the server revokes the session (close 4001)', async (ws: FakeWS) => act(async () => ws.drop(4001))],
+    [
+      '/api/me answers 401 while the socket cannot open',
+      async (ws: FakeWS) => {
+        apiMock.me.mockRejectedValue(new ApiError(401, 'unauthorized'));
+        await act(async () => ws.drop(1006));
+        await act(async () => vi.advanceTimersByTimeAsync(1000));
+        await act(async () => FakeWS.last.drop(1006));
+      },
+    ],
+    [
+      'logout',
+      async () => {
+        await act(async () => void (await session.logout()));
+      },
+    ],
+    [
+      '/api/me answers 401 to a refresh',
+      async () => {
+        apiMock.me.mockRejectedValue(new ApiError(401, 'unauthorized'));
+        await act(async () => session.refreshMe());
+      },
+    ],
+  ])('%s: the account is wiped before the signed-out screen, and nothing reopens it', async (_name, end) => {
+    const local = await enterAccount(me('A'));
+    await saveRoomSnapshot(local.db!, 'r1', roomWith([msg(1)], 1));
+    const ws = await mount(local, me('A'));
+    local.drafts.set('r1', 'ร่างค้าง');
+    await end(ws);
+    await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalledTimes(1));
+    expect(local.db!.closed).toBe(true);
+    expect(localStorage.getItem('nc.current')).toBeNull();
+    // The signed-out screen replaces the tree: its unmount flushes are no-ops.
+    await act(async () => root.render(null));
+    await vi.advanceTimersByTimeAsync(2000);
+    await vi.waitFor(async () => expect(await dbNames()).toEqual([]));
+  });
+});
+
+describe('boot', () => {
+  it('401 from /api/me wipes the signed-in account; a network error boots offline from the cached Me', async () => {
+    const a = await enterAccount(me('A'));
+    await saveRoomSnapshot(a.db!, 'r1', roomWith([msg(1), msg(2)], 2));
+    a.close();
+
+    // Offline (or a server error): signed in from the cache.
+    const offline = await bootAccount(() => Promise.reject(new TypeError('Failed to fetch')));
+    expect(offline.state).toBe('in');
+    if (offline.state !== 'in') return;
+    expect(offline.offline).toBe(true);
+    expect(offline.me.id).toBe('A');
+    expect(offline.local.hydrated.states.r1!.cursor).toBe(2);
+    offline.local.close();
+    const failed = await bootAccount(() => Promise.reject(new ApiError(503)));
+    expect(failed.state === 'in' && failed.offline).toBe(true);
+    if (failed.state === 'in') failed.local.close();
+
+    // 401: nobody is signed in, so nothing may stay.
+    expect(await bootAccount(() => Promise.reject(new ApiError(401, 'unauthorized')))).toEqual({ state: 'out' });
+    expect(localStorage.getItem('nc.current')).toBeNull();
+    await vi.waitFor(async () => expect(await dbNames()).toEqual([]));
+
+    // No cached Me: "เชื่อมต่อไม่ได้" as before.
+    expect(await bootAccount(() => Promise.reject(new TypeError('Failed to fetch')))).toEqual({ state: 'error' });
+  });
+
+  it('signed in: the other accounts go, the cache is hydrated and Me is kept for offline', async () => {
+    (await openAccountDb('A')).close();
+    const seed = await enterAccount(me('B'));
+    await saveRoomSnapshot(seed.db!, 'r1', roomWith([msg(1)], 1));
+    seed.close();
+    const boot = await bootAccount(async () => me('B', { profileName: 'Bee' }));
+    expect(boot.state === 'in' && !boot.offline).toBe(true);
+    if (boot.state !== 'in') return;
+    expect(Object.keys(boot.local.hydrated.states)).toEqual(['r1']);
+    expect(localStorage.getItem('nc.current')).toBe('B');
+    await vi.waitFor(async () => expect((await loadMe(boot.local.db!))!.profileName).toBe('Bee'));
+    await vi.waitFor(async () => expect(await dbNames()).toEqual(['nullchat:B']));
+    boot.local.close();
+  });
+
+  it('booted offline: the first socket open refreshes Me and its cache; another account answering signs this one out', async () => {
+    const a = await enterAccount(me('A'));
+    a.close();
+    const boot = await bootAccount(() => Promise.reject(new TypeError('Failed to fetch')));
+    if (boot.state !== 'in') throw new Error('expected an offline boot');
+    apiMock.me.mockResolvedValue({ user: me('A', { profileName: 'A two' }) });
+    const ws = await mount(boot.local, boot.me, { offline: true });
+    expect(apiMock.me).not.toHaveBeenCalled();
+    await act(async () => ws.open());
+    await vi.waitFor(() => expect(session.me.profileName).toBe('A two'));
+    await vi.waitFor(async () => expect((await loadMe(boot.local.db!))!.profileName).toBe('A two'));
+
+    // Another account's cookie (signed in elsewhere meanwhile): this one is over here.
+    apiMock.me.mockResolvedValue({ user: me('B') });
+    await act(async () => session.refreshMe());
+    expect(onSignedOut).toHaveBeenCalledTimes(1);
+    expect(boot.local.db!.closed).toBe(true);
+  });
+
+  it('without IndexedDB, or with its open blocked, the app signs in and runs without the cache', async () => {
+    // A tab that holds the DB and never lets go blocks a delete, and an open queued behind it.
+    const holder = await new Promise<IDBDatabase>((resolve) => {
+      const req = indexedDB.open('nullchat:A', 1);
+      req.onsuccess = () => resolve(req.result);
+    });
+    void wipeAccount('A');
+    const opening = bootAccount(async () => me('A'));
+    await vi.advanceTimersByTimeAsync(5000);
+    const blocked = await opening;
+    expect(blocked.state === 'in' && blocked.local.db === null).toBe(true);
+    if (blocked.state !== 'in') return;
+    blocked.local.drafts.set('r1', 'ยังใช้ได้');
+    expect(blocked.local.drafts.get('r1')).toBe('ยังใช้ได้');
+    holder.close();
+
+    vi.stubGlobal('indexedDB', undefined);
+    const none = await bootAccount(async () => me('A'));
+    expect(none.state === 'in' && none.local.db === null).toBe(true);
+    if (none.state === 'in') expect(none.local.hydrated).toEqual({ states: {}, rooms: null });
+    expect(await bootAccount(() => Promise.reject(new TypeError('Failed to fetch')))).toEqual({ state: 'error' });
+  });
+});

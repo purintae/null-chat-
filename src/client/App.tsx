@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Me } from '@/shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { AppShell } from './AppShell';
 import { parseAddPath } from './copy';
 import { clearCreated, initialAddUsername, loadCreated, saveCreated, signedInView, signedOutView, type CreatedFlag } from './lib/onboarding';
 import { currentPlatform, installSkipped, skipInstall } from './lib/platform';
 import { clearSignin } from './lib/signin';
 import { safeStorage } from './lib/storage';
+import { bootAccount, enterAccount, type LocalAccount } from './local/account';
+import { LocalContext } from './local/context';
 import { useNav } from './nav/NavProvider';
 import type { Route } from './nav/routes';
 import { AddLanding } from './screens/AddLanding';
@@ -21,7 +23,8 @@ import { AuthFrame, AuthScreen } from './ui/AuthScreen';
 import { Button } from './ui/Button';
 import { AppToaster, toast } from './ui/toast';
 
-type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me } | { state: 'error' };
+/** Signed in: Me, the account's cache on this device, and whether it started offline from that cache. */
+type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me; local: LocalAccount; offline: boolean } | { state: 'error' };
 
 const CHATS: Route = { name: 'tab', tab: 'chats' };
 const session = () => safeStorage('session');
@@ -30,7 +33,8 @@ const session = () => safeStorage('session');
  * Who is here, and the screen for it. Signed out: the way in (signedOutView). Signed in: the shell,
  * or right after signing up the "ได้ username" screen and the password page it opens (signedInView).
  * Signing in, going in after signing up and signing out each start the navigator over (`reset`), so
- * back never returns to a screen of the other side.
+ * back never returns to a screen of the other side. Each account has its own cache on this device
+ * (local/): read before the signed-in tree mounts, and wiped when it signs out (spec 7.1, 7.3).
  */
 export function App() {
   const nav = useNav();
@@ -53,27 +57,25 @@ export function App() {
     [addUsername, signedUpHere],
   );
 
+  // Start: signed in (the cache read first), signed out (every account's data wiped), or offline from
+  // the cached Me of the account signed in here (local/account bootAccount).
   useEffect(() => {
     let cancelled = false;
-    api
-      .me()
-      .then(({ user }) => {
-        if (cancelled) return;
-        // Signed in (a sign-in that finished as the page reloaded included): no request to wait on.
-        clearSignin(session());
-        setAuth({ state: 'in', me: user });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        const out = err instanceof ApiError && err.status === 401;
-        if (out && loadCreated(session())) {
-          // The new account's session is gone (signed out elsewhere, or site data cleared).
-          clearCreated(session());
-          setCreated(null);
-          setSignedUpHere(false);
-        }
-        setAuth(out ? { state: 'out' } : { state: 'error' });
-      });
+    void bootAccount(async () => (await api.me()).user).then((boot) => {
+      if (cancelled) {
+        if (boot.state === 'in') boot.local.close();
+        return;
+      }
+      // Signed in (a sign-in that finished as the page reloaded included): no request to wait on.
+      if (boot.state === 'in' && !boot.offline) clearSignin(session());
+      if (boot.state === 'out' && loadCreated(session())) {
+        // The new account's session is gone (signed out elsewhere, or site data cleared).
+        clearCreated(session());
+        setCreated(null);
+        setSignedUpHere(false);
+      }
+      setAuth(boot);
+    });
     return () => {
       cancelled = true;
     };
@@ -90,10 +92,15 @@ export function App() {
       setCreated(flag);
       setSignedUpHere(true);
       setSignedUpNow(true);
-      setAuth({ state: 'in', me });
-      // Created first, on the app's start (a stale signed-in URL such as /more/password would
-      // otherwise open over it); its password page then stacks on that.
-      reset(home());
+      // Loading while the account's cache opens (any other account's data goes first): the way-in
+      // screen is gone, so nothing on it can be sent twice.
+      setAuth({ state: 'loading' });
+      void enterAccount(me).then((local) => {
+        setAuth({ state: 'in', me, local, offline: false });
+        // Created first, on the app's start (a stale signed-in URL such as /more/password would
+        // otherwise open over it); its password page then stacks on that.
+        reset(home());
+      });
     },
     [addUsername, reset, home],
   );
@@ -105,11 +112,15 @@ export function App() {
   const signedIn = useCallback(
     (me: Me) => {
       clearSignin(session());
-      setAuth({ state: 'in', me });
-      reset(home());
+      setAuth({ state: 'loading' });
+      void enterAccount(me).then((local) => {
+        setAuth({ state: 'in', me, local, offline: false });
+        reset(home());
+      });
     },
     [reset, home],
   );
+  // The session has already wiped the account's data (SessionProvider): only the screens change here.
   const signedOut = useCallback(() => {
     clearCreated(session());
     setCreated(null);
@@ -159,18 +170,20 @@ export function App() {
   if (auth.state === 'in') {
     const view = signedInView(created !== null, nav.route);
     return (
-      <SessionProvider me={auth.me} pendingAdd={pendingAdd} clearPendingAdd={clearPendingAdd} onSignedOut={signedOut}>
-        {view === 'shell' ? (
-          <AppShell />
-        ) : (
-          <>
-            <AuthFrame key="in" screenKey={view} focusFirst={signedUpNow}>
-              {view === 'password' ? <Password /> : <Created onSetPassword={() => nav.push({ name: 'more', page: 'password' })} onEnter={enter} />}
-            </AuthFrame>
-            <AppToaster />
-          </>
-        )}
-      </SessionProvider>
+      <LocalContext.Provider value={auth.local}>
+        <SessionProvider key={auth.local.userId} me={auth.me} offline={auth.offline} pendingAdd={pendingAdd} clearPendingAdd={clearPendingAdd} onSignedOut={signedOut}>
+          {view === 'shell' ? (
+            <AppShell />
+          ) : (
+            <>
+              <AuthFrame key="in" screenKey={view} focusFirst={signedUpNow}>
+                {view === 'password' ? <Password /> : <Created onSetPassword={() => nav.push({ name: 'more', page: 'password' })} onEnter={enter} />}
+              </AuthFrame>
+              <AppToaster />
+            </>
+          )}
+        </SessionProvider>
+      </LocalContext.Provider>
     );
   }
 

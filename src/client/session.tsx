@@ -2,6 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { CLOSE_SESSION_REVOKED, type ServerMsg } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
 import { api, ApiError } from './api';
+import { signOutLocal } from './local/account';
+import { useLocal } from './local/context';
+import { saveMe } from './local/persist';
 import { disablePush, resyncPush, setBadge } from './push/push';
 import { ChatSocket, socketUrl, type SocketStatus } from './socket';
 
@@ -21,7 +24,7 @@ export interface Session {
   /** A directly opened `/add/:username` link, until it is sent or cancelled. */
   pendingAdd: PendingAdd | null;
   clearPendingAdd(): void;
-  /** Re-read `/api/me` (after a profile or password change). */
+  /** Re-read `/api/me` (after a profile or password change); a 401 signs out here. */
   refreshMe(): Promise<void>;
   /** Signs out on success or 401; otherwise keeps the session, sets `logoutFailed` and resolves false. */
   logout(): Promise<boolean>;
@@ -50,16 +53,36 @@ export function useSession(): Session {
 
 interface Props {
   me: Me;
+  /** Started from the cached Me (the network was down): the first socket open asks `/api/me` again. */
+  offline?: boolean;
   pendingAdd: PendingAdd | null;
   clearPendingAdd(): void;
-  /** Called after logout or when the server revokes this session (close 4001). */
+  /**
+   * Called after logout, when the server revokes this session (close 4001) or `/api/me` answers 401; the
+   * account's data on this device is already being wiped (spec 7.1).
+   */
   onSignedOut(): void;
   children: ReactNode;
 }
 
 /** Owns the one ChatSocket for the signed-in session. */
-export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, onSignedOut, children }: Props) {
+export function SessionProvider({ me: initialMe, offline = false, pendingAdd, clearPendingAdd, onSignedOut, children }: Props) {
   const [me, setMe] = useState(initialMe);
+  const local = useLocal();
+  const localRef = useRef(local);
+  localRef.current = local;
+  /** Booted from the cache: Me is asked again once the socket opens. */
+  const askOnOpen = useRef(offline);
+  const askMeRef = useRef<() => void>(() => {});
+  /**
+   * Signed out here or from elsewhere: the account's data leaves the device before the signed-out
+   * screen shows (the handle closes and pending writes stop first; the delete itself is not waited for).
+   */
+  const ended = useRef(false);
+  const wipeHere = useCallback(() => {
+    const l = localRef.current;
+    if (l) void signOutLocal(l);
+  }, []);
   const listeners = useRef(new Set<(m: ServerMsg) => void>());
   const failListeners = useRef(new Set<(id: string) => void>());
   const cursorSource = useRef<() => Record<string, number>>(() => ({}));
@@ -82,10 +105,17 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
           onOpenFailures: () => checkSessionRef.current(),
           onStatus: (s, info) => {
             setStatus(s);
-            if (s === 'open') setConnectionFailed(false);
+            if (s === 'open') {
+              setConnectionFailed(false);
+              if (askOnOpen.current) askMeRef.current();
+            }
             if (s === 'closed' && info?.permanent) {
-              if (info.code === CLOSE_SESSION_REVOKED) signedOutRef.current();
-              else setConnectionFailed(true);
+              if (info.code === CLOSE_SESSION_REVOKED) {
+                if (ended.current) return;
+                ended.current = true;
+                wipeHere();
+                signedOutRef.current();
+              } else setConnectionFailed(true);
             }
           },
         },
@@ -127,26 +157,55 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
     socket.connect();
   }, [socket]);
 
-  const refreshMe = useCallback(async () => {
-    const { user } = await api.me();
-    setMe(user);
-  }, []);
-
   const signOutHere = useCallback(() => {
+    // Once: a late answer (another /api/me, a close) after the session ended changes nothing.
+    if (ended.current) return;
+    ended.current = true;
     socket.close();
+    wipeHere();
     clearPendingAddRef.current();
     signedOutRef.current();
-  }, [socket]);
+  }, [socket, wipeHere]);
 
-  // The socket keeps failing before it opens: a revoked or disabled session is
-  // refused at upgrade, which the browser only reports as 1006. Ask over HTTP.
+  /** A fresh Me from `/api/me`. Another account's (signed in elsewhere on this device meanwhile) ends this one here. */
+  const tookMe = useCallback(
+    (user: Me) => {
+      askOnOpen.current = false;
+      if (user.id !== initialMe.id) {
+        signOutHere();
+        return;
+      }
+      setMe(user);
+      const db = localRef.current?.db;
+      if (db) void saveMe(db, user);
+    },
+    [initialMe.id, signOutHere],
+  );
+
+  const refreshMe = useCallback(async () => {
+    let user: Me;
+    try {
+      ({ user } = await api.me());
+    } catch (err) {
+      // The session is gone: signed out here (no "could not reload" toast over the way in).
+      if (err instanceof ApiError && err.status === 401) {
+        signOutHere();
+        return;
+      }
+      throw err;
+    }
+    tookMe(user);
+  }, [signOutHere, tookMe]);
+
+  // The socket keeps failing before it opens: a revoked or disabled session is refused at upgrade, which
+  // the browser only reports as 1006. Ask over HTTP; also on the first open after an offline start.
   const checking = useRef(false);
-  checkSessionRef.current = () => {
+  askMeRef.current = () => {
     if (checking.current) return;
     checking.current = true;
     api
       .me()
-      .then(({ user }) => setMe(user))
+      .then(({ user }) => tookMe(user))
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) signOutHere();
         // anything else (offline, server error): keep retrying the socket
@@ -155,6 +214,7 @@ export function SessionProvider({ me: initialMe, pendingAdd, clearPendingAdd, on
         checking.current = false;
       });
   };
+  checkSessionRef.current = () => askMeRef.current();
 
   const logout = useCallback(async (): Promise<boolean> => {
     setLogoutFailed(false);

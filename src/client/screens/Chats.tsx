@@ -3,10 +3,11 @@ import { useMemo, useState } from 'react';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
-import { chatRowLabel, previewText, roomPreview } from '../lib/roomPreview';
+import { chatRowLabel, DRAFT_LABEL, draftPreview, previewText, roomPreview } from '../lib/roomPreview';
 import { dismissPushPrompt, pushPromptDismissed, shouldOfferPush } from '../lib/onboarding';
 import { shareMyLink } from '../lib/share';
 import { safeStorage } from '../lib/storage';
+import { useDrafts } from '../local/drafts';
 import { enablePush } from '../push/push';
 import { ENABLE_FAILED, usePushState } from '../push/usePushState';
 import { useNav } from '../nav/NavProvider';
@@ -25,6 +26,7 @@ export function Chats() {
   const nav = useNav();
   const { me } = useSession();
   const { rooms, roomsError, refreshRooms, states, isOnline } = useRooms();
+  const drafts = useDrafts();
   const [query, setQuery] = useState('');
 
   const rows = useMemo(
@@ -89,6 +91,7 @@ export function Chats() {
               avatarId={room.peer?.avatarId ?? null}
               online={room.peer ? isOnline(room.peer) : false}
               preview={previewText(lastMessage, me.id)}
+              draft={draftPreview(drafts[room.id])}
               time={lastMessage ? listTime(lastMessage.createdAt, now) : ''}
               unread={unread}
               muted={room.notify === 'none'}
@@ -164,20 +167,23 @@ function PushPrompt({ active }: { active: boolean }) {
 
 /**
  * One chat (Figma "Chat Row"): avatar 56 with the online dot, bold name (+ BellOff when muted),
- * two lines of the last message, time over the unread count. The whole row is one button whose
- * label says it all, since a label replaces what is inside.
+ * two lines of the last message, time over the unread count. A draft takes the last message's place
+ * (Figma P12): "แบบร่าง:" bold in ink, then the draft in the line's own style; the time and the count
+ * stay. The whole row is one button whose label says it all, since a label replaces what is inside.
  */
 function ChatRow(row: {
   name: string;
   avatarId: string | null;
   online: boolean;
   preview: string;
+  /** The room's draft on one line, or null. */
+  draft: string | null;
   time: string;
   unread: number;
   muted: boolean;
   onOpen(): void;
 }) {
-  const { name, avatarId, online, preview, time, unread, muted, onOpen } = row;
+  const { name, avatarId, online, preview, draft, time, unread, muted, onOpen } = row;
   return (
     <button
       type="button"
@@ -191,7 +197,15 @@ function ChatRow(row: {
           <span className="truncate text-body font-bold text-ink">{name}</span>
           {muted && <BellOff aria-hidden className="size-[14px] shrink-0 text-sub" />}
         </span>
-        <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">{preview}</span>
+        <span className="line-clamp-2 text-secondary leading-[1.35] text-sub">
+          {draft === null ? (
+            preview
+          ) : (
+            <>
+              <span className="font-bold text-ink">{DRAFT_LABEL}</span> {draft}
+            </>
+          )}
+        </span>
       </span>
       <span className="flex shrink-0 flex-col items-end gap-[8px]">
         <span className="text-caption text-sub">{time}</span>

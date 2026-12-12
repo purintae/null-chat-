@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 're
 import type { OutboxStatus } from '../files/outbox';
 import { albumAspect, albumLayout, bubbleBox, fileTypeLabel, formatBytes, formatDuration, isMedia, MEDIA_MAX_W, progressText, type ViewAttachment } from '../lib/media';
 import { currentPlatform } from '../lib/platform';
+import { useThumbSrc } from '../local/thumbs';
 import { isInlineMime } from '@/shared/files';
 import { fetchAsFile } from '../lib/saveMedia';
 import { FOCUS_RING } from '../ui/Button';
@@ -57,9 +58,13 @@ function useLoad(url: string | null) {
   };
 }
 
-/** One picture or video in its box: the blurred placeholder, the thumb fading in over it (not under reduced motion). */
-function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; tabStop: boolean; openable: boolean; onOpen(): void; more?: number }) {
-  const load = useLoad(a.thumbUrl);
+/**
+ * One picture or video in its box: the blurred placeholder, the thumb fading in over it (not under reduced motion).
+ * The thumb is the one kept on this device when there is one (spec 7.3), else the network's, kept once it loads.
+ */
+function MediaTile({ a, roomId, tabStop, openable, onOpen, more }: { a: ViewAttachment; roomId: string; tabStop: boolean; openable: boolean; onOpen(): void; more?: number }) {
+  const thumb = useThumbSrc(a.id, roomId, a.thumbUrl);
+  const load = useLoad(thumb.src);
   const video = a.kind === 'video';
   const gone = load.state === 'gone';
   const failed = load.state === 'error';
@@ -75,15 +80,20 @@ function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; 
       className={`group/tile relative block size-full cursor-pointer overflow-hidden disabled:cursor-default ${video && !a.thumbUrl ? 'bg-media-bg' : 'bg-chip'} ${TILE_FOCUS}`}
     >
       {a.placeholder && <img aria-hidden alt="" src={a.placeholder} draggable={false} className="absolute inset-0 size-full scale-110 object-cover blur-[10px]" />}
-      {a.thumbUrl && !gone && (
+      {thumb.src && !gone && (
         <img
           key={load.attempt}
           alt=""
-          src={a.thumbUrl}
+          src={thumb.src}
           draggable={false}
           decoding="async"
-          onLoad={load.onLoad}
-          onError={load.onError}
+          onLoad={() => {
+            load.onLoad();
+            thumb.onLoad();
+          }}
+          onError={() => {
+            if (!thumb.onError()) load.onError();
+          }}
           className={`absolute inset-0 size-full object-cover transition-opacity duration-200 ease-out motion-reduce:transition-none ${load.state === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
@@ -209,6 +219,7 @@ export function UploadLine({ upload, onRetry, onRemove }: { upload: OutboxStatus
 // ---- the media block: one picture or video, or an album ----
 
 function MediaBlock(p: {
+  roomId: string;
   messageId: string;
   media: ViewAttachment[];
   tabStop: boolean;
@@ -235,7 +246,7 @@ function MediaBlock(p: {
     return (
       // The final box is held from the first paint (width and ratio), so nothing moves when the picture arrives.
       <div className="relative max-w-full" style={{ width: box.w, aspectRatio: `${box.w} / ${box.h}` }}>
-        <MediaTile a={a} tabStop={p.tabStop} openable={a.id !== null && !uploading} onOpen={open(a)} />
+        <MediaTile a={a} roomId={p.roomId} tabStop={p.tabStop} openable={a.id !== null && !uploading} onOpen={open(a)} />
         {overlay}
       </div>
     );
@@ -249,7 +260,7 @@ function MediaBlock(p: {
       <div className="absolute inset-0 grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${layout.cols}, 1fr)`, gridTemplateRows: `repeat(${layout.rows}, 1fr)` }}>
         {shown.map((a, i) => (
           <div key={a.key} className="relative min-h-0 min-w-0" style={{ gridRow: `span ${layout.spans[i]}` }}>
-            <MediaTile a={a} tabStop={p.tabStop} openable={a.id !== null && !uploading} onOpen={open(a)} {...(i === shown.length - 1 && rest > 0 ? { more: rest } : {})} />
+            <MediaTile a={a} roomId={p.roomId} tabStop={p.tabStop} openable={a.id !== null && !uploading} onOpen={open(a)} {...(i === shown.length - 1 && rest > 0 ? { more: rest } : {})} />
           </div>
         ))}
       </div>
@@ -430,6 +441,8 @@ function FileRow({ a, mine, tabStop, upload, onCancel, onOpen }: { a: ViewAttach
  * are the bubble's. `overlayTime` is the time laid over the media when the message has nothing else.
  */
 export function AttachmentBody(p: {
+  /** The message's room: a thumb kept on the device is kept with its room. */
+  roomId: string;
   messageId: string;
   mine: boolean;
   files: ViewAttachment[];
@@ -444,7 +457,7 @@ export function AttachmentBody(p: {
   return (
     <>
       {media.length > 0 && (
-        <MediaBlock messageId={p.messageId} media={media} tabStop={p.tabStop} overlayTime={p.overlayTime} upload={p.upload} onOpenMedia={p.onOpenMedia} onCancel={p.onCancel} />
+        <MediaBlock roomId={p.roomId} messageId={p.messageId} media={media} tabStop={p.tabStop} overlayTime={p.overlayTime} upload={p.upload} onOpenMedia={p.onOpenMedia} onCancel={p.onCancel} />
       )}
       {rest.map((f) => (
         <FileRow key={f.key} a={f} mine={p.mine} tabStop={p.tabStop} upload={p.upload} onCancel={p.onCancel} onOpen={() => f.id && p.onOpenMedia(p.messageId, f.id)} />
