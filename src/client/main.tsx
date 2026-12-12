@@ -21,7 +21,8 @@ createRoot(document.getElementById('root')!).render(
 // Booted: once it has run a while, a stale chunk after a later deploy may reload the page again.
 settleBoot(safeStorage('session'));
 
-// The service worker (push only), in the built app; scope the whole site. A failure only costs push.
+// The service worker (push and the offline app shell), in the built app; scope the whole site. A
+// failure only costs push and opening offline.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const register = () =>
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err) => console.warn('service worker not registered', err));
