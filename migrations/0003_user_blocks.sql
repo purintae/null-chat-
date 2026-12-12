@@ -18,4 +18,5 @@ CREATE INDEX idx_user_blocks_blocked ON user_blocks(blocked_id);
 INSERT INTO user_blocks (blocker_id, blocked_id, created_at)
 SELECT blocked_by, CASE WHEN user_a = blocked_by THEN user_b ELSE user_a END, updated_at
   FROM relationships
- WHERE status = 'blocked' AND blocked_by IS NOT NULL;
+ -- blocked_by must be one of the pair: anything else would point the block at a stranger.
+ WHERE status = 'blocked' AND blocked_by IN (user_a, user_b);

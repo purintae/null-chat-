@@ -325,6 +325,11 @@ describe('friends hardening', () => {
     expect((await lists(b)).blocked.map((p) => p.userId)).toEqual([a.user.id]);
     expect((await request(b, a)).status).toBe(202);
     expect((await env.DB.prepare('SELECT * FROM relationships').all()).results).toEqual(before.results);
+    // Bob lifts his own block: Alice's still stands, untouched.
+    expect((await del(`/api/friends/${a.user.id}/block`, b.cookie)).status).toBe(200);
+    expect((await env.DB.prepare('SELECT * FROM relationships').all()).results).toEqual(before.results);
+    expect((await lists(a)).blocked.map((p) => p.userId)).toEqual([b.user.id]);
+    expect((await lists(b)).blocked).toEqual([]);
   });
 
   it('a failing ChatRoom call during unfriend leaves the friendship intact; retry succeeds', async () => {

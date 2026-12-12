@@ -50,6 +50,10 @@ describe('per-user blocks', () => {
       env.DB.prepare(
         "INSERT INTO relationships (user_a, user_b, status, blocked_by, created_at, updated_at) VALUES (?, ?, 'blocked', NULL, 5, 7)",
       ).bind(p, q),
+      // A blocker who is not even in the pair is not a block of either: not copied.
+      env.DB.prepare(
+        "INSERT INTO relationships (user_a, user_b, status, blocked_by, created_at, updated_at) VALUES ('u1', 'u2', 'blocked', 'u3', 5, 7)",
+      ),
     ]);
     expect(await blockedIds(a)).toEqual([]);
 

@@ -199,8 +199,8 @@ export class UserHub extends DurableObject<Env> {
   /**
    * Adds the requests D1 still holds as pending, in one call. A requester is skipped when any
    * `friend.request` row for them (resolved or not) is at least as new as the relationship —
-   * that covers an accept or block that landed between the caller's D1 read and now — and when
-   * the log is full and the request is older than everything kept. Broadcasts only if a row stayed.
+   * that covers an accept or block that landed between the caller's D1 read and now. An
+   * open request is never pruned, so a full log does not keep an old one out. Broadcasts only if a row was added.
    */
   async activityBackfill(reqs: { requesterId: string; createdAt: number }[]): Promise<number> {
     const sql = this.ctx.storage.sql;
@@ -215,10 +215,6 @@ export class UserHub extends DurableObject<Env> {
         )
         .toArray();
       if (seen.length > 0) continue;
-      const { n, oldest } = sql
-        .exec<{ n: number; oldest: number | null }>('SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM activity')
-        .one();
-      if (n >= ACTIVITY_KEEP && oldest !== null && r.createdAt < oldest) continue;
       const id = this.insertActivity({
         kind: 'friend.request',
         actorUserId: r.requesterId,

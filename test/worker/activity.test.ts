@@ -353,7 +353,7 @@ describe('activity log', () => {
     expect(all[199]!.refId).toBe('s5');
   });
 
-  it('an old pending request beyond the 200 kept rows adds nothing and never broadcasts', async () => {
+  it('an old pending request is added even when the log is full, once, with one broadcast', async () => {
     const a = await signup('Alice');
     const b = await signup('Bob');
     for (let i = 0; i < 200; i++) {
@@ -368,14 +368,15 @@ describe('activity log', () => {
       .bind(x, y, a.user.id, old, old)
       .run();
     const sock = await openSocket(b.cookie);
-    for (let i = 0; i < 3; i++) {
-      const page = await activity(b, '?limit=50');
-      expect(page.items.some((it) => it.kind === 'friend.request')).toBe(false);
-    }
-    // Nothing was broadcast: the next frame is the one this explicit ping produces.
+    await activity(b, '?limit=50');
+    await nextOf(sock, 'activity.changed');
+    for (let i = 0; i < 3; i++) await activity(b, '?limit=50');
+    // Only the first load added it: the next frame is the one this explicit ping produces.
     await hub(b).activityMarkSeen(1);
     expect((await sock.next()).t).toBe('activity.seen');
-    expect((await hub(b).activityPage(null, 1000)).rows).toHaveLength(200);
+    const rows = (await hub(b).activityPage(null, 1000)).rows;
+    expect(rows).toHaveLength(201);
+    expect(rows.filter((r) => r.kind === 'friend.request' && r.actorUserId === a.user.id)).toHaveLength(1);
   });
 
   it('backfill does not re-add a request that was already resolved', async () => {
