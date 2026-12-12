@@ -37,6 +37,7 @@ export function CropScreen({
   const [box, setBox] = useState<Size>({ w: 0, h: 0 });
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // the guard: two presses in one tick cannot both pass
 
   const d = circleDiameter(box);
   const ready = d > 0 && natural.w > 0 && natural.h > 0;
@@ -72,8 +73,6 @@ export function CropScreen({
     };
   }, [host]);
 
-  const busyRef = useRef(false);
-  busyRef.current = busy;
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   useEffect(() => {
@@ -100,8 +99,10 @@ export function CropScreen({
       e.preventDefault();
       if (dRef.current <= 0) return;
       const step = e.ctrlKey ? PINCH_WHEEL_STEP : WHEEL_STEP;
-      const factor = Math.exp(-e.deltaY * step);
       const r = el.getBoundingClientRect();
+      // Firefox's wheel reports lines (and some pages): a line is about 16 px, a page the area's height.
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1);
+      const factor = Math.exp(-delta * step);
       const at = { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) };
       setView(zoomAbout(curRef.current, factor, at, natural, dRef.current));
     };
@@ -120,7 +121,7 @@ export function CropScreen({
   const middle = (a: Point, b: Point) => fromMiddle((a.x + b.x) / 2, (a.y + b.y) / 2);
 
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!ready) return;
+    if (!ready || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const two = pointers.current.size === 2 ? pair() : null;
@@ -153,11 +154,13 @@ export function CropScreen({
   };
 
   const confirm = async () => {
-    if (!ready || busy) return;
+    if (!ready || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await onConfirm(sourceSquare(curRef.current, natural, d));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };

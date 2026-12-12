@@ -72,6 +72,29 @@ export function Profile() {
     return () => URL.revokeObjectURL(pickedUrl);
   }, [pickedUrl]);
   // The button that opened the crop screen takes focus back when it closes.
+  const pickSeq = useRef(0);
+  const photoRow = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef(false);
+  // A decode still running when the page goes is discarded (see onPick).
+  useEffect(
+    () => () => {
+      pickSeq.current++;
+    },
+    [],
+  );
+  // After a photo is added or removed the pressed button may be gone: focus the first photo button now there,
+  // once it has rendered, unless the user has moved focus meanwhile.
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    focusAfter.current = false;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      const row = photoRow.current;
+      if (active && active !== document.body && !row?.contains(active)) return;
+      row?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [avatarId]);
   const wasOpen = useRef(false);
   useEffect(() => {
     if (picked) wasOpen.current = true;
@@ -113,7 +136,13 @@ export function Profile() {
     const file = event.target.files?.[0];
     event.target.value = ''; // so the same file can be picked again
     if (!file) return;
+    const seq = ++pickSeq.current;
     const next = await openPicked(file);
+    // A newer pick, or the page gone, while this one decoded: drop it.
+    if (seq !== pickSeq.current) {
+      if (next) URL.revokeObjectURL(next.url);
+      return;
+    }
     if (!next) {
       toast('เปิดรูปนี้ไม่ได้');
       return;
@@ -135,6 +164,8 @@ export function Profile() {
       toast(apiErrorText(err, avatarErrorText));
       return;
     }
+    opener.current = null; // focus goes to the first photo button instead (below)
+    focusAfter.current = true;
     setPicked(null);
     setSavedAvatar({ id });
     toast('เปลี่ยนรูปโปรไฟล์แล้ว');
@@ -148,6 +179,7 @@ export function Profile() {
       toast(apiErrorText(err, avatarErrorText));
       return;
     }
+    focusAfter.current = true;
     setSavedAvatar({ id: null });
     toast('ลบรูปโปรไฟล์แล้ว');
     await readBackAvatar();
@@ -188,7 +220,7 @@ export function Profile() {
         <div aria-hidden>
           <Avatar name={current} avatarId={avatarId} size={96} />
         </div>
-        <div className="flex gap-[8px]">
+        <div ref={photoRow} className="flex gap-[8px]">
           <Button kind="secondary" size="sm" icon={Camera} label={avatarId ? 'เปลี่ยนรูป' : 'เพิ่มรูป'} onClick={openPicker} />
           {avatarId && <Button kind="secondary" size="sm" icon={Trash2} label="ลบรูป" onClick={removePhoto} className="text-danger!" />}
         </div>

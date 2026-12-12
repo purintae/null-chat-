@@ -6,11 +6,14 @@ let meState: { profileName: string; avatarId: string | null };
 const refreshMe = vi.fn(async () => undefined);
 const deleteAvatar = vi.fn(async () => undefined);
 const toast = vi.fn();
+const setAvatar = vi.fn(async (_b: Blob) => ({ avatarId: 'new1' }));
+const squareCrop = vi.fn(async (..._a: unknown[]) => new Blob(['jpeg'], { type: 'image/jpeg' }) as Blob | null);
+vi.mock('@/client/files/resize', () => ({ squareCrop: (...a: unknown[]) => squareCrop(...a) }));
 vi.mock('@/client/nav/NavProvider', () => ({ useNav: () => ({ back: vi.fn() }) }));
 vi.mock('@/client/session', () => ({ useSession: () => ({ me: meState, refreshMe }) }));
 vi.mock('@/client/api', () => ({
   ApiError: class ApiError extends Error {},
-  api: { deleteAvatar: () => deleteAvatar(), setAvatar: vi.fn(), updateProfile: vi.fn() },
+  api: { deleteAvatar: () => deleteAvatar(), setAvatar: (b: Blob) => setAvatar(b), updateProfile: vi.fn() },
 }));
 vi.mock('@/client/components/MyLink', () => ({ MyLink: () => null }));
 vi.mock('@/client/ui/toast', () => ({ toast: (...a: unknown[]) => toast(...a) }));
@@ -33,6 +36,8 @@ beforeEach(() => {
   refreshMe.mockClear();
   deleteAvatar.mockClear();
   toast.mockClear();
+  setAvatar.mockClear();
+  squareCrop.mockClear();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -89,6 +94,95 @@ describe('Profile photo buttons', () => {
   });
 });
 
+/** Picks a file through the hidden input; `decodes` says whether the stand-in Image loads it. */
+async function pick(decodes: boolean) {
+  class FakeImage {
+    naturalWidth = 2000;
+    naturalHeight = 1000;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_: string) {
+      queueMicrotask(() => (decodes ? this.onload?.() : this.onerror?.()));
+    }
+  }
+  vi.stubGlobal('Image', FakeImage);
+  URL.createObjectURL = () => 'blob:pick';
+  URL.revokeObjectURL = () => undefined;
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', { value: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })], configurable: true });
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+const dlg = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const press = (label: string) =>
+  act(async () => {
+    Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.textContent?.trim() === label)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+
+describe('Profile photo flow', () => {
+  beforeEach(() => {
+    // happy-dom has no layout: give the crop area a size, or the circle (and "ใช้รูปนี้") stays off.
+    const rect = { width: 393, height: 524, left: 0, top: 0, right: 393, bottom: 524, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('an undecodable pick toasts and opens no overlay', async () => {
+    await act(async () => root.render(<Profile />));
+    await pick(false);
+    expect(toast).toHaveBeenCalledWith('เปิดรูปนี้ไม่ได้');
+    expect(dlg()).toBeNull();
+  });
+
+  it('an upload failure keeps the overlay open and toasts the error', async () => {
+    setAvatar.mockRejectedValueOnce(new Error('x'));
+    await act(async () => root.render(<Profile />));
+    await pick(true);
+    expect(dlg()).not.toBeNull();
+    await press('ใช้รูปนี้');
+    expect(toast).toHaveBeenCalledWith('เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง');
+    expect(dlg()).not.toBeNull();
+  });
+
+  it('success closes the overlay, toasts, and moves focus to "เปลี่ยนรูป"', async () => {
+    refreshMe.mockImplementationOnce(async () => void (meState.avatarId = 'new1'));
+    await act(async () => root.render(<Profile />));
+    await pick(true);
+    await press('ใช้รูปนี้');
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(dlg()).toBeNull();
+    expect(toast).toHaveBeenCalledWith('เปลี่ยนรูปโปรไฟล์แล้ว');
+    expect(document.activeElement?.textContent?.trim()).toContain('เปลี่ยนรูป');
+  });
+
+  it('a failed read-back still shows the new photo, with "ลองใหม่"', async () => {
+    refreshMe.mockRejectedValueOnce(new Error('x'));
+    await act(async () => root.render(<Profile />));
+    await pick(true);
+    await press('ใช้รูปนี้');
+    expect(labels().some((l) => l?.includes('เปลี่ยนรูป'))).toBe(true);
+    const call = toast.mock.calls.find((c) => c[0] === 'บันทึกแล้ว แต่ยังโหลดรูปใหม่ไม่ได้');
+    expect(call?.[1]).toMatchObject({ action: { label: 'ลองใหม่' } });
+  });
+
+  it('after a delete focus goes to "เพิ่มรูป"', async () => {
+    meState.avatarId = 'av1';
+    await act(async () => root.render(<Profile />));
+    button('ลบรูป').focus();
+    await act(async () => button('ลบรูป').click());
+    meState.avatarId = null;
+    await act(async () => root.render(<Profile />));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(document.activeElement?.textContent).toContain('เพิ่มรูป');
+  });
+});
+
 describe('CropScreen', () => {
   const show = (props: Partial<Parameters<typeof CropScreen>[0]> = {}) =>
     act(async () =>
@@ -116,6 +210,16 @@ describe('CropScreen', () => {
     await show({ onCancel });
     await act(async () => void dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('an untouched "ใช้รูปนี้" crops the centre square', async () => {
+    const onConfirm = vi.fn(async () => undefined);
+    const rect = { width: 393, height: 524, left: 0, top: 0, right: 393, bottom: 524, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect);
+    await show({ onConfirm });
+    await act(async () => void dialog()!.querySelectorAll('button')[1]!.click());
+    expect(onConfirm).toHaveBeenCalledWith({ x: 500, y: 0, size: 1000 });
+    vi.restoreAllMocks();
   });
 
   it('has exactly two buttons: ยกเลิก and ใช้รูปนี้', async () => {
