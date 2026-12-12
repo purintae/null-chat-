@@ -43,10 +43,18 @@ const mount = async (o: Over = {}) => {
   await act(async () => root.render(<Composer {...props(o)} />));
   return host.querySelector('textarea') as HTMLTextAreaElement;
 };
-const touchEnd = (el: HTMLElement) => {
-  const e = new Event('touchend', { bubbles: true, cancelable: true });
+const touch = (type: string, el: HTMLElement, x: number, y: number, count = 1) => {
+  const e = new Event(type, { bubbles: true, cancelable: true });
+  const pt = { clientX: x, clientY: y };
+  const list = Array.from({ length: type === 'touchend' ? 0 : count }, () => pt);
+  Object.defineProperty(e, 'touches', { value: list });
+  Object.defineProperty(e, 'changedTouches', { value: [pt] });
   el.dispatchEvent(e);
   return e;
+};
+const touchEnd = (el: HTMLElement, from: [number, number] = [10, 10], to: [number, number] = from, count = 1) => {
+  touch('touchstart', el, from[0], from[1], count);
+  return touch('touchend', el, to[0], to[1]);
 };
 
 it('a tap on the unfocused field focuses it without scrolling the page', async () => {
@@ -86,4 +94,28 @@ it('editing focuses the field without scrolling', async () => {
   focus.mockClear();
   await act(async () => root.render(<Composer {...props({ editing: { id: 'm1', text: 'old' } })} />));
   expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+});
+
+it('a swipe that ends on the field does not focus it', async () => {
+  const area = await mount();
+  focus.mockClear();
+  const e = touchEnd(area, [10, 10], [10, 40]);
+  expect(e.defaultPrevented).toBe(false);
+  expect(focus).not.toHaveBeenCalled();
+});
+
+it('a tap with a little finger wobble still focuses', async () => {
+  const area = await mount();
+  focus.mockClear();
+  const e = touchEnd(area, [10, 10], [13, 14]);
+  expect(e.defaultPrevented).toBe(true);
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+});
+
+it('a two-finger touch does not focus', async () => {
+  const area = await mount();
+  focus.mockClear();
+  const e = touchEnd(area, [10, 10], [10, 10], 2);
+  expect(e.defaultPrevented).toBe(false);
+  expect(focus).not.toHaveBeenCalled();
 });

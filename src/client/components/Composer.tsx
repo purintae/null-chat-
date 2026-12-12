@@ -27,6 +27,9 @@ interface Props {
   onTyping(): void;
 }
 
+/** A touch that moves farther than this (px) between down and up is a drag, not a tap. */
+const TAP_SLOP = 10;
+
 /** Enter sends only where there is a mouse or trackpad (spec 7.2); asked at each key, as a laptop can gain a touch screen. */
 function finePointer(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
@@ -78,13 +81,27 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
   useEffect(() => {
     const el = area.current;
     if (!el) return;
-    const onTouchEnd = (e: Event) => {
+    // Where the finger came down (null: more than one finger). A drag or a pinch is not a tap: natively it never focuses.
+    let start: { x: number; y: number } | null = null;
+    const onTouchStart = (e: TouchEvent) => {
+      const t = e.touches[0];
+      start = e.touches.length === 1 && t ? { x: t.clientX, y: t.clientY } : null;
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      const from = start;
+      start = null;
+      const t = e.changedTouches[0];
+      if (!from || !t || Math.hypot(t.clientX - from.x, t.clientY - from.y) > TAP_SLOP) return;
       if (el.disabled || document.activeElement === el) return;
       e.preventDefault();
       el.focus({ preventScroll: true });
     };
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchend', onTouchEnd, { passive: false });
-    return () => el.removeEventListener('touchend', onTouchEnd);
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
   }, []);
 
   // Grow with the text, up to five lines; then it scrolls inside.
