@@ -1,5 +1,5 @@
 import { Bell, BellOff, MessageCircle, Plus, RefreshCw, Share, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
@@ -7,7 +7,8 @@ import { chatRowLabel, previewText, roomPreview } from '../lib/roomPreview';
 import { dismissPushPrompt, pushPromptDismissed, shouldOfferPush } from '../lib/onboarding';
 import { shareMyLink } from '../lib/share';
 import { safeStorage } from '../lib/storage';
-import { enablePush, isPushOn, pushSupport } from '../push/push';
+import { enablePush } from '../push/push';
+import { ENABLE_FAILED, usePushState } from '../push/usePushState';
 import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
 import { useSession } from '../session';
@@ -105,7 +106,7 @@ export function Chats() {
       // still shows it (spec 12), and the bar's scroll edge covers it.
       bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice} />}
     >
-      <PushPrompt />
+      <PushPrompt active={nav.tab === 'chats' && nav.depth === 0} />
       {rows.length > 0 && (
         <div className="px-[16px] py-[8px]">
           <SearchField value={query} onChange={setQuery} label="ค้นหาแชท" />
@@ -119,29 +120,22 @@ export function Chats() {
 /**
  * The enable-notifications strip (Figma P9), over the search field: only where push can be turned on,
  * is off, and was not waved away. "เปิด" asks for permission straight from the tap. Allowed or
- * refused, the strip goes (the state is read again); a failure keeps it, with a toast. "✕" is
+ * refused, the strip goes (the state is read again, as it is whenever the tab comes back to the front); a failure keeps it, with a toast. "✕" is
  * remembered on this device.
  */
-function PushPrompt() {
-  const [offer, setOffer] = useState(false);
+function PushPrompt({ active }: { active: boolean }) {
+  const { support, on, refresh } = usePushState(active);
   const [dismissed, setDismissed] = useState(() => pushPromptDismissed(safeStorage('local')));
-
-  async function reread() {
-    setOffer(shouldOfferPush({ support: pushSupport(), on: await isPushOn(), dismissed: pushPromptDismissed(safeStorage('local')) }));
-  }
-  useEffect(() => {
-    void reread();
-  }, []);
 
   function turnOn() {
     // enablePush asks for permission first thing: nothing may be awaited before it.
     void enablePush().then((r) => {
-      if (r === 'failed') toast('เปิดการแจ้งเตือนไม่สำเร็จ ลองอีกครั้ง');
-      return reread();
+      if (r === 'failed') toast(ENABLE_FAILED);
+      return refresh();
     });
   }
 
-  if (!offer || dismissed) return null;
+  if (!shouldOfferPush({ support, on, dismissed })) return null;
   return (
     <div className="px-[16px] pt-[8px]">
       <div role="status" className="flex items-center gap-[12px] rounded-[16px] bg-surface py-[12px] pr-[8px] pl-[16px] text-secondary text-ink">

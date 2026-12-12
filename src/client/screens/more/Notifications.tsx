@@ -1,8 +1,8 @@
 import { Bell, BellOff, SquarePlus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api';
 import { apiErrorText } from '../../copy';
-import { disablePush, enablePush, isPushOn, pushSupport, type PushSupport } from '../../push/push';
+import { disablePush, enablePush } from '../../push/push';
+import { ENABLE_FAILED, usePushState } from '../../push/usePushState';
 import { useNav } from '../../nav/NavProvider';
 import { Banner } from '../../ui/Banner';
 import { Button } from '../../ui/Button';
@@ -15,38 +15,17 @@ import { NavBar } from '../../ui/TopBar';
 
 const NOTE = 'ตั้งแยกกันในแต่ละเครื่อง · ปิดแจ้งเตือนรายห้องได้ที่หน้าของเพื่อน';
 const UNSUPPORTED = 'เบราว์เซอร์นี้ยังไม่รองรับการแจ้งเตือน';
-const ENABLE_FAILED = 'เปิดการแจ้งเตือนไม่สำเร็จ ลองอีกครั้ง';
 
 /**
  * "เพิ่มเติม › การแจ้งเตือน", `/more/notifications` (Figma P9.2 to P9.5): one switch for this device,
  * and a test button while it is on. A device that cannot take pushes says why above the (flat)
  * switch: blocked in the device's settings, or iPhone Safari outside the home-screen app (which
  * opens the install guide). What shows is always re-read from the browser, never assumed: after each
- * change, and when the page comes back to the front (the person may have fixed the setting).
+ * change, and when the page comes back to the front (the person may have fixed the setting; usePushState).
  */
 export function Notifications() {
   const nav = useNav();
-  const [support, setSupport] = useState<PushSupport>(pushSupport);
-  const [on, setOn] = useState(false);
-  const latest = useRef(0);
-
-  const refresh = useCallback(async () => {
-    const call = ++latest.current;
-    const s = pushSupport();
-    const v = s === 'ok' ? await isPushOn() : false;
-    if (call !== latest.current) return;
-    setSupport(s);
-    setOn(v);
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-    const again = () => {
-      if (document.visibilityState === 'visible') void refresh();
-    };
-    document.addEventListener('visibilitychange', again);
-    return () => document.removeEventListener('visibilitychange', again);
-  }, [refresh]);
+  const { support, on, refresh } = usePushState();
 
   function change(turnOn: boolean) {
     // enablePush asks for permission first thing: nothing may run (or be awaited) before it.
@@ -55,7 +34,7 @@ export function Notifications() {
           if (r === 'failed') toast(ENABLE_FAILED);
         })
       : disablePush();
-    void done.then(refresh);
+    void done.finally(refresh);
   }
 
   async function sendTest() {
