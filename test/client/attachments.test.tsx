@@ -261,13 +261,45 @@ it('iOS app: closing the sheet does nothing more', async () => {
   expect(window.open).not.toHaveBeenCalled();
 });
 
-it('iOS app: when files cannot be shared the link opens beside the app', async () => {
+it('iOS app: when files cannot be shared it says so and opens nothing', async () => {
   const share = vi.fn();
   const { a } = await iosFile(share, false);
-  expect(a.getAttribute('target')).toBe('_blank');
   await tap(a);
   expect(share).not.toHaveBeenCalled();
-  expect(window.open).toHaveBeenCalledWith('/api/files/a', '_blank', 'noopener');
+  expect(toastMock).toHaveBeenCalledWith('เครื่องนี้เปิดไฟล์นี้ไม่ได้', expect.anything());
+  expect(window.open).not.toHaveBeenCalled();
+});
+
+it('iOS app: a failed fetch shows an error toast and opens nothing', async () => {
+  const share = vi.fn();
+  const { fetchMock, a } = await iosFile(share);
+  fetchMock.mockImplementation(async () => new Response('', { status: 500 }));
+  await tap(a);
+  expect(toastMock).toHaveBeenCalledWith('เปิดไฟล์ไม่ได้ ลองอีกครั้ง', expect.anything());
+  expect(window.open).not.toHaveBeenCalled();
+  expect(share).not.toHaveBeenCalled();
+});
+
+it('iOS app: leaving during a pending fetch aborts it and neither shares nor toasts', async () => {
+  const share = vi.fn(async () => undefined);
+  const { fetchMock, a } = await iosFile(share);
+  let release!: (r: Response) => void;
+  let signal: AbortSignal | undefined;
+  fetchMock.mockImplementation(((_u: string, init?: RequestInit) => { signal = init?.signal ?? undefined; return new Promise<Response>((r) => (release = r)); }) as never);
+  await act(async () => a.click());
+  await act(async () => root.render(<div />));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => { release(new Response('x')); await new Promise((r) => setTimeout(r, 0)); });
+  expect(share).not.toHaveBeenCalled();
+  expect(toastMock).not.toHaveBeenCalled();
+});
+
+it('iOS app: the kept file is shared inside the second tap itself', async () => {
+  const share = vi.fn().mockRejectedValueOnce(err('NotAllowedError')).mockResolvedValue(undefined);
+  const { a } = await iosFile(share);
+  await tap(a);
+  act(() => a.click());
+  expect(share).toHaveBeenCalledTimes(2);
 });
 
 it('iOS app: the row is busy while fetching and a second tap does nothing', async () => {
@@ -290,7 +322,13 @@ it('elsewhere a tap on a file row fetches nothing', async () => {
   await show([view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]);
   f.mockClear();
   const a = host.querySelector('a') as HTMLAnchorElement;
-  a.addEventListener('click', (e) => e.preventDefault());
+  let prevented: boolean | null = null;
+  const seen = (e: Event) => {
+    prevented = e.defaultPrevented;
+    e.preventDefault(); // only after reading: keep jsdom from navigating
+  };
+  document.addEventListener('click', seen, { once: true });
   await act(async () => a.click());
+  expect(prevented).toBe(false);
   expect(f).not.toHaveBeenCalled();
 });

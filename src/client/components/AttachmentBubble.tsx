@@ -296,7 +296,14 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
   const [busy, setBusy] = useState(false);
   // The fetched file, kept while the room is open when iOS refused the share (the tap had lapsed): the next tap shares it at once.
   const kept = useRef<File | null>(null);
-  useEffect(() => () => void (kept.current = null), []);
+  const abort = useRef(new AbortController());
+  useEffect(() => {
+    const ctl = abort.current;
+    return () => {
+      ctl.abort();
+      kept.current = null;
+    };
+  }, []);
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
   const Icon = gone ? FileX : iconFor(a);
   const uploading = upload !== undefined && upload.kind !== 'failed';
@@ -355,18 +362,20 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
     const open = home ? { target: '_blank', rel: 'noopener' } : { download: a.name ?? '' };
     const url = a.fullUrl;
     // The iOS home-screen app keeps its cookies apart from the sheet a link opens, so a link there is a blank 401:
-    // fetch the file inside the app and hand it to the share sheet. Anything that cannot do that opens the link as before.
-    const fallback = () => void window.open(url, '_blank', 'noopener');
+    // fetch the file inside the app and hand it to the share sheet. There is no link fallback; a failure says so.
+    const alive = () => !abort.current.signal.aborted;
+    const cannot = () => toast('เครื่องนี้เปิดไฟล์นี้ไม่ได้', { id: `file-cannot:${a.id}` });
     const share = (file: File) => {
       navigator.share({ files: [file] }).then(
         () => undefined,
         (err: unknown) => {
+          if (!alive()) return;
           const name = err instanceof Error ? err.name : '';
           if (name === 'AbortError') return;
           if (name === 'NotAllowedError') {
             kept.current = file;
             toast('ไฟล์พร้อมแล้ว แตะอีกครั้งเพื่อเปิด', { id: `file-ready:${a.id}` });
-          } else fallback();
+          } else cannot();
         },
       );
     };
@@ -381,16 +390,17 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
         return;
       }
       setBusy(true);
-      fetchAsFile({ id: a.id ?? a.key, name: a.name, mime: a.mime }).then(
+      fetchAsFile({ id: a.id ?? a.key, name: a.name, mime: a.mime }, abort.current.signal).then(
         (f) => {
+          if (!alive()) return;
           setBusy(false);
           if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [f] }) === true) share(f);
-          else fallback();
+          else cannot();
         },
         () => {
+          if (!alive()) return;
           setBusy(false);
-          toast('ทำไม่สำเร็จ ลองอีกครั้ง', { id: `file-failed:${a.id}` });
-          fallback();
+          toast('เปิดไฟล์ไม่ได้ ลองอีกครั้ง', { id: `file-failed:${a.id}` });
         },
       );
     };
