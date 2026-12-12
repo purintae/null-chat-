@@ -20,6 +20,7 @@ import { More } from './screens/More';
 import { Admin } from './screens/more/Admin';
 import { Blocked } from './screens/more/Blocked';
 import { Devices } from './screens/more/Devices';
+import { Notifications } from './screens/more/Notifications';
 import { Password } from './screens/more/Password';
 import { Profile } from './screens/more/Profile';
 import { Room } from './screens/Room';
@@ -139,6 +140,7 @@ const MORE_PAGE: Record<MorePage, () => ReactNode> = {
   devices: () => <Devices />,
   blocked: () => <Blocked />,
   admin: () => <Admin />,
+  notifications: () => <Notifications />,
 };
 
 /** The page on top of the stack. Signed-out routes (/add/, /signin) have none here: the shell leaves them. */

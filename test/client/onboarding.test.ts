@@ -5,7 +5,11 @@ import {
   initialAddUsername,
   installSteps,
   loadCreated,
+  PUSH_PROMPT_DISMISSED_KEY,
+  pushPromptDismissed,
+  dismissPushPrompt,
   saveCreated,
+  shouldOfferPush,
   signedInView,
   signedOutView,
   type CreatedFlag,
@@ -193,5 +197,34 @@ describe('installSteps (D1)', () => {
     expect(installSteps(false, 'existing')[2]!.text).toBe('เปิด Null[Chat] จากหน้าจอโฮม แล้วกด "มีบัญชีอยู่แล้ว"');
     expect(installSteps(false, 'signedIn')[2]!.text).toBe('เปิด Null[Chat] จากหน้าจอโฮม กด "มีบัญชีอยู่แล้ว" แล้วกดอนุญาตจากที่นี่');
     expect(installSteps(false, 'signedIn').slice(0, 2)).toEqual(installSteps(false, 'new').slice(0, 2));
+  });
+});
+
+describe('the enable-notifications banner', () => {
+  it('is offered only where push can be turned on, is off, and was not dismissed', () => {
+    expect(shouldOfferPush({ support: 'ok', on: false, dismissed: false })).toBe(true);
+    expect(shouldOfferPush({ support: 'ok', on: false, dismissed: true })).toBe(false);
+    expect(shouldOfferPush({ support: 'ok', on: true, dismissed: false })).toBe(false);
+    for (const support of ['needs-install', 'unsupported', 'denied'] as const)
+      expect(shouldOfferPush({ support, on: false, dismissed: false })).toBe(false);
+  });
+
+  it('remembers the dismissal in storage, and reads a refusing storage as not dismissed', () => {
+    const mem = new Map<string, string>();
+    const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    expect(pushPromptDismissed(storage)).toBe(false);
+    dismissPushPrompt(storage);
+    expect(mem.get(PUSH_PROMPT_DISMISSED_KEY)).toBe('1');
+    expect(pushPromptDismissed(storage)).toBe(true);
+    const bad = {
+      getItem: () => {
+        throw new Error('no');
+      },
+      setItem: () => {
+        throw new Error('no');
+      },
+    };
+    expect(pushPromptDismissed(bad)).toBe(false);
+    expect(() => dismissPushPrompt(bad)).not.toThrow();
   });
 });

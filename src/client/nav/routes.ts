@@ -1,6 +1,6 @@
 /** Every screen the navigator can show, and its URL (spec 5.2). Pure: no DOM access. */
 export type Tab = 'friends' | 'chats' | 'activity' | 'more';
-export type MorePage = 'profile' | 'password' | 'devices' | 'blocked' | 'admin';
+export type MorePage = 'profile' | 'password' | 'devices' | 'blocked' | 'admin' | 'notifications';
 export type Route =
   | { name: 'tab'; tab: Tab }
   | { name: 'room'; roomId: string }
@@ -16,7 +16,7 @@ export type Route =
 
 export const TAB_PATH: Record<Tab, string> = { friends: '/friends', chats: '/', activity: '/activity', more: '/more' };
 
-const MORE_PAGES: Record<MorePage, true> = { profile: true, password: true, devices: true, blocked: true, admin: true };
+const MORE_PAGES: Record<MorePage, true> = { profile: true, password: true, devices: true, blocked: true, admin: true, notifications: true };
 const isMorePage = (p: string): p is MorePage => Object.hasOwn(MORE_PAGES, p);
 
 /** URL path → route. Unknown or malformed paths (bad percent-encoding included) open the chats tab. */

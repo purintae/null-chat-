@@ -1,4 +1,4 @@
-import { ChevronRight, Copy, KeyRound, LogOut, ShieldBan, Smartphone, SquarePlus, Wrench } from 'lucide-react';
+import { Bell, ChevronRight, Copy, KeyRound, LogOut, ShieldBan, Smartphone, SquarePlus, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SessionInfo } from '../api';
 import { copyText } from '../lib/clipboard';
@@ -115,14 +115,16 @@ export function More() {
         </li>
       </ListGroup>
 
-      {/* Notifications join this group in plan 2; until then it holds only the install guide. */}
-      {!standalone && (
-        <ListGroup title="แอป" className="pt-[16px]">
+      <ListGroup title="แอป" className="pt-[16px]">
+        <li>
+          <ListRow leading={<Bell aria-hidden />} title="การแจ้งเตือน" trailing={<Value />} onClick={() => open('notifications')} />
+        </li>
+        {!standalone && (
           <li>
             <ListRow leading={<SquarePlus aria-hidden />} title="ติดตั้งบนหน้าจอโฮม" trailing={<Value />} onClick={() => nav.push({ name: 'install' })} />
           </li>
-        </ListGroup>
-      )}
+        )}
+      </ListGroup>
 
       {me.isAdmin && (
         <ListGroup title="admin" className="pt-[16px]">

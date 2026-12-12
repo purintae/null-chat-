@@ -103,3 +103,29 @@ export function installSteps(inApp: boolean, reader: InstallReader): { icon: Ste
     { icon: 'phone', text: open[reader] },
   ];
 }
+
+/** "✕" on the chat tab's enable-notifications banner was pressed on this device. */
+export const PUSH_PROMPT_DISMISSED_KEY = 'nc.pushPromptDismissed';
+
+/** Storage that throws reads as not dismissed. */
+export function pushPromptDismissed(storage: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return storage.getItem(PUSH_PROMPT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Remembers the dismissal; where storage is refused it holds for this page only (the caller's state). */
+export function dismissPushPrompt(storage: Pick<Storage, 'setItem'>): void {
+  try {
+    storage.setItem(PUSH_PROMPT_DISMISSED_KEY, '1');
+  } catch {
+    /* private mode or full: the banner still goes */
+  }
+}
+
+/** The chat tab's banner: only where notifications can be turned on, are off, and were not waved away. */
+export function shouldOfferPush(p: { support: 'ok' | 'needs-install' | 'unsupported' | 'denied'; on: boolean; dismissed: boolean }): boolean {
+  return p.support === 'ok' && !p.on && !p.dismissed;
+}

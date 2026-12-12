@@ -48,13 +48,20 @@ export function Switch({ checked, onChange, label, disabled = false }: { checked
  * the icon, the words and the track inside a single `role="switch"` button. Its name is the words,
  * read once; the track is drawn for the eye only. Same box as ListRow.
  */
-export function SwitchRow({ icon, label, checked, onChange }: { icon: ReactNode; label: string; checked: boolean; onChange(v: boolean): void }) {
+export function SwitchRow({ icon, label, checked, onChange, disabled = false }: { icon: ReactNode; label: string; checked: boolean; onChange(v: boolean): void; disabled?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className={`${ROW_BOX} ${ROW_PRESSABLE} text-ink`}>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`${ROW_BOX} ${ROW_PRESSABLE} text-ink disabled:cursor-not-allowed disabled:text-sub disabled:hover:bg-transparent`}
+    >
       <span className={ROW_LEADING}>{icon}</span>
       <span className="min-w-0 flex-1 text-body">{label}</span>
-      <span aria-hidden className={track(checked)}>
-        <span className={knob(checked)} />
+      <span aria-hidden className={`${track(checked)} ${disabled ? 'border-chip! bg-chip!' : ''}`}>
+        <span className={knob(checked, disabled)} />
       </span>
     </button>
   );
