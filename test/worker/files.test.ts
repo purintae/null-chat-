@@ -219,6 +219,31 @@ describe('upload and send', () => {
   });
 });
 
+describe('attached before the fan-out (R35)', () => {
+  it('right after the ack the peer can read the file and the thumb at once', async () => {
+    const { a, b, roomId } = await pair();
+    const sa = await openSocket(a.cookie);
+    const id = await upload(a, roomId, PNG(50), {}, JPEG(20));
+    const { reply } = await sendMsg(sa, roomId, { attachmentIds: [id] });
+    expect(reply.t).toBe('ack');
+    expect((await getRaw(`/api/files/${id}`, b.cookie)).status).toBe(200);
+    expect((await getRaw(`/api/files/${id}/thumb`, b.cookie)).status).toBe(200);
+  });
+
+  it('a send the room rejects leaves the rows ready with no message_id', async () => {
+    const { a, roomId } = await pair();
+    const sa = await openSocket(a.cookie);
+    const id = await upload(a, roomId, PNG(50));
+    await env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId)).setCanSend(a.user.id, false);
+    const { reply } = await sendMsg(sa, roomId, { attachmentIds: [id] });
+    expect(reply).toMatchObject({ t: 'nack', reason: 'not_allowed' });
+    expect(await attRow(id)).toMatchObject({ status: 'ready', message_id: null });
+    // and once allowed again the same files can be sent
+    await env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId)).setCanSend(a.user.id, true);
+    expect((await sendMsg(sa, roomId, { attachmentIds: [id] })).reply.t).toBe('ack');
+  });
+});
+
 describe('push wording', () => {
   const att = (kind: Attachment['kind'], name: string | null = null): Attachment => ({
     id: crypto.randomUUID(), kind, mime: 'x/y', size: 1, name, width: null, height: null, durationMs: null, placeholder: null, hasThumb: false,

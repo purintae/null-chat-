@@ -18,7 +18,7 @@ import {
 } from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { Env } from '../env';
-import { markAttached, resolveAttachments } from '../files/service';
+import { markAttached, resolveAttachments, revertAttached as revertAttachedRows } from '../files/service';
 import { activityPush, messagePush, testPush, type PushPayload } from '../push/payload';
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
@@ -501,21 +501,24 @@ export class UserHub extends DurableObject<Env> {
       const input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] } = { id: msg.id, text: msg.text };
       if (typeof msg.replyToId === 'string') input.replyToId = msg.replyToId;
       const fileIds = msg.attachmentIds ?? [];
+      let attached = false;
       if (fileIds.length > 0) {
         // One D1 query checks them all; any failure is the same `invalid`.
         const files = await resolveAttachments(this.env, userId, msg.roomId, msg.id, fileIds);
         if (!files) throw new Error('invalid attachments');
         input.attachments = files;
+        // R35: attached BEFORE the room fans out, so a peer's first read already finds them servable.
+        await markAttached(this.env, userId, msg.id, fileIds);
+        attached = true;
       }
-      const r = await room.send(userId, input);
-      // Stored: the files now belong to the message. Done before the ack goes out; the room's fan-out may reach a peer a moment earlier.
-      if (r.ok && fileIds.length > 0) {
-        try {
-          await markAttached(this.env, userId, msg.id, fileIds);
-        } catch (err) {
-          console.error(JSON.stringify({ event: 'mark-attached-failed', error: String(err) }));
-        }
+      let r: Awaited<ReturnType<typeof room.send>>;
+      try {
+        r = await room.send(userId, input);
+      } catch (err) {
+        await this.revertAttached(msg.id, fileIds);
+        throw err;
       }
+      if (!r.ok && attached) await this.revertAttached(msg.id, fileIds);
       reply = r.ok
         ? { t: 'ack', id: msg.id, seq: r.seq, createdAt: r.createdAt }
         : { t: 'nack', id: msg.id, reason: r.reason };
@@ -526,6 +529,15 @@ export class UserHub extends DurableObject<Env> {
       ws.send(JSON.stringify(reply));
     } catch {
       // socket closed meanwhile
+    }
+  }
+
+  /** The room refused the send: this message's files go back to `ready`, free to be sent again. */
+  private async revertAttached(messageId: string, ids: string[]): Promise<void> {
+    try {
+      await revertAttachedRows(this.env, messageId, ids);
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'revert-attached-failed', error: String(err) }));
     }
   }
 

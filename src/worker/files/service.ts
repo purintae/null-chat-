@@ -324,7 +324,7 @@ export async function resolveAttachments(
   return out;
 }
 
-/** After the room stored the message: the files now belong to it. Safe to repeat. */
+/** Before the room stores the message: the files now belong to it (servable to the room). Safe to repeat. */
 export async function markAttached(env: Env, userId: string, messageId: string, ids: string[]): Promise<void> {
   await env.DB.prepare(
     `UPDATE attachments SET status = 'attached', message_id = ?1
@@ -332,6 +332,16 @@ export async function markAttached(env: Env, userId: string, messageId: string, 
         AND id IN (${ids.map(() => '?').join(',')})`,
   )
     .bind(messageId, userId, ...ids)
+    .run();
+}
+
+/** The room refused the message: only this message's rows go back to `ready`. */
+export async function revertAttached(env: Env, messageId: string, ids: string[]): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE attachments SET status = 'ready', message_id = NULL
+      WHERE message_id = ?1 AND status = 'attached' AND deleted_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`,
+  )
+    .bind(messageId, ...ids)
     .run();
 }
 
