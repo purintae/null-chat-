@@ -1,9 +1,11 @@
 import { CircleAlert, File as FileIcon, FileArchive, FileAudio, FileImage, FileText, FileVideo, FileX, ImageOff, Loader, Play, RefreshCw, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { OutboxStatus } from '../files/outbox';
 import { albumAspect, albumLayout, bubbleBox, fileTypeLabel, formatBytes, formatDuration, isMedia, MEDIA_MAX_W, progressText, type ViewAttachment } from '../lib/media';
 import { currentPlatform } from '../lib/platform';
+import { fetchAsFile } from '../lib/saveMedia';
 import { FOCUS_RING } from '../ui/Button';
+import { toast } from '../ui/toast';
 
 /** Opens a picture or video full screen (the viewer route, over the room). */
 export type OpenMedia = (messageId: string, attachmentId: string) => void;
@@ -291,6 +293,10 @@ function useGone(url: string | null): boolean {
 
 function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mine: boolean; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void }) {
   const gone = useGone(a.fullUrl);
+  const [busy, setBusy] = useState(false);
+  // The fetched file, kept while the room is open when iOS refused the share (the tap had lapsed): the next tap shares it at once.
+  const kept = useRef<File | null>(null);
+  useEffect(() => () => void (kept.current = null), []);
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
   const Icon = gone ? FileX : iconFor(a);
   const uploading = upload !== undefined && upload.kind !== 'failed';
@@ -323,7 +329,7 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
   ) : (
     <>
       <span aria-hidden className={circle}>
-        <Icon className="size-[20px]" />
+        {busy ? <Loader className="size-[20px] motion-safe:animate-spin" /> : <Icon className="size-[20px]" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         {gone ? (
@@ -345,9 +351,51 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
   // app a download navigates the app to a file page with no way back, so there it opens beside the app.
   if (a.fullUrl && !uploading && !gone) {
     const { ios, standalone } = currentPlatform();
-    const open = ios && standalone ? { target: '_blank', rel: 'noopener' } : { download: a.name ?? '' };
+    const home = ios && standalone;
+    const open = home ? { target: '_blank', rel: 'noopener' } : { download: a.name ?? '' };
+    const url = a.fullUrl;
+    // The iOS home-screen app keeps its cookies apart from the sheet a link opens, so a link there is a blank 401:
+    // fetch the file inside the app and hand it to the share sheet. Anything that cannot do that opens the link as before.
+    const fallback = () => void window.open(url, '_blank', 'noopener');
+    const share = (file: File) => {
+      navigator.share({ files: [file] }).then(
+        () => undefined,
+        (err: unknown) => {
+          const name = err instanceof Error ? err.name : '';
+          if (name === 'AbortError') return;
+          if (name === 'NotAllowedError') {
+            kept.current = file;
+            toast('ไฟล์พร้อมแล้ว แตะอีกครั้งเพื่อเปิด', { id: `file-ready:${a.id}` });
+          } else fallback();
+        },
+      );
+    };
+    const onTap = (e: MouseEvent) => {
+      if (!home) return;
+      e.preventDefault();
+      if (busy) return;
+      const file = kept.current;
+      if (file) {
+        kept.current = null;
+        share(file);
+        return;
+      }
+      setBusy(true);
+      fetchAsFile({ id: a.id ?? a.key, name: a.name, mime: a.mime }).then(
+        (f) => {
+          setBusy(false);
+          if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [f] }) === true) share(f);
+          else fallback();
+        },
+        () => {
+          setBusy(false);
+          toast('ทำไม่สำเร็จ ลองอีกครั้ง', { id: `file-failed:${a.id}` });
+          fallback();
+        },
+      );
+    };
     return (
-      <a href={a.fullUrl} {...open} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${ROW_FOCUS}`}>
+      <a href={a.fullUrl} {...open} onClick={onTap} aria-busy={busy || undefined} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${ROW_FOCUS}`}>
         {body}
       </a>
     );

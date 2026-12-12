@@ -207,3 +207,90 @@ it('a tile carries its attachment id, so the viewer can give focus back to it', 
   await show([view({ id: 'att9' })]);
   expect(host.querySelector('button')?.getAttribute('data-attachment-id')).toBe('att9');
 });
+
+// ---- iOS home-screen app: a file opens through the share sheet ----
+vi.mock('@/client/ui/toast', async (orig) => ({ ...(await orig<object>()), toast: vi.fn() }));
+import { toast as toastMock } from '@/client/ui/toast';
+
+async function iosFile(share: ReturnType<typeof vi.fn>, canShare = true) {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  Object.assign(navigator, { share, canShare: () => canShare });
+  const fetchMock = vi.fn(async () => new Response('pdf', { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  vi.mocked(toastMock).mockClear();
+  await show([view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]);
+  fetchMock.mockClear();
+  return { fetchMock, a: host.querySelector('a') as HTMLAnchorElement };
+}
+const tap = (a: HTMLElement) => act(async () => { a.click(); await new Promise((r) => setTimeout(r, 0)); });
+const err = (name: string) => Object.assign(new Error(name), { name });
+afterEach(() => {
+  vi.restoreAllMocks();
+  delete (navigator as { share?: unknown }).share;
+  delete (navigator as { canShare?: unknown }).canShare;
+});
+
+it('iOS app: a tap fetches once and shares a File named like the attachment', async () => {
+  const share = vi.fn(async () => undefined);
+  const { fetchMock, a } = await iosFile(share);
+  await tap(a);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  const files = (share.mock.calls[0] as unknown as [{ files: File[] }])[0].files;
+  expect(files[0]).toBeInstanceOf(File);
+  expect(files[0]!.name).toBe('CV.pdf');
+  expect(files[0]!.type).toBe('application/pdf');
+});
+
+it('iOS app: a refused share toasts, and the next tap shares the kept file without fetching', async () => {
+  const share = vi.fn().mockRejectedValueOnce(err('NotAllowedError')).mockResolvedValue(undefined);
+  const { fetchMock, a } = await iosFile(share);
+  await tap(a);
+  expect(toastMock).toHaveBeenCalledWith('ไฟล์พร้อมแล้ว แตะอีกครั้งเพื่อเปิด', expect.anything());
+  await tap(a);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(share).toHaveBeenCalledTimes(2);
+});
+
+it('iOS app: closing the sheet does nothing more', async () => {
+  const share = vi.fn(async () => { throw err('AbortError'); });
+  const { a } = await iosFile(share);
+  await tap(a);
+  expect(toastMock).not.toHaveBeenCalled();
+  expect(window.open).not.toHaveBeenCalled();
+});
+
+it('iOS app: when files cannot be shared the link opens beside the app', async () => {
+  const share = vi.fn();
+  const { a } = await iosFile(share, false);
+  expect(a.getAttribute('target')).toBe('_blank');
+  await tap(a);
+  expect(share).not.toHaveBeenCalled();
+  expect(window.open).toHaveBeenCalledWith('/api/files/a', '_blank', 'noopener');
+});
+
+it('iOS app: the row is busy while fetching and a second tap does nothing', async () => {
+  const share = vi.fn(async () => undefined);
+  const { fetchMock, a } = await iosFile(share);
+  let release!: (r: Response) => void;
+  fetchMock.mockImplementation(() => new Promise<Response>((r) => (release = r)));
+  await act(async () => a.click());
+  expect(a.getAttribute('aria-busy')).toBe('true');
+  await act(async () => a.click());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await act(async () => { release(new Response('x')); await new Promise((r) => setTimeout(r, 0)); });
+  expect(a.hasAttribute('aria-busy')).toBe(false);
+});
+
+it('elsewhere a tap on a file row fetches nothing', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  const f = vi.fn();
+  vi.stubGlobal('fetch', f);
+  await show([view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]);
+  f.mockClear();
+  const a = host.querySelector('a') as HTMLAnchorElement;
+  a.addEventListener('click', (e) => e.preventDefault());
+  await act(async () => a.click());
+  expect(f).not.toHaveBeenCalled();
+});
