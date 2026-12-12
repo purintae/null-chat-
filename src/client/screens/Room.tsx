@@ -49,7 +49,7 @@ export function Room({ roomId }: { roomId: string }) {
   const { rooms, roomsError, refreshRooms, states, meta, openRoom, loadOlder, ensureMessage, send, sendFiles, outboxStatus, cancelSend, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
     useRooms();
   const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
-  const bottomChrome = useBarChrome('bottom', 'opaque');
+  const bottomChrome = useBarChrome('bottom');
 
   const state = states[roomId];
   const roomMeta = meta[roomId];

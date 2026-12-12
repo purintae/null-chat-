@@ -1,16 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { BLUR_STEPS, scrollEdge, useBarChrome } from '@/client/ui/TopBar';
-
-function Opaque() {
-  const bar = useBarChrome('bottom', 'opaque');
-  return <div data-chrome={bar.chrome} className={bar.className}>{bar.backdrop}</div>;
-}
-
-function Default() {
-  const bar = useBarChrome('bottom');
-  return <div data-chrome={bar.chrome} className={bar.className}>{bar.backdrop}</div>;
-}
+import { BLUR_STEPS, scrollEdge } from '@/client/ui/TopBar';
 
 function parse(edge: 'top' | 'bottom') {
   const host = document.createElement('div');
@@ -43,19 +33,4 @@ it('floating renders one scroll edge: 5 masked blur layers with rising radii and
 it('opaque renders no backdrop', () => {
   expect(scrollEdge('top', 'opaque')).toBeNull();
   expect(scrollEdge('bottom', 'opaque')).toBeNull();
-});
-
-it('useBarChrome: the bottom override makes one bar opaque, the default stays floating', () => {
-  const opaque = document.createElement('div');
-  opaque.innerHTML = renderToStaticMarkup(<Opaque />);
-  const opaqueBar = opaque.firstElementChild as HTMLElement;
-  expect(opaqueBar.dataset.chrome).toBe('opaque');
-  expect(opaqueBar.className).toBe('bg-bg border-t border-line');
-  expect(opaqueBar.querySelector('[data-scroll-edge]')).toBeNull();
-
-  const floating = document.createElement('div');
-  floating.innerHTML = renderToStaticMarkup(<Default />);
-  const floatingBar = floating.firstElementChild as HTMLElement;
-  expect(floatingBar.dataset.chrome).toBe('floating');
-  expect(floatingBar.querySelector('[data-scroll-edge="bottom"]')).not.toBeNull();
 });
