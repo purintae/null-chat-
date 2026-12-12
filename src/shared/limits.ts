@@ -76,3 +76,12 @@ export const STORAGE_WARN_BYTES = 8_000_000_000;
 export const STORAGE_BLOCK_BYTES = 9_500_000_000;
 /** An upload that never became part of a message is deleted after this long. */
 export const ORPHAN_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Link preview (spec 7.6): the whole page fetch, redirects included, must finish within this. */
+export const PREVIEW_TIMEOUT_MS = 5_000;
+/** Redirects followed (each hop is checked again); one more is no preview. */
+export const PREVIEW_MAX_REDIRECTS = 3;
+/** The biggest preview picture copied into R2; a bigger one leaves the preview without a picture. */
+export const PREVIEW_IMAGE_MAX_BYTES = 1_000_000;
+/** Bytes of a page read for its tags. From the CPU spike: docs/superpowers/spikes/2026-12-link-preview-cpu.md */
+export const PREVIEW_MAX_HTML_BYTES = 131_072;

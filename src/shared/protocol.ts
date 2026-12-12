@@ -1,4 +1,4 @@
-import type { Attachment } from './files';
+import type { Attachment, LinkPreview } from './files';
 import type { Peer } from './types';
 
 export type Entity = {
@@ -24,7 +24,8 @@ export interface Message {
   forwardedFrom: string | null;
   threadId: string | null;
   flags: number;
-  linkPreview: null;
+  /** Arrives after the message, with a `message.preview` event; null until then, or when the link has none. */
+  linkPreview: LinkPreview | null;
   createdAt: number;
   editedAt: number | null;
   deletedAt: number | null;
@@ -34,6 +35,8 @@ export type RoomEvent =
   | { cursor: number; kind: 'message.created'; message: Message }
   | { cursor: number; kind: 'message.edited'; id: string; text: string; entities: Entity[]; editedAt: number }
   | { cursor: number; kind: 'message.deleted'; id: string; deletedAt: number }
+  /** The message's link preview changed (null: it has none any more). */
+  | { cursor: number; kind: 'message.preview'; id: string; preview: LinkPreview | null }
   | { cursor: number; kind: 'member.read'; userId: string; seq: number }
   | { cursor: number; kind: 'member.delivered'; userId: string; seq: number };
 

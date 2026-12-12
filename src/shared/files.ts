@@ -15,6 +15,18 @@ export interface Attachment {
   hasThumb: boolean;
 }
 
+/**
+ * What a message's first link says about itself (spec 7.6). `url` is that link. Any text may be null (a page
+ * that says nothing still gets a card, with the hostname). The picture is a copy in R2, served by `/api/files/:id`.
+ */
+export interface LinkPreview {
+  url: string;
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  image: { id: string; width: number | null; height: number | null } | null;
+}
+
 const ascii = (b: Uint8Array, at: number, s: string): boolean =>
   b.length >= at + s.length && Array.from(s).every((ch, i) => b[at + i] === ch.charCodeAt(0));
 

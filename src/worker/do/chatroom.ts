@@ -1,9 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { Attachment } from '../../shared/files';
+import type { Attachment, LinkPreview } from '../../shared/files';
 import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
 import type { Message, RoomEvent } from '../../shared/protocol';
 import type { Env } from '../env';
-import { deleteAttachments } from '../files/service';
+import { deleteAttachments, storePreviewImage } from '../files/service';
+import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
 import { ArmedRestore, storagePitr, type ArmResult, type Pitr } from './pitr';
 
 export type SendResult =
@@ -28,6 +29,23 @@ interface MessageRow extends Record<string, SqlStorageValue> {
   seq: number;
   sender_id: string;
   created_at: number;
+}
+
+interface PreviewRow extends Record<string, SqlStorageValue> {
+  sender_id: string;
+  text: string | null;
+  link_preview: string | null;
+  deleted_at: number | null;
+}
+
+/** A stored `link_preview` column; null when empty or unreadable. */
+function parsePreview(json: SqlStorageValue | undefined): LinkPreview | null {
+  if (typeof json !== 'string' || json === '') return null;
+  try {
+    return JSON.parse(json) as LinkPreview;
+  } catch {
+    return null;
+  }
 }
 
 export type EventsSinceResult = { reset: true } | { reset: false; events: RoomEvent[] };
@@ -67,6 +85,7 @@ interface FullMessageRow extends Record<string, SqlStorageValue> {
   forwarded_from: string | null;
   thread_id: string | null;
   flags: number | null;
+  link_preview: string | null;
   created_at: number;
   edited_at: number | null;
   deleted_at: number | null;
@@ -79,6 +98,10 @@ export class ChatRoom extends DurableObject<Env> {
   pitr: Pitr = storagePitr(this.ctx);
   /** The restore this session arms, if any. */
   private readonly restoreArm = new ArmedRestore<PitrArmed>();
+  /** Fetches link previews. Tests replace it: they never touch the network. */
+  previewFetch: typeof fetch = (input, init) => fetch(input, init);
+  /** Link previews still being built (`previewIdle` waits for them). */
+  private readonly previews = new Set<Promise<void>>();
 
   /** From arming a restore on: the restore will roll this session back, so it acks no more writes. */
   private get frozen(): boolean {
@@ -234,21 +257,31 @@ export class ChatRoom extends DurableObject<Env> {
     });
 
     const { created, ...result } = outcome;
-    if (created && created.kind === 'message.created') this.publish(created.message.roomId, created);
+    if (created && created.kind === 'message.created') {
+      this.publish(created.message.roomId, created);
+      const link = firstUrl(created.message.text ?? '');
+      if (link) this.startPreview(created.message.id, link);
+    }
     return result as SendResult;
   }
 
-  /** Edits the sender's own, still-visible message. */
+  /**
+   * Edits the sender's own, still-visible message. Its link preview follows the first link (spec 7.6): the
+   * same link keeps it; a different one fetches a new preview, which replaces the old when it arrives; a link
+   * edited out clears it in the same transaction as the edit.
+   */
   async edit(userId: string, id: string, text: string): Promise<EditResult> {
     if (this.frozen) return { ok: false, reason: 'invalid' };
     const sql = this.ctx.storage.sql;
-    const outcome = this.ctx.storage.transactionSync((): EditResult & { event?: RoomEvent; roomId?: string } => {
+    type Outcome = EditResult & { events?: RoomEvent[]; roomId?: string; refetch?: string; unusedImage?: string };
+    const outcome = this.ctx.storage.transactionSync((): Outcome => {
       const own = this.checkOwn(userId, id);
       if (!own.ok) return own;
       if (own.row.deleted_at !== null) return { ok: false, reason: 'not_found' };
       if (text.trim() === '') return { ok: false, reason: 'invalid' };
       if (text.length > MESSAGE_MAX) return { ok: false, reason: 'too_long' };
 
+      const before = sql.exec<PreviewRow>('SELECT sender_id, text, link_preview, deleted_at FROM messages WHERE id = ?', id).one();
       const editedAt = Date.now();
       sql.exec('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?', text, editedAt, id);
       const event: RoomEvent = {
@@ -260,10 +293,21 @@ export class ChatRoom extends DurableObject<Env> {
         editedAt,
       };
       this.appendEvent(event);
-      return { ok: true, event, roomId: own.roomId };
+      const done: Outcome = { ok: true, events: [event], roomId: own.roomId };
+      const link = firstUrl(text);
+      if (link === firstUrl(before.text ?? '')) return done;
+      if (link !== null) return { ...done, refetch: link };
+      const old = parsePreview(before.link_preview);
+      if (!old) return done;
+      sql.exec('UPDATE messages SET link_preview = NULL WHERE id = ?', id);
+      const cleared: RoomEvent = { cursor: this.nextCursor(), kind: 'message.preview', id, preview: null };
+      this.appendEvent(cleared);
+      return { ...done, events: [event, cleared], unusedImage: old.image?.id };
     });
-    const { event, roomId, ...result } = outcome;
-    if (event && roomId) this.publish(roomId, event);
+    const { events, roomId, refetch, unusedImage, ...result } = outcome;
+    if (events && roomId) for (const e of events) this.publish(roomId, e);
+    if (unusedImage) this.deleteFilesLater('edit', [unusedImage]);
+    if (refetch) this.startPreview(id, refetch);
     return result as EditResult;
   }
 
@@ -282,10 +326,13 @@ export class ChatRoom extends DurableObject<Env> {
       if (own.row.deleted_at !== null) return { ok: true };
 
       const deletedAt = Date.now();
-      const stored = sql.exec('SELECT attachment_ids FROM messages WHERE id = ?', id).toArray()[0]?.attachment_ids;
-      fileIds = typeof stored === 'string' ? (JSON.parse(stored) as string[]) : [];
+      const stored = sql.exec('SELECT attachment_ids, link_preview FROM messages WHERE id = ?', id).toArray()[0];
+      fileIds = typeof stored?.attachment_ids === 'string' ? (JSON.parse(stored.attachment_ids) as string[]) : [];
+      // The preview's picture goes with the message's own files.
+      const picture = parsePreview(stored?.link_preview)?.image?.id;
+      if (picture) fileIds.push(picture);
       sql.exec(
-        "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', attachments = '[]', deleted_at = ? WHERE id = ?",
+        "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', attachments = '[]', link_preview = NULL, deleted_at = ? WHERE id = ?",
         deletedAt,
         id,
       );
@@ -296,15 +343,14 @@ export class ChatRoom extends DurableObject<Env> {
     });
     const { event, roomId, ...result } = outcome;
     if (event && roomId) this.publish(roomId, event);
-    // The message is gone for good: free its files (rows, R2 objects and the storage they counted).
-    if (fileIds.length > 0) {
-      this.ctx.waitUntil(
-        deleteAttachments(this.env, fileIds).catch((err) =>
-          console.error(JSON.stringify({ event: 'unsend-files-failed', files: fileIds.length, error: String(err) })),
-        ),
-      );
-    }
+    // The message is gone for good: free its files.
+    this.deleteFilesLater('unsend', fileIds);
     return result as UnsendResult;
+  }
+
+  /** Resolves once no link preview is being built (tests wait on it). */
+  async previewIdle(): Promise<void> {
+    while (this.previews.size > 0) await Promise.allSettled([...this.previews]);
   }
 
   /** Whether this user is a member who may still send here (a closed room says no). */
@@ -621,7 +667,7 @@ export class ChatRoom extends DurableObject<Env> {
       forwardedFrom: r.forwarded_from,
       threadId: r.thread_id,
       flags: r.flags ?? 0,
-      linkPreview: null,
+      linkPreview: parsePreview(r.link_preview),
       createdAt: r.created_at,
       editedAt: r.edited_at,
       deletedAt: r.deleted_at,
@@ -648,24 +694,108 @@ export class ChatRoom extends DurableObject<Env> {
     return { ok: true, roomId, row };
   }
 
-  /** Removes the content of every stored created/edited event of a message. */
+  /** Removes the content of every stored created/edited/preview event of a message. */
   private scrubEvents(id: string, deletedAt: number): void {
     const sql = this.ctx.storage.sql;
     const rows = sql
-      .exec("SELECT cursor, payload FROM events WHERE kind IN ('message.created', 'message.edited') AND instr(payload, ?) > 0", id)
+      .exec(
+        "SELECT cursor, payload FROM events WHERE kind IN ('message.created', 'message.edited', 'message.preview') AND instr(payload, ?) > 0",
+        id,
+      )
       .toArray();
     for (const r of rows) {
       const ev = JSON.parse(r.payload as string) as RoomEvent;
       if (ev.kind === 'message.created' && ev.message.id === id) {
-        ev.message = { ...ev.message, text: null, entities: [], attachmentIds: [], attachments: [], deletedAt };
+        ev.message = { ...ev.message, text: null, entities: [], attachmentIds: [], attachments: [], linkPreview: null, deletedAt };
       } else if (ev.kind === 'message.edited' && ev.id === id) {
         ev.text = '';
         ev.entities = [];
+      } else if (ev.kind === 'message.preview' && ev.id === id) {
+        ev.preview = null;
       } else {
         continue;
       }
       sql.exec('UPDATE events SET payload = ? WHERE cursor = ?', JSON.stringify(ev), r.cursor as number);
     }
+  }
+
+  // ---- Link preview (spec 7.6; fetching and parsing live in ../preview/fetch.ts) ---------------------
+
+  /** Builds the preview of a message's first link after the reply, without holding anyone up. */
+  private startPreview(id: string, url: string): void {
+    const p: Promise<void> = this.buildPreview(id, url)
+      .catch((err) => console.error(JSON.stringify({ event: 'link-preview-failed', error: String(err).slice(0, 200) })))
+      .finally(() => this.previews.delete(p));
+    this.previews.add(p);
+    this.ctx.waitUntil(p);
+  }
+
+  /**
+   * Fetches the page, copies its picture into R2, then writes the result. The fetches run outside any
+   * transaction, so the message may be unsent or edited meanwhile: the result is written only if it is still
+   * wanted, and a picture that ends up unused (the dropped result's, or the replaced preview's) is deleted.
+   */
+  private async buildPreview(id: string, url: string): Promise<void> {
+    const page = await fetchLinkPreview(url, this.previewFetch);
+    let image: LinkPreview['image'] = null;
+    const target = page?.imageUrl ? this.previewTarget(id, url) : null;
+    if (page?.imageUrl && target) {
+      const pic = await fetchPreviewImage(page.imageUrl, this.previewFetch);
+      const width = page.imageWidth;
+      const height = page.imageHeight;
+      const imageId = pic && (await storePreviewImage(this.env, { roomId: target.roomId, uploaderId: target.senderId, messageId: id, ...pic, width, height }));
+      if (imageId) image = { id: imageId, width, height };
+    }
+    const preview: LinkPreview | null = page && { url: page.url, title: page.title, description: page.description, siteName: page.siteName, image };
+    let unused = image ? [image.id] : [];
+    try {
+      unused = this.writePreview(id, url, preview);
+    } finally {
+      if (unused.length > 0) await deleteAttachments(this.env, unused);
+    }
+  }
+
+  /**
+   * The message a preview of `url` is for, while that preview is still wanted: the message exists, is not
+   * unsent, its first link is still `url`, and no restore is armed. Null otherwise.
+   */
+  private previewTarget(id: string, url: string): { roomId: string; senderId: string; old: LinkPreview | null } | null {
+    if (this.frozen) return null;
+    const row = this.ctx.storage.sql
+      .exec<PreviewRow>('SELECT sender_id, text, link_preview, deleted_at FROM messages WHERE id = ?', id)
+      .toArray()[0];
+    if (!row || row.deleted_at !== null || firstUrl(row.text ?? '') !== url) return null;
+    return { roomId: this.roomId(), senderId: row.sender_id, old: parsePreview(row.link_preview) };
+  }
+
+  /**
+   * Stores a finished preview and its `message.preview` event in one transaction, if still wanted. A link with
+   * no preview that had none stays silent. Returns the picture ids nothing uses any more.
+   */
+  private writePreview(id: string, url: string, preview: LinkPreview | null): string[] {
+    const pictureOf = (p: LinkPreview | null): string[] => (p?.image ? [p.image.id] : []);
+    const out = this.ctx.storage.transactionSync((): { unused: string[]; event?: RoomEvent; roomId?: string } => {
+      const target = this.previewTarget(id, url);
+      if (!target) return { unused: pictureOf(preview) };
+      if (preview === null && target.old === null) return { unused: [] };
+      this.ctx.storage.sql.exec('UPDATE messages SET link_preview = ? WHERE id = ?', preview && JSON.stringify(preview), id);
+      const event: RoomEvent = { cursor: this.nextCursor(), kind: 'message.preview', id, preview };
+      this.appendEvent(event);
+      return { unused: pictureOf(target.old), event, roomId: target.roomId };
+    });
+    // Not one of the unread-counting kinds: each member gets a plain delivery, never a push.
+    if (out.event && out.roomId) this.publish(out.roomId, out.event);
+    return out.unused;
+  }
+
+  /** Frees files for good (rows, R2 objects and the storage they counted) without holding up the caller. */
+  private deleteFilesLater(cause: 'unsend' | 'edit', ids: string[]): void {
+    if (ids.length === 0) return;
+    this.ctx.waitUntil(
+      deleteAttachments(this.env, ids).catch((err) =>
+        console.error(JSON.stringify({ event: `${cause}-files-failed`, files: ids.length, error: String(err) })),
+      ),
+    );
   }
 
   /** The next free cursor. Call inside the transaction that appends the event. */

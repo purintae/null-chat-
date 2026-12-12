@@ -367,6 +367,48 @@ export async function revertAttached(env: Env, messageId: string, ids: string[])
     .run();
 }
 
+// ---- link preview pictures -----------------------------------------------------------------------
+
+export interface PreviewImageInput {
+  roomId: string;
+  /** The sender of the message: the picture goes with their account, like the files they send. */
+  uploaderId: string;
+  messageId: string;
+  bytes: Uint8Array;
+  /** What the bytes sniffed as (an inline image type). */
+  mime: string;
+  width: number | null;
+  height: number | null;
+}
+
+/**
+ * Keeps a copy of a link preview's picture (spec 7.6): a row of purpose `preview`, `attached` to its message
+ * from the start (so the room's members can read it through `/api/files/:id`), and the bytes in R2. The row
+ * reserves the bytes first, under the block level like any upload, so the picture counts in storage. Null when
+ * there is no room left (the preview goes without a picture) or the put failed (the row is removed again).
+ */
+export async function storePreviewImage(env: Env, i: PreviewImageInput): Promise<string | null> {
+  const id = crypto.randomUUID();
+  const key = blobKey(i.roomId, id);
+  const res = await env.DB.prepare(
+    `INSERT INTO attachments (id, room_id, uploader_id, purpose, kind, r2_key, mime, size, width, height, status, message_id, created_at)
+     SELECT ?1, ?2, ?3, 'preview', 'image', ?4, ?5, ?6, ?7, ?8, 'attached', ?9, ?10
+      WHERE (${USED_SQL}) + ?6 <= ?11`,
+  )
+    .bind(id, i.roomId, i.uploaderId, key, i.mime, i.bytes.byteLength, i.width, i.height, i.messageId, Date.now(), storageLimits(env).blockBytes)
+    .run();
+  if (res.meta.changes === 0) return null;
+  try {
+    await env.FILES.put(key, i.bytes, { httpMetadata: { contentType: i.mime } });
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'preview-image-put-failed', error: String(err).slice(0, 200) }));
+    await deleteAttachments(env, [id]).catch(() => undefined);
+    return null;
+  }
+  await growthSideEffects(env);
+  return id;
+}
+
 // ---- deleting ------------------------------------------------------------------------------------
 
 interface DeletedKeys extends Record<string, unknown> {
