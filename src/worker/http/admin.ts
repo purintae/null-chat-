@@ -123,7 +123,9 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
       c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(r.room_id)).setCanSend(id, false),
     ),
     notify(c.env, peers.results.map((p) => p.peer_id), { t: 'friends.changed' }),
-    deleteUserFiles(c.env, id),
+    deleteUserFiles(c.env, id).catch((err) => {
+      console.error(JSON.stringify({ event: 'delete-user-files-failed', error: String(err) }));
+    }),
   ]);
   return c.body(null, 204);
 });

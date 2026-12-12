@@ -263,7 +263,13 @@ export class ChatRoom extends DurableObject<Env> {
     const { event, roomId, ...result } = outcome;
     if (event && roomId) this.publish(roomId, event);
     // The message is gone for good: free its files (rows, R2 objects and the storage they counted).
-    if (fileIds.length > 0) this.ctx.waitUntil(deleteAttachments(this.env, fileIds));
+    if (fileIds.length > 0) {
+      this.ctx.waitUntil(
+        deleteAttachments(this.env, fileIds).catch((err) =>
+          console.error(JSON.stringify({ event: 'unsend-files-failed', files: fileIds.length, error: String(err) })),
+        ),
+      );
+    }
     return result as UnsendResult;
   }
 
@@ -292,7 +298,15 @@ export class ChatRoom extends DurableObject<Env> {
       .exec('SELECT payload FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?', cursor, SYNC_GAP_MAX + 1)
       .toArray();
     if (rows.length > SYNC_GAP_MAX) return { reset: true };
-    return { reset: false, events: rows.map((r) => JSON.parse(r.payload as string) as RoomEvent) };
+    return {
+      reset: false,
+      events: rows.map((r) => {
+        const ev = JSON.parse(r.payload as string) as RoomEvent;
+        // Events stored before files existed carry no `attachments`.
+        if (ev.kind === 'message.created') ev.message.attachments ??= [];
+        return ev;
+      }),
+    };
   }
 
   /**

@@ -1,4 +1,4 @@
-import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isInlineMime, sniffMime, type Attachment } from '../../src/shared/files';
 import { FILE_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, ORPHAN_UPLOAD_TTL_MS } from '../../src/shared/limits';
@@ -44,13 +44,15 @@ describe('sniffMime / isInlineMime', () => {
   });
 });
 
+const PH = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+
 describe('upload and send', () => {
   it('upload flow: create → PUT blob → PUT thumb → send with attachmentIds → peer gets message.attachments', async () => {
     const { a, b, roomId } = await pair();
     const sa = await openSocket(a.cookie);
     const sb = await openSocket(b.cookie);
     const bytes = PNG(100);
-    const id = await upload(a, roomId, bytes, { name: 'pic.png', width: 640, height: 480, placeholder: 'abc', durationMs: undefined }, JPEG(30));
+    const id = await upload(a, roomId, bytes, { name: 'pic.png', width: 640, height: 480, placeholder: PH, durationMs: undefined }, JPEG(30));
 
     const { id: msgId, reply } = await sendMsg(sa, roomId, { attachmentIds: [id] });
     expect(reply.t).toBe('ack');
@@ -63,7 +65,7 @@ describe('upload and send', () => {
     expect(m.attachments).toEqual([
       {
         id, kind: 'image', mime: 'image/png', size: bytes.length, name: 'pic.png', width: 640, height: 480,
-        durationMs: null, placeholder: 'abc', hasThumb: true,
+        durationMs: null, placeholder: PH, hasThumb: true,
       } satisfies Attachment,
     ]);
     expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: msgId });
@@ -130,6 +132,18 @@ describe('upload and send', () => {
     expect((await putBlob(a.cookie, id, new Uint8Array(10).fill(1))).status).toBe(204);
   });
 
+  it('placeholder must be an inline image data URL, never an external URL', async () => {
+    const { a, roomId } = await pair();
+    for (const bad of ['https://evil.example/pixel.gif', 'abc', 'data:text/html;base64,AAAA', 'data:image/svg+xml;base64,AAAA', `${PH}"onerror=x`]) {
+      const res = await createAtt(a.cookie, roomId, { size: 10, placeholder: bad });
+      expect(res.status, bad).toBe(400);
+    }
+    expect((await createAtt(a.cookie, roomId, { size: 10, placeholder: `data:image/jpeg;base64,${'A'.repeat(3000)}` })).status).toBe(400);
+    expect((await createAtt(a.cookie, roomId, { size: 10, placeholder: PH })).status).toBe(201);
+  });
+
+  // The 4 "Network connection lost" lines this test prints are the expected miniflare artifact of a body whose
+  // length differs from its header (the aborted pipe is reported by the runtime); the request itself is a clean 413.
   it('a lying Content-Length (header says 10, body is 20 / 5) fails and keeps nothing', async () => {
     const { a, roomId } = await pair();
     const { id } = (await (await createAtt(a.cookie, roomId, { size: 10 })).json()) as { id: string };
@@ -224,10 +238,17 @@ describe('attached before the fan-out (R35)', () => {
     const { a, b, roomId } = await pair();
     const sa = await openSocket(a.cookie);
     const id = await upload(a, roomId, PNG(50), {}, JPEG(20));
-    const { reply } = await sendMsg(sa, roomId, { attachmentIds: [id] });
-    expect(reply.t).toBe('ack');
+    const sb = await openSocket(b.cookie);
+    sa.ws.send(JSON.stringify({ t: 'send', roomId, id: crypto.randomUUID(), text: '', attachmentIds: [id] }));
+    // The peer reads the moment its events frame arrives, before the sender's ack.
+    expect((await nextEvents(sb)).events[0]!.kind).toBe('message.created');
     expect((await getRaw(`/api/files/${id}`, b.cookie)).status).toBe(200);
     expect((await getRaw(`/api/files/${id}/thumb`, b.cookie)).status).toBe(200);
+    for (;;) {
+      const m = await sa.next();
+      if (m.t === 'ack') break;
+      expect(m.t).not.toBe('nack');
+    }
   });
 
   it('a send the room rejects leaves the rows ready with no message_id', async () => {
@@ -241,6 +262,58 @@ describe('attached before the fan-out (R35)', () => {
     // and once allowed again the same files can be sent
     await env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId)).setCanSend(a.user.id, true);
     expect((await sendMsg(sa, roomId, { attachmentIds: [id] })).reply.t).toBe('ack');
+  });
+});
+
+describe('one message per file', () => {
+  it('two sends with different message ids and the same files fired together: exactly one acks', async () => {
+    const { a, roomId } = await pair();
+    const s1 = await openSocket(a.cookie);
+    const s2 = await openSocket(a.cookie);
+    const id = await upload(a, roomId, PNG(50));
+    const m1 = crypto.randomUUID();
+    const m2 = crypto.randomUUID();
+    s1.ws.send(JSON.stringify({ t: 'send', roomId, id: m1, text: '', attachmentIds: [id] }));
+    s2.ws.send(JSON.stringify({ t: 'send', roomId, id: m2, text: '', attachmentIds: [id] }));
+    const replies = await Promise.all([s1.next(), s2.next()]);
+    expect(replies.map((r) => r.t).sort()).toEqual(['ack', 'nack']);
+    const winner = replies[0]!.t === 'ack' ? m1 : m2;
+    expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: winner });
+    const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+    expect((await room.history(a.user.id, {})).filter((m) => m.attachmentIds.includes(id))).toHaveLength(1);
+  });
+
+  it('a retry of a stored message does not release its files when the retry fails', async () => {
+    const { a, roomId } = await pair();
+    const sa = await openSocket(a.cookie);
+    const id = await upload(a, roomId, PNG(50));
+    const first = await sendMsg(sa, roomId, { attachmentIds: [id] });
+    expect(first.reply.t).toBe('ack');
+    // the room refuses the retry (it throws for an unknown room-side error); the files stay with the stored message
+    const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+    await room.setCanSend(a.user.id, false);
+    const again = await sendMsg(sa, roomId, { id: first.id, attachmentIds: [id] });
+    expect(again.reply.t).toBe('ack'); // the stored result is returned even without permission
+    expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: first.id });
+  });
+});
+
+describe('events stored before files existed', () => {
+  it('sync returns attachments: [] for an old message.created event', async () => {
+    const { a, roomId } = await pair();
+    const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+    await runInDurableObject(room, (_i, state) => {
+      const old = {
+        cursor: 1, kind: 'message.created',
+        message: { id: 'old', roomId, seq: 1, senderId: a.user.id, type: 'text', text: 'hi', entities: [], attachmentIds: [], replyToId: null,
+          forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: 1, editedAt: null, deletedAt: null },
+      };
+      state.storage.sql.exec("INSERT INTO events (cursor, kind, payload) VALUES (1, 'message.created', ?)", JSON.stringify(old));
+    });
+    const r = await room.eventsSince(a.user.id, 0);
+    expect(r.reset).toBe(false);
+    const ev = (r as { events: { message: Message }[] }).events[0]!;
+    expect(ev.message.attachments).toEqual([]);
   });
 });
 
