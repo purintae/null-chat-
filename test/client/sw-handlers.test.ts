@@ -206,6 +206,15 @@ describe('networkFirstShell', () => {
     await vi.advanceTimersByTimeAsync(10_000);
   });
 
+  it('an opaqueredirect (status 0, the server redirected the navigation) passes through unchanged', async () => {
+    // A navigation's fetch does not follow redirects: the browser follows this answer itself.
+    const redirect = res(null, { type: 'opaqueredirect' });
+    Object.defineProperty(redirect, 'status', { value: 0 });
+    const cachedShell = vi.fn(async () => shell());
+    expect(await networkFirstShell(nav(), { fetch: async () => redirect, cachedShell, timers })).toBe(redirect);
+    expect(cachedShell).not.toHaveBeenCalled();
+  });
+
   it('a network error gets the cached shell', async () => {
     const cached = shell();
     expect(await networkFirstShell(nav(), { fetch: () => Promise.reject(new TypeError('offline')), cachedShell: async () => cached, timers })).toBe(cached);
@@ -377,6 +386,18 @@ describe('precacheShell', () => {
       await expect(precacheShell(manifest, s.deps)).rejects.toBeTruthy();
       expect(s.stored.size).toBe(0);
     }
+  });
+
+  it('fails when storing a required file fails, before any best-effort file', async () => {
+    const s = server();
+    const quota = new Error('QuotaExceededError');
+    const put = s.deps.put;
+    s.deps.put = async (path: string, r: Response) => {
+      if (path === '/assets/Viewer-C.js') throw quota;
+      return put(path, r);
+    };
+    await expect(precacheShell(manifest, s.deps)).rejects.toBe(quota);
+    for (const path of manifest.optional) expect(s.modes.has(path), path).toBe(false);
   });
 
   it('a best-effort file that fails is skipped', async () => {

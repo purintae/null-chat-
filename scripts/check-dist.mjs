@@ -75,13 +75,19 @@ function checkShell(sw) {
     return null;
   }
   const [got] = embedded;
-  const want = buildShellManifest(fileURLToPath(new URL('../dist/client', import.meta.url)));
-  if (JSON.stringify(got) !== JSON.stringify(want)) {
+  // A builder error (a font the build names but the dist lacks, no index.html…) is one failure line.
+  let want = null;
+  try {
+    want = buildShellManifest(fileURLToPath(new URL('../dist/client', import.meta.url)));
+  } catch (err) {
+    failures.push(`dist/client: the shell list cannot be built to compare with sw.js: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (want !== null && JSON.stringify(got) !== JSON.stringify(want)) {
     failures.push(`dist/client/sw.js: the embedded shell list is not this build's\n  sw.js: ${JSON.stringify(got)}\n  build: ${JSON.stringify(want)}`);
   }
   const required = new Set(got.required ?? []);
   if (!required.has('/')) failures.push('dist/client/sw.js: the shell list has no /');
-  for (const path of want.required) if (!required.has(path)) failures.push(`dist/client/sw.js: the shell list lacks ${path}`);
+  for (const path of want?.required ?? []) if (!required.has(path)) failures.push(`dist/client/sw.js: the shell list lacks ${path}`);
   for (const path of got.entryAssets ?? []) if (!required.has(path)) failures.push(`dist/client/sw.js: entry asset ${path} is not precached`);
   if ((got.entryAssets ?? []).length === 0) failures.push('dist/client/sw.js: the shell list names no entry asset');
   const allowed = (p) => p === '/' || p === '/manifest.webmanifest' || /^\/(assets|fonts|icons)\/[^/]/.test(p);
