@@ -1,0 +1,68 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import type { LinkPreview } from '@/shared/files';
+import { LinkPreviewCard } from '@/client/components/LinkPreviewCard';
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+beforeAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+});
+afterAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+const base: LinkPreview = {
+  url: 'https://www.example.com/page',
+  title: 'หัวข้อ',
+  description: 'รายละเอียด',
+  siteName: null,
+  image: { id: 'img1', width: 100, height: 50 },
+};
+async function show(p: LinkPreview) {
+  await act(async () => root.render(<LinkPreviewCard preview={p} mine={false} tabStop time={<time>14:02</time>} onLinkClick={() => {}} />));
+}
+const link = () => host.querySelector('a')!;
+
+it('the link opens in a new tab with noopener noreferrer', async () => {
+  await show(base);
+  expect(link().getAttribute('target')).toBe('_blank');
+  expect(link().getAttribute('rel')).toBe('noopener noreferrer');
+});
+
+it('the link is named by the title, else the host without www', async () => {
+  await show(base);
+  expect(link().getAttribute('aria-label')).toBe('หัวข้อ');
+  await show({ ...base, title: null });
+  expect(link().getAttribute('aria-label')).toBe('example.com');
+});
+
+it('the time is outside the link', async () => {
+  await show(base);
+  expect(host.querySelector('time')).not.toBeNull();
+  expect(link().contains(host.querySelector('time'))).toBe(false);
+});
+
+it('a failed image falls back to the divider layout', async () => {
+  await show(base);
+  const img = host.querySelector('img')!;
+  expect(img.getAttribute('src')).toBe('/api/files/img1');
+  expect(host.querySelector('.h-px')).toBeNull();
+  await act(async () => {
+    img.dispatchEvent(new Event('error'));
+  });
+  expect(host.querySelector('img')).toBeNull();
+  expect(host.querySelector('.h-px')).not.toBeNull();
+});

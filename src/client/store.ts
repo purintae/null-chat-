@@ -171,6 +171,14 @@ function mergeServerCopy(
     if (existing && (existing.editedAt ?? 0) > (incoming.editedAt ?? 0)) {
       m = { ...m, text: existing.text, entities: existing.entities, editedAt: existing.editedAt };
     }
+    // A copy fetched before the `message.preview` event has no card: it must not drop the one already applied,
+    // unless it is newer for this message (a later edit, which may have changed the link).
+    if (
+      existing && existing.status === 'sent' && existing.linkPreview !== null && incoming.linkPreview === null &&
+      incoming.deletedAt === null && (incoming.editedAt ?? 0) <= (existing.editedAt ?? 0)
+    ) {
+      m = { ...m, linkPreview: existing.linkPreview };
+    }
   }
   const op = ops[incoming.id];
   if (!op) return { message: m, ops };

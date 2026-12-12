@@ -231,6 +231,14 @@ describe('store', () => {
       t = applyEvents(t, [created(3, msg('z', 1))]);
       expect(t.messages.get('z')).toMatchObject({ deletedAt: 8, linkPreview: null });
     });
+    it('a stale server copy without a card keeps the applied one; a later edit or a tombstone clears it', () => {
+      let s = applyEvents(emptyRoom(), [created(1, msg('a', 1)), preview(2, 'a', card)]);
+      s = mergeMessages(s, [msg('a', 1)]);
+      expect(s.messages.get('a')?.linkPreview).toEqual(card);
+      expect(applyEvents(s, [created(3, msg('a', 1))]).messages.get('a')?.linkPreview).toEqual(card);
+      expect(mergeMessages(s, [msg('a', 1, { text: 'new', editedAt: 50 })]).messages.get('a')?.linkPreview).toBeNull();
+      expect(mergeMessages(s, [msg('a', 1, { text: null, deletedAt: 60 })]).messages.get('a')?.linkPreview).toBeNull();
+    });
     it('a local sending copy takes a preview that came first', () => {
       let s = addPending(emptyRoom(), { id: 'p', roomId: 'r1', senderId: 'u1', text: 'x' });
       s = applyEvents(s, [preview(1, 'p', card)]);

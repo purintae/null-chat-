@@ -145,8 +145,8 @@ export function MessageItem(p: Props) {
   );
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.pointerType === 'mouse' || !e.isPrimary) return;
     slid.current = false;
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
     if (menuable) {
       endPress();
       holding.current = e.pointerId;
@@ -183,7 +183,9 @@ export function MessageItem(p: Props) {
   }
 
   const onLinkClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (slid.current) e.preventDefault();
+    if (!slid.current) return;
+    slid.current = false;
+    e.preventDefault();
   };
   const linked = useMemo(() => (caption === null ? null : splitLinks(caption)), [caption]);
 
