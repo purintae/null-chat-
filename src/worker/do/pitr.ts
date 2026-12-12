@@ -38,21 +38,25 @@ export function errorDetail(err: unknown): string {
 /**
  * What `pitrRestore` answers. `restarted`: the caller named an older session of the object, so
  * nothing was armed here. `arm_failed`: arming was refused (e.g. a bad bookmark) and nothing is
- * armed. `other_bookmark`: this session is already armed with another bookmark (`armed` is that one).
+ * armed. `armed_incomplete`: the restore IS armed (and the restart scheduled) but the rest of the
+ * answer could not be built. `other_bookmark`: this session is already armed with another bookmark
+ * (`armed` is that one).
  */
 export type ArmResult<A> =
   | ({ ok: true } & A)
   | { ok: false; reason: 'restarted' }
   | { ok: false; reason: 'arm_failed'; detail: string }
+  | { ok: false; reason: 'armed_incomplete'; undo: string; detail: string }
   | { ok: false; reason: 'other_bookmark'; armed: A };
 
 /**
  * The one restore a session may arm. Arming again with the same bookmark is idempotent (same
- * result, restart scheduled again), concurrent calls share one arming, and a failed arming leaves
- * nothing armed. `active` is true from the moment arming starts: callers freeze writes on it.
+ * result, restart scheduled again), concurrent calls share one arming, and only a refused arming
+ * (a throw from `armRestore`, synchronous or not) leaves nothing armed. `active` is true from the
+ * moment arming starts and, once armed, until the restart: callers freeze writes on it.
  */
 export class ArmedRestore<A> {
-  private state: { bookmark: string; result: Promise<A> } | null = null;
+  private state: { bookmark: string; undo: Promise<string>; result: Promise<A> } | null = null;
 
   get active(): boolean {
     return this.state !== null;
@@ -61,22 +65,29 @@ export class ArmedRestore<A> {
   async arm(pitr: Pitr, bookmark: string, build: (undo: string) => A): Promise<ArmResult<A>> {
     let state = this.state;
     if (!state) {
-      const result = pitr.armRestore(bookmark).then(build);
-      const started = { bookmark, result };
+      const undo = new Promise<string>((resolve) => resolve(pitr.armRestore(bookmark)));
+      const started = { bookmark, undo, result: undo.then(build) };
       this.state = started;
       state = started;
-      result.catch(() => {
+      undo.catch(() => {
         if (this.state === started) this.state = null;
       });
+      started.result.catch(() => undefined); // answered below; never an unhandled rejection
     }
+    let undo: string;
+    try {
+      undo = await state.undo;
+    } catch (err) {
+      return { ok: false, reason: 'arm_failed', detail: errorDetail(err) };
+    }
+    // Armed: every answer schedules the restart again, which is what completes the restore.
+    pitr.restart();
     let armed: A;
     try {
       armed = await state.result;
     } catch (err) {
-      return { ok: false, reason: 'arm_failed', detail: errorDetail(err) };
+      return { ok: false, reason: 'armed_incomplete', undo, detail: errorDetail(err) };
     }
-    // Every answer schedules the restart again: the restart is what completes the restore.
-    pitr.restart();
     return state.bookmark === bookmark ? { ok: true, ...armed } : { ok: false, reason: 'other_bookmark', armed };
   }
 }

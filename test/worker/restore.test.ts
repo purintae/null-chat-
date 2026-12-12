@@ -4,6 +4,7 @@ import type { RoomSummary, ServerMsg } from '../../src/shared/protocol';
 import type { ChatRoom } from '../../src/worker/do/chatroom';
 import type { Pitr } from '../../src/worker/do/pitr';
 import type { UserHub } from '../../src/worker/do/userhub';
+import { ArmedRestore } from '../../src/worker/do/pitr';
 import { announceRoomReset, restoreRetry } from '../../src/worker/http/restore';
 import worker from '../../src/worker/index';
 import { get, openSocket, ORIGIN, post, signup, type TestSocket } from './helpers';
@@ -201,9 +202,24 @@ describe('after a room restore (R51b floor)', () => {
     const next = await stub.send('alice', { id: uuid(), text: 'c1' });
     expect(next).toMatchObject({ ok: true, seq: handedOut + 2 });
 
-    // A late afterRestore with an older L_pre never lowers the floor or the next cursor.
-    expect(await stub.afterRestore(5, 'stale-old')).toEqual({ ok: true, lastCursor: handedOut + 2 });
+    // A late afterRestore with an older L_pre never lowers anything; the cursor the restarted session
+    // handed out since (c1 at 10) is covered too.
+    expect(await stub.afterRestore(5, 'stale-old')).toEqual({ ok: true, lastCursor: handedOut + 3 });
     expect(await stub.eventsSince('bob', 8)).toEqual({ reset: true });
+    expect(await stub.eventsSince('bob', handedOut + 2)).toEqual({ reset: true });
+    expect(await stub.eventsSince('bob', handedOut + 3)).toEqual({ reset: false, events: [] });
+  });
+
+  it('the floor also covers events the restored session handed out before afterRestore ran (a long 502 gap)', async () => {
+    const stub = await newRoom('alice', 'bob');
+    for (let i = 1; i <= 5; i++) await stub.send('alice', { id: uuid(), text: `m${i}` }); // the old session: L_pre = 5
+    await runInDurableObject(stub, (_i, s) => rollBack(s.storage.sql, 3));
+    // The restored session runs without a floor for a while and hands out cursors 4..8 (some reused).
+    for (let i = 1; i <= 5; i++) await stub.send('alice', { id: uuid(), text: `n${i}` });
+    expect(await stub.afterRestore(5, 'the-old-instance')).toEqual({ ok: true, lastCursor: 9 });
+    for (const c of [4, 5, 6, 7, 8]) expect(await stub.eventsSince('bob', c), `cursor ${c}`).toEqual({ reset: true });
+    expect(await stub.eventsSince('bob', 9)).toEqual({ reset: false, events: [] });
+    expect(await stub.send('alice', { id: uuid(), text: 'next' })).toMatchObject({ ok: true, seq: 10 });
   });
 
   it('a room that was never restored has no floor: cursor 0 and older cursors replay as before', async () => {
@@ -211,6 +227,31 @@ describe('after a room restore (R51b floor)', () => {
     await stub.send('alice', { id: uuid(), text: 'x' });
     const r = await stub.eventsSince('bob', 0);
     expect(r.reset).toBe(false);
+  });
+});
+
+describe('ArmedRestore', () => {
+  it('a synchronous throw from armRestore is a refusal: arm_failed, nothing armed', async () => {
+    const arming = new ArmedRestore<{ undo: string }>();
+    const pitr: Pitr = {
+      ...fakePitr([]),
+      armRestore: () => {
+        throw new Error('sync refusal');
+      },
+    };
+    expect(await arming.arm(pitr, 'bm', (undo) => ({ undo }))).toEqual({ ok: false, reason: 'arm_failed', detail: 'sync refusal' });
+    expect(arming.active).toBe(false);
+  });
+
+  it('a throw while building the answer after arming is armed_incomplete: still armed, restart scheduled', async () => {
+    const log: string[] = [];
+    const arming = new ArmedRestore<{ undo: string }>();
+    const r = await arming.arm(fakePitr(log), 'bm', () => {
+      throw new Error('no such table: meta');
+    });
+    expect(r).toEqual({ ok: false, reason: 'armed_incomplete', undo: 'undo-of-bm', detail: 'no such table: meta' });
+    expect(arming.active).toBe(true);
+    expect(log).toEqual(['arm:bm', 'restart']);
   });
 });
 
@@ -570,10 +611,11 @@ describe('restore routes', () => {
       s.storage.kv.put('userId', a.user.id);
       addPushSub(s, 'https://push.example.net/x', 'some-session');
       armedInstance = i.instance;
-      // As if restarted: a new session whose D1 is down.
+      // As if restarted: a new session (new id, nothing armed) whose D1 is down.
       i.pitr = fakePitr([], () => {
-        const self = i as unknown as { instance: string; env: Cloudflare.Env };
+        const self = i as unknown as { instance: string; env: Cloudflare.Env; restoreArm: ArmedRestore<unknown> };
         self.instance = uuid();
+        self.restoreArm = new ArmedRestore();
         self.env = { ...self.env, DB: failingDb };
       });
     });
@@ -635,8 +677,9 @@ describe('restore routes', () => {
     expect(calls).toBe(2);
   });
 
-  it('a lost arming answer and then a restarted object: state unknown, 502 with before and safe finish data', async () => {
+  it('a lost arming answer and then a restarted object: state unknown, the route finishes with the safe values itself', async () => {
     let calls = 0;
+    const after: [number, string][] = [];
     const stub = {
       isTarget: async () => true,
       pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
@@ -645,10 +688,106 @@ describe('restore routes', () => {
         if (calls === 1) throw new Error('reply lost');
         return { ok: false, reason: 'restarted' };
       },
+      afterRestore: async (lastCursor: number, instance: string) => {
+        after.push([lastCursor, instance]);
+        return { ok: true, lastCursor: lastCursor + 1 };
+      },
+    };
+    const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ before: 'bm-now', restored: 'unknown', lastCursor: 1006, announced: 0, detail: 'reply lost' });
+    expect(after).toEqual([[1005, 'i-1']]);
+  });
+
+  it('state unknown and finishing fails too: 502 restore_state_unknown with finished: false and the safe finish data', async () => {
+    restoreRetry.tries = 2;
+    restoreRetry.waitMs = 10;
+    const stub = {
+      isTarget: async () => true,
+      pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
+      pitrRestore: async () => {
+        throw new Error('reply lost');
+      },
+      afterRestore: async () => ({ ok: false }),
     };
     const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'restore_state_unknown', before: 'bm-now', instance: 'i-1', lastCursor: 1005, detail: 'reply lost' });
+    expect(await res.json()).toEqual({
+      error: 'restore_state_unknown',
+      before: 'bm-now',
+      instance: 'i-1',
+      lastCursor: 1005,
+      finished: false,
+      detail: 'reply lost',
+      finishDetail: 'the armed session still answers',
+    });
+  });
+
+  it('armed but its answer incomplete: apply finishes with the safe values and answers the undo', async () => {
+    const after: [number, string][] = [];
+    const stub = {
+      isTarget: async () => true,
+      pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
+      pitrRestore: async () => ({ ok: false, reason: 'armed_incomplete', undo: 'u-1', detail: 'no such table: meta' }),
+      afterRestore: async (lastCursor: number, instance: string) => {
+        after.push([lastCursor, instance]);
+        return { ok: true, lastCursor: lastCursor + 1 };
+      },
+    };
+    const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ before: 'bm-now', undo: 'u-1', lastCursor: 1006, announced: 0 });
+    expect(after).toEqual([[1005, 'i-1']]);
+  });
+
+  it('finish asks again when the target check throws (the object is restarting)', async () => {
+    let checks = 0;
+    const stub = {
+      isTarget: async () => {
+        checks++;
+        if (checks === 1) throw new Error('object reset');
+        return true;
+      },
+      afterRestore: async (lastCursor: number) => ({ ok: true, lastCursor: lastCursor + 1 }),
+    };
+    restoreRetry.waitMs = 10;
+    const res = await restoreCall('finish', { cls: 'room', name: uuid(), instance: uuid(), lastCursor: 7 }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ lastCursor: 8, announced: 0 });
+    expect(checks).toBe(2);
+    // A check that keeps throwing is the same retryable answer as a waiting afterRestore, never a 500.
+    restoreRetry.tries = 2;
+    const broken = { isTarget: async () => Promise.reject(new Error('object reset')) };
+    const res2 = await restoreCall('finish', { cls: 'room', name: uuid(), instance: uuid(), lastCursor: 7 }, { bindings: { CHAT_ROOM: fakeRooms(broken) } });
+    expect(res2.status).toBe(502);
+    expect(await res2.json()).toMatchObject({ error: 'after_restore_failed', lastCursor: 7, detail: 'object reset' });
+  });
+
+  it('afterRestore refuses on a session with an armed restore: finish with a wrong instance waits, writes no floor', async () => {
+    restoreRetry.tries = 3;
+    restoreRetry.waitMs = 10;
+    const name = `drill-${uuid()}`;
+    const stub = roomStub(name);
+    await runInDurableObject(stub, (i: ChatRoom) => {
+      i.pitr = fakePitr([]); // armed, and never restarts
+    });
+    const pre = await stub.pitrBefore();
+    await stub.pitrRestore('bm-1', pre.instance);
+    expect(await stub.afterRestore(9, 'some-other-instance')).toEqual({ ok: false });
+    const res = await restoreCall('finish', { cls: 'room', name, instance: uuid(), lastCursor: 9 });
+    expect(res.status).toBe(502);
+    const floor = await runInDurableObject(stub, (_i, s) => s.storage.sql.exec("SELECT value FROM meta WHERE key = 'reset_floor'").toArray());
+    expect(floor).toEqual([]);
+
+    // The hub too.
+    const { a } = await friends();
+    const hub = hubStub(a.user.id);
+    await runInDurableObject(hub, (i: UserHub) => {
+      i.pitr = fakePitr([]);
+    });
+    const hpre = await hub.pitrBefore();
+    await hub.pitrRestore('bm-h', hpre.instance);
+    expect(await hub.afterRestore('some-other-instance')).toEqual({ ok: false, reason: 'armed' });
   });
 
   it('an object that restarted between before and arming armed nothing: 409 restarted_before_arming', async () => {

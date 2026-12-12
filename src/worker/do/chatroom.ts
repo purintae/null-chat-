@@ -160,7 +160,7 @@ export class ChatRoom extends DurableObject<Env> {
     userId: string,
     input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] },
   ): Promise<SendResult> {
-    // A restore is armed: refused (the device's outbox retries), never acked and then rolled back.
+    // A restore is armed: refused (the device shows the message as failed; the user sends it again), never acked and then rolled back.
     if (this.frozen) return { ok: false, reason: 'invalid' };
     const sql = this.ctx.storage.sql;
     const outcome = this.ctx.storage.transactionSync((): SendResult & { created?: RoomEvent } => {
@@ -514,20 +514,22 @@ export class ChatRoom extends DurableObject<Env> {
 
   /**
    * Run by the restore route on the restarted object, with what `pitrRestore` returned. Refused
-   * while this is still the session that armed the restore. Every cursor up to `lastCursor` was
-   * handed out before the restore and may name events the room no longer has, so it becomes the
-   * reset floor (devices holding one reload the room). New cursors start at `lastCursor + 2`: the
-   * reload cursor (`lastCursor + 1`, which has no event) sits above the floor, and nothing handed
-   * out before is ever reused. Both only move up, so a repeated or late call changes nothing.
+   * while this is still the session that armed the restore, and while this session has a restore
+   * armed itself (its writes are about to be rolled back: the next session must take the call).
+   * Every cursor up to `lastCursor` was handed out before the restore and may name events the room
+   * no longer has, and so may every cursor this restarted session has handed out since (a late
+   * call): the highest of them becomes the reset floor (devices holding one reload the room). New
+   * cursors start two above the floor: the reload cursor (`floor + 1`, which has no event) sits
+   * above it, and nothing handed out before is ever reused. Both only move up.
    */
   async afterRestore(lastCursor: number, oldInstance: string): Promise<AfterRestoreResult> {
-    if (oldInstance === this.instance) return { ok: false };
+    if (oldInstance === this.instance || this.frozen) return { ok: false };
     if (!Number.isSafeInteger(lastCursor) || lastCursor < 0) throw new Error('invalid cursor');
     const sql = this.ctx.storage.sql;
     this.ctx.storage.transactionSync(() => {
-      const floor = Math.max(this.resetFloor() ?? 0, lastCursor);
+      const floor = Math.max(this.resetFloor() ?? 0, lastCursor, this.nextCursor() - 1);
       sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('reset_floor', ?)", String(floor));
-      const next = Math.max(this.nextCursor(), lastCursor + 2);
+      const next = Math.max(this.nextCursor(), floor + 2);
       sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_cursor', ?)", String(next));
     });
     return { ok: true, lastCursor: this.nextCursor() - 1 };

@@ -765,14 +765,18 @@ export class UserHub extends DurableObject<Env> {
 
   /**
    * Run by the restore route on the restarted hub; `same_instance` while this is still the session
-   * that armed the restore. Session revocation follows D1: the restore may bring back the push
+   * that armed the restore, `armed` while this session has a restore armed itself (the next session
+   * must take the call). Session revocation follows D1: the restore may bring back the push
    * subscription of a session revoked since the bookmark, and a revoked device must not get pushes.
    * A failed D1 read is answered (`failed`), not thrown, so the route can report it and try again.
    */
   async afterRestore(
     oldInstance: string,
-  ): Promise<{ ok: true } | { ok: false; reason: 'same_instance' } | { ok: false; reason: 'failed'; detail: string }> {
+  ): Promise<
+    { ok: true } | { ok: false; reason: 'same_instance' | 'armed' } | { ok: false; reason: 'failed'; detail: string }
+  > {
     if (oldInstance === this.instance) return { ok: false, reason: 'same_instance' };
+    if (this.restoreArm.active) return { ok: false, reason: 'armed' };
     const userId = this.ctx.storage.kv.get<string>('userId');
     const subs = this.pushSubs();
     if (userId && subs.length > 0) {

@@ -256,7 +256,9 @@ restoreRoutes.post('/bookmark', async (c) => {
  * the fallback undo), arms (the object freezes and restarts right after replying), waits for the
  * restarted object (`afterRestore`: a room sets its reset floor) and tells a room's member devices
  * to reload. Every answer after `before` was taken carries `before`; every answer after arming also
- * carries what `finish` needs (`instance`, and `lastCursor` for a room). See the runbook for each error.
+ * carries what `finish` needs (`instance`, and `lastCursor` for a room). When the arming answer is
+ * lost the route finishes with safe values itself and answers `restored: 'unknown'` (or a 502 when
+ * even that fails). See the runbook for each answer.
  */
 restoreRoutes.post('/apply', async (c) => {
   const b = await readBody(c.req);
@@ -279,25 +281,46 @@ restoreRoutes.post('/apply', async (c) => {
   const before = pre.before;
   const room = t.cls === 'room';
 
+  // What finishing needs when the exact values are lost: the session read before arming, and (room)
+  // its cursor then plus a margin. Finishing with them is safe whether or not the restore happened.
+  const safeCursor = room ? (pre.lastCursor ?? 0) + UNKNOWN_CURSOR_SLACK : 0;
+  const safe = room ? { lastCursor: safeCursor } : {};
+
   const arming = await armOnce(obj, bookmark, pre.instance);
   if ('unknown' in arming) {
-    // Finishing with these is safe whether or not the restore happened.
-    const lastCursor = room ? { lastCursor: (pre.lastCursor ?? 0) + UNKNOWN_CURSOR_SLACK } : {};
-    return c.json({ error: 'restore_state_unknown', before, instance: pre.instance, ...lastCursor, detail: arming.unknown }, 502);
+    const done = await finishRestore(c.env, t, obj, pre.instance, safeCursor);
+    if (!done.ok) {
+      return c.json(
+        { error: 'restore_state_unknown', before, instance: pre.instance, ...safe, finished: false, detail: arming.unknown, finishDetail: done.detail },
+        502,
+      );
+    }
+    return c.json({ before, restored: 'unknown', ...done.body, detail: arming.unknown });
   }
   const r = arming.result;
-  if (!r.ok) {
-    if (r.reason === 'arm_failed') return c.json({ error: 'restore_failed', before, detail: r.detail }, 500);
-    if (r.reason === 'restarted') return c.json({ error: 'restarted_before_arming', before }, 409);
+  let armed: Armed;
+  if (r.ok) {
+    armed = r;
+  } else if (r.reason === 'armed_incomplete') {
+    // Armed for sure, but the session's own answer is missing: finish with the safe values.
+    armed = { undo: r.undo, instance: pre.instance, ...safe };
+  } else if (r.reason === 'arm_failed') {
+    return c.json({ error: 'restore_failed', before, detail: r.detail }, 500);
+  } else if (r.reason === 'restarted') {
+    return c.json({ error: 'restarted_before_arming', before }, 409);
+  } else {
     const a = r.armed;
     return c.json({ error: 'already_armed', before, undo: a.undo, instance: a.instance, ...finishCursor(a) }, 409);
   }
 
-  const done = await finishRestore(c.env, t, obj, r.instance, r.lastCursor ?? 0);
+  const done = await finishRestore(c.env, t, obj, armed.instance, armed.lastCursor ?? 0);
   if (!done.ok) {
-    return c.json({ error: 'after_restore_failed', before, undo: r.undo, instance: r.instance, ...finishCursor(r), detail: done.detail }, 502);
+    return c.json(
+      { error: 'after_restore_failed', before, undo: armed.undo, instance: armed.instance, ...finishCursor(armed), detail: done.detail },
+      502,
+    );
   }
-  return c.json({ before, undo: r.undo, ...done.body });
+  return c.json({ before, undo: armed.undo, ...done.body });
 });
 
 const finishCursor = (a: Armed): { lastCursor?: number } => (a.lastCursor === undefined ? {} : { lastCursor: a.lastCursor });
@@ -317,13 +340,15 @@ restoreRoutes.post('/finish', async (c) => {
   }
   Object.assign(c.get('log'), t);
   const obj = targetOf(c.env, t);
-  const missing = await requireTarget(c, obj);
-  if (missing) return missing;
   const cursor = t.cls === 'room' ? (lastCursor as number) : 0;
+  const failed = (detail: string) =>
+    c.json({ error: 'after_restore_failed', instance, ...(t.cls === 'room' ? { lastCursor: cursor } : {}), detail }, 502);
+  // The object may be restarting: a check that throws is asked again, like afterRestore.
+  const check = await untilRestarted(async () => ((await obj.isTarget()) ? 'yes' : 'no'));
+  if (!check.ok) return failed(check.detail);
+  if (check.value === 'no') return c.json({ error: 'not_found' }, 404);
   const done = await finishRestore(c.env, t, obj, instance, cursor);
-  if (!done.ok) {
-    return c.json({ error: 'after_restore_failed', instance, ...(t.cls === 'room' ? { lastCursor: cursor } : {}), detail: done.detail }, 502);
-  }
+  if (!done.ok) return failed(done.detail);
   return c.json(done.body);
 });
 
