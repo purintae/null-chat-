@@ -3,7 +3,7 @@ import type { Attachment, LinkPreview } from '../../shared/files';
 import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
 import type { Message, RoomEvent } from '../../shared/protocol';
 import type { Env } from '../env';
-import { deleteAttachments, storePreviewImage } from '../files/service';
+import { deleteAttachments, deletePreviewImages, storageLimits, storePreviewImage, storageUsed } from '../files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
 import { ArmedRestore, storagePitr, type ArmResult, type Pitr } from './pitr';
 
@@ -305,7 +305,10 @@ export class ChatRoom extends DurableObject<Env> {
       return { ...done, events: [event, cleared], unusedImage: old.image?.id };
     });
     const { events, roomId, refetch, unusedImage, ...result } = outcome;
-    if (events && roomId) for (const e of events) this.publish(roomId, e);
+    if (events && roomId) {
+      if (events.length === 1) this.publish(roomId, events[0]!);
+      else this.publishTogether(roomId, events); // edited + preview(null): one frame, so no device sees them apart
+    }
     if (unusedImage) this.deleteFilesLater('edit', [unusedImage]);
     if (refetch) this.startPreview(id, refetch);
     return result as EditResult;
@@ -326,11 +329,8 @@ export class ChatRoom extends DurableObject<Env> {
       if (own.row.deleted_at !== null) return { ok: true };
 
       const deletedAt = Date.now();
-      const stored = sql.exec('SELECT attachment_ids, link_preview FROM messages WHERE id = ?', id).toArray()[0];
-      fileIds = typeof stored?.attachment_ids === 'string' ? (JSON.parse(stored.attachment_ids) as string[]) : [];
-      // The preview's picture goes with the message's own files.
-      const picture = parsePreview(stored?.link_preview)?.image?.id;
-      if (picture) fileIds.push(picture);
+      const stored = sql.exec('SELECT attachment_ids FROM messages WHERE id = ?', id).toArray()[0]?.attachment_ids;
+      fileIds = typeof stored === 'string' ? (JSON.parse(stored) as string[]) : [];
       sql.exec(
         "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', attachments = '[]', link_preview = NULL, deleted_at = ? WHERE id = ?",
         deletedAt,
@@ -342,9 +342,11 @@ export class ChatRoom extends DurableObject<Env> {
       return { ok: true, event, roomId: own.roomId };
     });
     const { event, roomId, ...result } = outcome;
-    if (event && roomId) this.publish(roomId, event);
-    // The message is gone for good: free its files.
-    this.deleteFilesLater('unsend', fileIds);
+    if (event && roomId) {
+      this.publish(roomId, event);
+      // The message is gone for good: free its files, and every preview picture stored for it.
+      this.deleteFilesLater('unsend', fileIds, { roomId, messageId: id });
+    }
     return result as UnsendResult;
   }
 
@@ -739,7 +741,8 @@ export class ChatRoom extends DurableObject<Env> {
     const page = await fetchLinkPreview(url, this.previewFetch);
     let image: LinkPreview['image'] = null;
     const target = page?.imageUrl ? this.previewTarget(id, url) : null;
-    if (page?.imageUrl && target) {
+    // At the block level already: the picture could not be stored, so it is not downloaded either.
+    if (page?.imageUrl && target && (await storageUsed(this.env)) < storageLimits(this.env).blockBytes) {
       const pic = await fetchPreviewImage(page.imageUrl, this.previewFetch);
       const width = page.imageWidth;
       const height = page.imageHeight;
@@ -788,14 +791,15 @@ export class ChatRoom extends DurableObject<Env> {
     return out.unused;
   }
 
-  /** Frees files for good (rows, R2 objects and the storage they counted) without holding up the caller. */
-  private deleteFilesLater(cause: 'unsend' | 'edit', ids: string[]): void {
-    if (ids.length === 0) return;
-    this.ctx.waitUntil(
-      deleteAttachments(this.env, ids).catch((err) =>
-        console.error(JSON.stringify({ event: `${cause}-files-failed`, files: ids.length, error: String(err) })),
-      ),
-    );
+  /**
+   * Frees files for good (rows, R2 objects and the storage they counted) without holding up the caller. With
+   * `previewsOf`, also every preview picture stored for that message.
+   */
+  private deleteFilesLater(cause: 'unsend' | 'edit', ids: string[], previewsOf?: { roomId: string; messageId: string }): void {
+    const failed = (err: unknown): void =>
+      console.error(JSON.stringify({ event: `${cause}-files-failed`, files: ids.length, error: String(err) }));
+    if (ids.length > 0) this.ctx.waitUntil(deleteAttachments(this.env, ids).catch(failed));
+    if (previewsOf) this.ctx.waitUntil(deletePreviewImages(this.env, previewsOf.roomId, previewsOf.messageId).catch(failed));
   }
 
   /** The next free cursor. Call inside the transaction that appends the event. */
@@ -833,17 +837,27 @@ export class ChatRoom extends DurableObject<Env> {
             ).n
           : null,
       }));
-    this.ctx.waitUntil(this.fanOut(roomId, members, event));
+    this.ctx.waitUntil(this.fanOut(roomId, members, [event]));
   }
 
-  /** Best effort: one unreachable hub must not stop the others. */
-  private async fanOut(roomId: string, members: { id: string; unread: number | null }[], event: RoomEvent): Promise<void> {
+  /**
+   * Several stored events of one change, in cursor order, none of them unread-counting: each member gets them
+   * in one plain frame (no push), so a device never applies the second without the first.
+   */
+  private publishTogether(roomId: string, events: RoomEvent[]): void {
+    const members = this.ctx.storage.sql
+      .exec('SELECT user_id FROM members')
+      .toArray()
+      .map((r) => ({ id: r.user_id as string, unread: null }));
+    this.ctx.waitUntil(this.fanOut(roomId, members, events));
+  }
+
+  /** Best effort: one unreachable hub must not stop the others. An unread count only ever comes with one event. */
+  private async fanOut(roomId: string, members: { id: string; unread: number | null }[], events: RoomEvent[]): Promise<void> {
     await Promise.allSettled(
       members.map((m) => {
         const hub = this.env.USER_HUB.get(this.env.USER_HUB.idFromName(m.id));
-        return m.unread === null
-          ? hub.deliver({ t: 'events', roomId, events: [event] })
-          : hub.onRoomEvent(roomId, event, m.unread);
+        return m.unread === null ? hub.deliver({ t: 'events', roomId, events }) : hub.onRoomEvent(roomId, events[0]!, m.unread);
       }),
     );
   }

@@ -32,41 +32,8 @@ export type FetchedPreview = Omit<LinkPreview, 'image'> & {
   imageHeight: number | null;
 };
 
-// ---- finding the link ---------------------------------------------------------------------------------
-
-const LINK_RE = /https?:\/\/[^\s<>"]+/gi;
-const TRAILING = /[.,;:!?'"’”)\]}*]$/;
-const count = (s: string, ch: string): number => s.split(ch).length - 1;
-
-/** Drops sentence punctuation after a link, but keeps a `)` or `]` that closes one opened inside it. Linear. */
-function trimLink(raw: string): string {
-  const open = { ')': count(raw, '('), ']': count(raw, '[') };
-  const close = { ')': count(raw, ')'), ']': count(raw, ']') };
-  let end = raw.length;
-  while (end > 0) {
-    const last = raw[end - 1]!;
-    if (!TRAILING.test(last)) break;
-    if (last === ')' || last === ']') {
-      if (open[last] >= close[last]) break;
-      close[last]--;
-    }
-    end--;
-  }
-  return raw.slice(0, end);
-}
-
-/** The first http(s) link in a message's text, normalised; null when there is none. */
-export function firstUrl(text: string): string | null {
-  for (const m of text.matchAll(LINK_RE)) {
-    try {
-      const u = new URL(trimLink(m[0]));
-      if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname !== '') return u.href;
-    } catch {
-      // not a URL after all: try the next one
-    }
-  }
-  return null;
-}
+// The link rule lives in shared code: the client linkifies with the same one.
+export { firstUrl } from '../../shared/links';
 
 // ---- hosts ------------------------------------------------------------------------------------------
 
@@ -304,10 +271,13 @@ function decodeEntities(s: string): string {
   });
 }
 
-/** Decoded, whitespace (and control characters) collapsed, cut to `max` code points; null when empty. */
+/** C1 controls and bidi marks/overrides/isolates: a page must not reorder or hide text on the card. */
+const INVISIBLE = /[\u0080-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** Decoded, invisible controls removed, whitespace (and C0 controls) collapsed, cut to `max` code points; null when empty. */
 function cleanText(raw: string | null | undefined, max: number): string | null {
   if (raw == null) return null;
-  const s = decodeEntities(raw).replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
+  const s = decodeEntities(raw).replace(INVISIBLE, '').replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim();
   const points = Array.from(s);
   const cut = points.length > max ? points.slice(0, max).join('').trimEnd() : s;
   return cut === '' ? null : cut;

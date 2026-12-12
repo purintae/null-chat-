@@ -445,6 +445,23 @@ export async function deleteAttachments(env: Env, ids: string[], onlyUnattached 
   await rearmIfBelow(env);
 }
 
+/**
+ * Every preview picture stored for a message (unsend): rows marked deleted, R2 objects removed. By message, not
+ * by the id `link_preview` names, so a picture a restart mid-preview left unreferenced goes too. The room is part
+ * of the key: message ids are only unique within a room.
+ */
+export async function deletePreviewImages(env: Env, roomId: string, messageId: string): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `UPDATE attachments SET deleted_at = ?
+      WHERE purpose = 'preview' AND room_id = ? AND message_id = ? AND deleted_at IS NULL RETURNING r2_key, thumb_key`,
+  )
+    .bind(Date.now(), roomId, messageId)
+    .all<DeletedKeys>();
+  if (results.length === 0) return;
+  await purgeR2(env, results);
+  await rearmIfBelow(env);
+}
+
 /** Every file a user uploaded (admin deleting the account). Returns how many rows were removed. */
 export async function deleteUserFiles(env: Env, userId: string): Promise<number> {
   const { results } = await env.DB.prepare(

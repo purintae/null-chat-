@@ -1,9 +1,10 @@
 import { env, runInDurableObject } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PREVIEW_IMAGE_MAX_BYTES, PREVIEW_MAX_HTML_BYTES } from '../../src/shared/limits';
+import { findLinks } from '../../src/shared/links';
 import type { RoomEvent } from '../../src/shared/protocol';
 import type { ChatRoom } from '../../src/worker/do/chatroom';
-import { storageUsed } from '../../src/worker/files/service';
+import { storePreviewImage, storageUsed } from '../../src/worker/files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl, isBlockedHost } from '../../src/worker/preview/fetch';
 import { attRow, befriend, clearR2, fillStorage, getRaw, JPEG, nextEvents, PNG, type U } from './files-helpers';
 import { openSocket, signup } from './helpers';
@@ -77,6 +78,25 @@ describe('firstUrl', () => {
     expect(firstUrl(`https://example.com/${')'.repeat(3980)}`)).toBe('https://example.com/');
     expect(firstUrl('no links: ftp://x.example.com, example.com, mailto:a@b.c')).toBeNull();
     expect(firstUrl('')).toBeNull();
+  });
+
+  it('ends the host at the first non-ASCII character; the path and query keep Unicode', () => {
+    expect(firstUrl('ดู https://example.comครับ')).toBe('https://example.com/');
+    expect(firstUrl('ดู https://example.com:8080ครับ')).toBe('https://example.com:8080/');
+    expect(firstUrl('ดู https://example.comครับ/path')).toBe('https://example.com/');
+    expect(firstUrl('ดู https://example.com.ครับ')).toBe('https://example.com/');
+    expect(firstUrl('https://th.wikipedia.org/wiki/กรุงเทพมหานคร')).toBe(new URL('https://th.wikipedia.org/wiki/กรุงเทพมหานคร').href);
+    expect(firstUrl('https://example.com/?q=ไทย')).toBe(new URL('https://example.com/?q=ไทย').href);
+    // Documented ambiguity: Thai touching a path stays in the link (it may be part of it).
+    expect(firstUrl('https://x.com/aนะ')).toBe(new URL('https://x.com/aนะ').href);
+  });
+
+  it('findLinks gives each link with its span in the text, by the same rule (for linkifying)', () => {
+    const text = 'ดู https://example.comครับ และ (https://th.wikipedia.org/wiki/กรุงเทพมหานคร). ftp://no.example.com';
+    const links = findLinks(text);
+    expect(links.map((l) => text.slice(l.start, l.end))).toEqual(['https://example.com', 'https://th.wikipedia.org/wiki/กรุงเทพมหานคร']);
+    expect(links.map((l) => l.href)).toEqual(['https://example.com/', new URL('https://th.wikipedia.org/wiki/กรุงเทพมหานคร').href]);
+    expect(findLinks('no links')).toEqual([]);
   });
 });
 
@@ -245,6 +265,21 @@ describe('fetchLinkPreview', () => {
   });
 });
 
+describe('fetchLinkPreview text cleaning', () => {
+  it('strips C1 controls and bidi marks from title, description and site name', async () => {
+    const net = fakeNet({
+      'https://b.example.com/': html(`<title>a\u202Egnp.exe\u202C b</title>
+        <meta property="og:description" content="x&#x200F;y&#x2066;z&#x2069; \u0085w\u009b">
+        <meta property="og:site_name" content="\u200ESite\u202A\u202B\u202D\u2067\u2068">`),
+    });
+    expect(await fetchLinkPreview('https://b.example.com/', net.fetch)).toMatchObject({
+      title: 'agnp.exe b',
+      description: 'xyz w',
+      siteName: 'Site',
+    });
+  });
+});
+
 describe('fetchPreviewImage', () => {
   it('follows the same rules, must sniff as an inline image and stay within PREVIEW_IMAGE_MAX_BYTES', async () => {
     const big = new Uint8Array(PREVIEW_IMAGE_MAX_BYTES + 1).fill(7);
@@ -391,6 +426,17 @@ describe('link preview in the room', () => {
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM attachments WHERE purpose = 'preview'").first()).toEqual({ n: 0 });
   });
 
+  it('at the storage block the picture is not even fetched', async () => {
+    const { a, roomId } = await pair();
+    await fillStorage(300_000_000);
+    const net = await useNet(roomId, () => ({ [SITE]: page('Full'), [PIC]: image(PNG(100)) }));
+    const room = roomStub(roomId);
+    await room.send(a.user.id, { id: uuid(), text: SITE });
+    await room.previewIdle();
+    expect(net.calls).toEqual([SITE]);
+    expect(await previews(roomId)).toEqual([{ url: SITE, title: 'Full', description: null, siteName: 'Site', image: null }]);
+  });
+
   it('editing to a different link replaces the preview; editing the link out sets preview null', async () => {
     const { a, roomId } = await pair();
     const net = await useNet(roomId, () => ({
@@ -475,6 +521,44 @@ describe('link preview in the room', () => {
     expect(await attRow(imageId)).toMatchObject({ deleted_at: expect.any(Number) });
     expect(await storageUsed(env)).toBe(0);
     expect((await getRaw(`/api/files/${imageId}`, b.cookie)).status).toBe(404);
+  });
+
+  it('an edit that removes the link reaches each member as one frame: edited, then preview', async () => {
+    const { a, b, roomId } = await pair();
+    await useNet(roomId, () => ({ [SITE]: page('Soon gone'), [PIC]: image(PNG(10)) }));
+    const room = roomStub(roomId);
+    const id = uuid();
+    await room.send(a.user.id, { id, text: SITE });
+    await room.previewIdle();
+    const sb = await openSocket(b.cookie);
+    await room.edit(a.user.id, id, 'no link now');
+    const frame = await nextEvents(sb);
+    expect(frame.events.map((e) => e.kind)).toEqual(['message.edited', 'message.preview']);
+    expect(frame.events[1]!.cursor).toBe(frame.events[0]!.cursor + 1);
+    sb.ws.close(1000);
+  });
+
+  it('unsend also deletes preview pictures link_preview does not name (a restart mid-preview can leave one)', async () => {
+    const { a, roomId } = await pair();
+    await useNet(roomId, () => ({ [SITE]: page('Kept'), [PIC]: image(PNG(60)) }));
+    const room = roomStub(roomId);
+    const id = uuid();
+    await room.send(a.user.id, { id, text: SITE });
+    await room.previewIdle();
+    const named = (await previews(roomId))[0]!.image!.id;
+    const pic = (roomId2: string, bytes: Uint8Array) =>
+      storePreviewImage(env, { roomId: roomId2, uploaderId: a.user.id, messageId: id, bytes, mime: 'image/png', width: null, height: null });
+    const stray = (await pic(roomId, PNG(30)))!;
+    // The same message id in another room is another message.
+    const elsewhere = (await pic('another-room', PNG(20)))!;
+    expect(await r2Keys()).toHaveLength(3);
+
+    expect(await room.unsend(a.user.id, id)).toEqual({ ok: true });
+    await vi.waitFor(async () => expect(await r2Keys()).toEqual([`m/another-room/${elsewhere}`]), { timeout: 3000 });
+    expect(await attRow(named)).toMatchObject({ deleted_at: expect.any(Number) });
+    expect(await attRow(stray)).toMatchObject({ deleted_at: expect.any(Number) });
+    expect((await attRow(elsewhere))?.deleted_at).toBeNull();
+    expect(await storageUsed(env)).toBe(PNG(20).length);
   });
 
   it('a preview that finishes after unsend is dropped (no event, no R2 object)', async () => {
