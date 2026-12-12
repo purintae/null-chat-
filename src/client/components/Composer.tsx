@@ -1,8 +1,12 @@
 import { ArrowUp, Check } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
+import type { PreparedFile } from '../files/resize';
+import { refusalToasts, type Refused } from '../lib/media';
 import { canSubmit, counterVisible, enterSends, fitTextarea } from '../lib/room';
 import { Button, FOCUS_RING } from '../ui/Button';
+import { toast } from '../ui/toast';
+import { AttachButton, AttachTray, useTray } from './AttachPicker';
 import { COMPOSER_CONTEXT_ID, ComposerBar } from './room/ComposerBar';
 
 interface Props {
@@ -15,6 +19,8 @@ interface Props {
   /** Set while editing one of my messages. */
   editing: { id: string; text: string } | null;
   onSend(text: string): boolean;
+  /** Sends the tray's files with the text; says which files the outbox refused. */
+  onSendFiles(files: PreparedFile[], text: string): { refused: Refused[] };
   onEdit(id: string, text: string): boolean;
   /** Ends the reply or the edit (✕ on the bar, or Escape in the field). */
   onCancel(): void;
@@ -32,10 +38,12 @@ function finePointer(): boolean {
  * Its text is at least 16 px, or iOS zooms the page when it takes focus.
  * Editing (D11) puts the message's text in the field and turns send into "บันทึก" (`check`); what
  * was typed before comes back once the edit is saved or cancelled. A reply keeps what is typed.
+ * The + button picks files into a tray over the field (Figma P1); what is typed goes with them as their caption.
  */
-export function Composer({ disabledReason, waiting, replyTo, editing, onSend, onEdit, onCancel, onTyping }: Props) {
+export function Composer({ disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onEdit, onCancel, onTyping }: Props) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const tray = useTray();
   const area = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const latestText = useRef(text);
@@ -79,13 +87,25 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
     el.style.overflowY = fit.scrolls ? 'auto' : 'hidden';
   }, [text]);
 
-  const sendable = canSubmit({ text, offline: disabledReason === 'offline', waiting });
+  const files = editing ? 0 : tray.items.length;
+  const sendable = canSubmit({ text, offline: disabledReason === 'offline', waiting, files, busy: tray.preparing > 0 && !editing });
   const tooLong = text.length > MESSAGE_MAX;
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
     if (!sendable) return;
     setError(null);
+    if (files > 0) {
+      // A caption over the limit never gets here (the button is off and the counter is red), so no file is dropped by it.
+      const { refused } = onSendFiles(
+        tray.items.map((i) => i.file),
+        text,
+      );
+      for (const t of refusalToasts(refused)) toast(t.title, { id: t.id, description: t.description });
+      tray.clear();
+      setText('');
+      return;
+    }
     const ok = editing ? onEdit(editing.id, text) : onSend(text);
     // A saved edit gives the field back its draft (the effect above); a sent message empties it.
     if (ok && !editing) setText('');
@@ -115,12 +135,14 @@ export function Composer({ disabledReason, waiting, replyTo, editing, onSend, on
   return (
     <form ref={form} onSubmit={submit} className="flex flex-col gap-[8px]">
       <ComposerBar replyTo={replyTo} editing={editing !== null} onCancel={cancel} />
+      {!editing && (tray.items.length > 0 || tray.preparing > 0) && <AttachTray items={tray.items} preparing={tray.preparing} onRemove={tray.remove} />}
       {counterVisible(text.length) && (
         <p className={`self-end px-[8px] text-meta ${tooLong ? 'text-danger' : 'text-sub'}`}>
           {text.length}/{MESSAGE_MAX}
         </p>
       )}
       <div className="flex items-end gap-[8px]">
+        {!editing && <AttachButton disabled={waiting} onPick={(picked, asFile) => void tray.add(picked, asFile)} />}
         <label htmlFor="composer" className="sr-only">
           ข้อความ
         </label>

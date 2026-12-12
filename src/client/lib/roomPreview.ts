@@ -1,12 +1,19 @@
 import type { RoomSummary } from '@/shared/protocol';
-import type { LocalMessage, RoomState } from '../store';
+import type { Attachment } from '@/shared/files';
+import type { LocalAttachment, LocalMessage, RoomState } from '../store';
+
+/** What the chat list needs of a last message; a pending one carries its files as `localAttachments`. */
+export type PreviewMessage = Pick<LocalMessage, 'text' | 'senderId' | 'deletedAt' | 'createdAt'> & {
+  attachments?: Pick<Attachment, 'kind' | 'name'>[];
+  localAttachments?: Pick<LocalAttachment, 'kind' | 'name'>[];
+};
 
 /** Last message and unread count for the list; a loaded room is live, otherwise the server summary. */
 export function roomPreview(
   summary: RoomSummary,
   state: RoomState | undefined,
   meId: string,
-): { lastMessage: Pick<LocalMessage, 'text' | 'senderId' | 'deletedAt' | 'createdAt'> | null; unread: number } {
+): { lastMessage: PreviewMessage | null; unread: number } {
   if (!state || state.cursor === 0) return { lastMessage: summary.lastMessage, unread: summary.unread };
   const lastId = state.order[state.order.length - 1];
   const last = lastId ? state.messages.get(lastId) : undefined;
@@ -24,8 +31,21 @@ type Preview = ReturnType<typeof roomPreview>['lastMessage'];
 export function previewText(last: Preview, meId: string): string {
   if (!last) return 'ยังไม่มีข้อความ ทักทายกันได้เลย';
   if (last.deletedAt !== null) return 'ยกเลิกข้อความแล้ว';
-  const text = (last.text ?? '').replace(/\s+/g, ' ').trim();
+  // A caption wins; without one, what the files are (Figma: "รูป 3 รูป", "ไฟล์: <ชื่อไฟล์>").
+  const text = (last.text ?? '').replace(/\s+/g, ' ').trim() || attachmentPhrase(last.attachments?.length ? last.attachments : (last.localAttachments ?? []));
   return last.senderId === meId ? `คุณ: ${text}` : text;
+}
+
+/** The chat list's words for a message's files, '' when it has none. The mixed and several-videos wordings are drafts. */
+export function attachmentPhrase(files: readonly { kind: Attachment['kind']; name: string | null }[]): string {
+  const n = files.length;
+  if (n === 0) return '';
+  const first = files[0]!;
+  if (files.every((f) => f.kind === 'image')) return n === 1 ? 'รูป' : `รูป ${n} รูป`;
+  if (files.every((f) => f.kind === 'video')) return n === 1 ? 'วิดีโอ' : `วิดีโอ ${n} รายการ`;
+  if (files.every((f) => f.kind !== 'file')) return `รูปและวิดีโอ ${n} รายการ`;
+  if (n === 1) return first.name ? `ไฟล์: ${first.name}` : 'ไฟล์';
+  return `ไฟล์ ${n} รายการ`;
 }
 
 /** The chats tab's count: unread across every room, muted ones too (spec 6.4, like LINE). */

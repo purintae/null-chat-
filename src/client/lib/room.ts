@@ -79,9 +79,13 @@ export function enterSends(e: { key: string; shiftKey: boolean; isComposing: boo
   return finePointer && !e.shiftKey;
 }
 
-/** Whether the send button sends: some text, not too long, online, and the room known to be open. */
-export function canSubmit(i: { text: string; offline: boolean; waiting: boolean }): boolean {
-  return !i.offline && !i.waiting && i.text.trim().length > 0 && i.text.length <= MESSAGE_MAX;
+/**
+ * Whether the send button sends: some text or files, the text not too long, online, and the room known to be
+ * open. `files` is how many are ready in the tray; `busy` is the tray still preparing (nothing goes yet).
+ */
+export function canSubmit(i: { text: string; offline: boolean; waiting: boolean; files?: number; busy?: boolean }): boolean {
+  if (i.offline || i.waiting || i.busy || i.text.length > MESSAGE_MAX) return false;
+  return i.text.trim().length > 0 || (i.files ?? 0) > 0;
 }
 
 /**

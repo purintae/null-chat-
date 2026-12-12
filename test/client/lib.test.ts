@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { lastStatusId, messageStatus, peerCursors, statusText } from '@/client/lib/messageStatus';
 import { GROUP_GAP_MS, buildTimeline, dateLabel, firstUnreadSeq } from '@/client/lib/timeline';
-import { roomPreview } from '@/client/lib/roomPreview';
+import { previewText, roomPreview } from '@/client/lib/roomPreview';
+import { albumLayout, albumAspect, bubbleBox, formatBytes, formatDuration, fileTypeLabel, gbText, messageSnippet, progressText, refusalToasts, storageFigures } from '@/client/lib/media';
+import { canSubmit } from '@/client/lib/room';
+import type { Attachment } from '@/shared/files';
 import { addPending, applyEvents, emptyRoom } from '@/client/store';
 import type { RoomSummary } from '@/shared/protocol';
 import { createMaxBatcher, createThrottle, resendFrames } from '@/client/lib/rate';
@@ -218,5 +221,135 @@ describe('peerDisplayName', () => {
     const peer = { userId: 'u2', username: 'bob-abcdef', profileName: 'Bob', online: false, roomId: 'r1' };
     expect(peerDisplayName(peer)).toBe('Bob');
     expect(peerDisplayName({ ...peer, username: '', profileName: '' })).toBe('บัญชีที่ถูกลบ');
+  });
+});
+
+describe('albumLayout', () => {
+  it('one picture is one cell', () => expect(albumLayout(1)).toEqual({ cols: 1, rows: 1, spans: [1] }));
+  it('two sit side by side', () => expect(albumLayout(2)).toEqual({ cols: 2, rows: 1, spans: [1, 1] }));
+  it('three: the first runs the full height, two stack beside it', () =>
+    expect(albumLayout(3)).toEqual({ cols: 2, rows: 2, spans: [2, 1, 1] }));
+  it('four make a 2x2', () => expect(albumLayout(4)).toEqual({ cols: 2, rows: 2, spans: [1, 1, 1, 1] }));
+  it('five to ten still show four cells (the last carries "+N")', () => {
+    for (let n = 5; n <= 10; n++) expect(albumLayout(n)).toEqual({ cols: 2, rows: 2, spans: [1, 1, 1, 1] });
+  });
+  it('none is an empty grid', () => expect(albumLayout(0)).toEqual({ cols: 0, rows: 0, spans: [] }));
+  it('every grid fits its spans', () => {
+    for (let n = 1; n <= 10; n++) {
+      const l = albumLayout(n);
+      expect(l.spans.length).toBe(Math.min(n, 4));
+      expect(l.spans.every((s) => s >= 1 && s <= l.rows)).toBe(true);
+    }
+  });
+  it('has an aspect for each count', () => {
+    expect([1, 2, 3, 4, 9].map(albumAspect)).toEqual([1, 1.5, 1.2, 1, 1]);
+  });
+});
+
+describe('bubbleBox', () => {
+  const pic = (width: number | null, height: number | null): Attachment => ({
+    id: 'a', kind: 'image', mime: 'image/jpeg', size: 1, name: null, width, height, durationMs: null, placeholder: null, hasThumb: true,
+  });
+  it('a 3:4 portrait at 262 is 262 x 349', () => expect(bubbleBox(pic(1536, 2048), 262)).toEqual({ w: 262, h: 349 }));
+  it('a 4:3 landscape at 262 is 262 x 197', () => expect(bubbleBox(pic(2048, 1536), 262)).toEqual({ w: 262, h: 197 }));
+  it('never taller than 1.5 times its width', () => {
+    const box = bubbleBox(pic(100, 1000), 262);
+    expect(box.w).toBe(262);
+    expect(box.h).toBeLessThanOrEqual(262 * 1.5);
+  });
+  it('never flatter than half its width', () => expect(bubbleBox(pic(3000, 100), 262).h).toBe(131));
+  it('without a size it reserves a 4:3 landscape', () => expect(bubbleBox(pic(null, null), 262)).toEqual({ w: 262, h: 197 }));
+});
+
+describe('file wording', () => {
+  it('sizes in decimal units, one decimal up to 100', () => {
+    expect([512, 2_400_000, 48_100_000, 182_000_000, 8_300_000_000].map(formatBytes)).toEqual(['512 B', '2.4 MB', '48.1 MB', '182 MB', '8.3 GB']);
+  });
+  it('a duration as m:ss', () => expect([42_000, 65_000, 0].map(formatDuration)).toEqual(['0:42', '1:05', '0:00']));
+  it('the type label comes from the extension, else the mime', () => {
+    expect(fileTypeLabel('สรุป.pdf', 'application/pdf')).toBe('PDF');
+    expect(fileTypeLabel(null, 'image/heic')).toBe('HEIC');
+    expect(fileTypeLabel('x', 'application/octet-stream')).toBe('ไฟล์');
+  });
+});
+
+describe('attachment preview line', () => {
+  const att = (kind: 'image' | 'video' | 'file', name: string | null = null) => ({
+    id: Math.random().toString(), kind, mime: '', size: 1, name, width: null, height: null, durationMs: null, placeholder: null, hasThumb: false,
+  });
+  const base = { text: null, senderId: 'u2', deletedAt: null, createdAt: 1, attachments: [] as ReturnType<typeof att>[] };
+  it('three pictures', () => expect(previewText({ ...base, attachments: [att('image'), att('image'), att('image')] }, 'me')).toBe('รูป 3 รูป'));
+  it('one picture, one video', () => {
+    expect(previewText({ ...base, attachments: [att('image')] }, 'me')).toBe('รูป');
+    expect(previewText({ ...base, attachments: [att('video')] }, 'me')).toBe('วิดีโอ');
+  });
+  it('a file shows its name', () => expect(previewText({ ...base, attachments: [att('file', 'สรุปงาน.pdf')] }, 'me')).toBe('ไฟล์: สรุปงาน.pdf'));
+  it('my own gets "คุณ: "', () => expect(previewText({ ...base, senderId: 'me', attachments: [att('image'), att('image'), att('image')] }, 'me')).toBe('คุณ: รูป 3 รูป'));
+  it('the caption wins over the phrase', () => expect(previewText({ ...base, text: 'ดูนี่', attachments: [att('image')] }, 'me')).toBe('ดูนี่'));
+  it('an unsent one still says so', () => expect(previewText({ ...base, deletedAt: 5, attachments: [] }, 'me')).toBe('ยกเลิกข้อความแล้ว'));
+  it('a pending message shows its local files', () => {
+    const local = { localId: 'l', kind: 'image' as const, mime: '', size: 1, name: null, width: null, height: null, durationMs: null, placeholder: null, previewUrl: null };
+    expect(previewText({ ...base, senderId: 'me', text: '', localAttachments: [local, local] }, 'me')).toBe('คุณ: รูป 2 รูป');
+  });
+  it('roomPreview carries the attachments of the last message', () => {
+    const s = { id: 'r1', unread: 0, lastMessage: { ...msgFor(), attachments: [att('image')] } } as unknown as RoomSummary;
+    expect(previewText(roomPreview(s, undefined, 'me').lastMessage, 'me')).toBe('รูป');
+  });
+});
+function msgFor() {
+  return { id: 'm', roomId: 'r1', seq: 1, senderId: 'u2', type: 'attachment', text: '', entities: [], attachmentIds: [], replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: 1, editedAt: null, deletedAt: null };
+}
+
+describe('refusal toasts', () => {
+  it('one big file: Figma wording', () =>
+    expect(refusalToasts([{ name: 'วิดีโอร้าน-เต็ม.mov', size: 182_000_000, reason: 'too_big' }])).toEqual([
+      { id: 'refused:too_big', title: 'ไฟล์ใหญ่เกิน 100 MB', description: 'วิดีโอร้าน-เต็ม.mov (182 MB) ไม่ได้แนบไป' },
+    ]));
+  it('several big files make one toast with a count', () =>
+    expect(refusalToasts([{ name: 'a.mov', size: 150_000_000, reason: 'too_big' }, { name: 'b.mov', size: 120_000_000, reason: 'too_big' }])[0]!.description).toBe(
+      'a.mov (150 MB) และอีก 1 ไฟล์ ไม่ได้แนบไป',
+    ));
+  it('an empty file has its own toast; no refusals no toast', () => {
+    expect(refusalToasts([{ name: null, size: 0, reason: 'empty' }])).toEqual([{ id: 'refused:empty', title: 'ไฟล์ว่างเปล่า', description: 'ไฟล์ ไม่ได้แนบไป' }]);
+    expect(refusalToasts([])).toEqual([]);
+  });
+});
+
+describe('storage card', () => {
+  const lim = { warnBytes: 8_000_000_000, blockBytes: 9_500_000_000 };
+  it('says GB with one decimal and no trailing zero', () => expect([8_300_000_000, 8_000_000_000, 9_500_000_000, 200_000_000].map(gbText)).toEqual(['8.3 GB', '8 GB', '9.5 GB', '200 MB']));
+  it('puts the marks at 8 and 9.5 of the 10 GB bar', () => {
+    const f = storageFigures({ usedBytes: 8_300_000_000, ...lim });
+    expect(f.fill).toBeCloseTo(0.83);
+    expect(f.warnAt).toBeCloseTo(0.8);
+    expect(f.blockAt).toBeCloseTo(0.95);
+    expect(f.level).toBe('warn');
+    expect(gbText(f.leftBytes)).toBe('1.2 GB');
+  });
+  it('is ok below the warning and full at the block', () => {
+    expect(storageFigures({ usedBytes: 1, ...lim }).level).toBe('ok');
+    expect(storageFigures({ usedBytes: 9_500_000_000, ...lim })).toMatchObject({ level: 'full', leftBytes: 0 });
+  });
+  it('a limit above the quota stretches the bar so the marks stay on it', () =>
+    expect(storageFigures({ usedBytes: 1, warnBytes: 1, blockBytes: 20_000_000_000 }).blockAt).toBe(1));
+  it('upload progress shares its unit', () => {
+    expect(progressText(7_600_000, 18_200_000)).toBe('7.6 / 18.2 MB');
+    expect(progressText(900_000, 18_200_000)).toBe('900 KB / 18.2 MB');
+  });
+});
+
+describe('composer with files', () => {
+  const ok = { offline: false, waiting: false };
+  it('files alone can be sent; a long caption or a tray still preparing cannot', () => {
+    expect(canSubmit({ text: '', files: 2, ...ok })).toBe(true);
+    expect(canSubmit({ text: '', files: 0, ...ok })).toBe(false);
+    expect(canSubmit({ text: 'x'.repeat(10_000), files: 2, ...ok })).toBe(false);
+    expect(canSubmit({ text: '', files: 2, busy: true, ...ok })).toBe(false);
+    expect(canSubmit({ text: '', files: 2, offline: true, waiting: false })).toBe(false);
+  });
+  it('a reply to a picture quotes what it is', () => {
+    const m = { text: '', attachments: [{ id: 'a', kind: 'image' as const, mime: '', size: 1, name: null, width: null, height: null, durationMs: null, placeholder: null, hasThumb: false }] };
+    expect(messageSnippet(m)).toBe('รูป');
+    expect(messageSnippet({ ...m, text: 'ดูนี่' })).toBe('ดูนี่');
   });
 });

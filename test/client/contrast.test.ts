@@ -138,3 +138,18 @@ describe('tab bar: the selected icon', () => {
     });
   }
 });
+
+describe('media tokens (Figma media/bg, media/ink)', () => {
+  it('are declared once, the same in both themes (not in the dark block)', () => {
+    expect(light['media-bg']).toBe('#0e0c0a');
+    expect(light['media-ink']).toBe('#f5f2ed');
+    expect(dark['media-bg']).toBeUndefined();
+    expect(dark['media-ink']).toBeUndefined();
+  });
+  it('ink on the bg sheet passes AA, and on its lightest laid over a white picture (55%) passes 3 for large type', () => {
+    expect(contrast(light['media-ink'], light['media-bg'])).toBeGreaterThanOrEqual(4.5);
+    const over = (alpha: number) => '#' + [1, 3, 5].map((i) => Math.round(alpha * parseInt(light['media-bg'].slice(i, i + 2), 16) + (1 - alpha) * 255).toString(16).padStart(2, '0')).join('');
+    expect(contrast(light['media-ink'], over(0.55))).toBeGreaterThanOrEqual(3);
+    expect(contrast(light['media-ink'], over(0.65))).toBeGreaterThanOrEqual(4.5);
+  });
+});

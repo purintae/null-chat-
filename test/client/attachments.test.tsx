@@ -1,0 +1,111 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { AttachmentBody, UploadLine } from '@/client/components/AttachmentBubble';
+import type { OutboxStatus } from '@/client/files/outbox';
+import type { ViewAttachment } from '@/client/lib/media';
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+beforeAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+});
+afterAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+const view = (over: Partial<ViewAttachment> = {}): ViewAttachment => ({
+  key: 'k', kind: 'image', mime: 'image/jpeg', size: 1_000_000, name: null, width: 1536, height: 2048, durationMs: null, placeholder: null,
+  thumbUrl: '/api/files/a/thumb', fullUrl: '/api/files/a', id: 'a', ...over,
+});
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ status: 206, body: null })));
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function show(files: ViewAttachment[], upload?: OutboxStatus, extra: { onOpenMedia?: (m: string, a: string) => void; onCancel?: () => void } = {}) {
+  await act(async () =>
+    root.render(
+      <AttachmentBody messageId="m1" mine files={files} tabStop overlayTime={null} upload={upload} onOpenMedia={extra.onOpenMedia ?? (() => undefined)} onCancel={extra.onCancel ?? (() => undefined)} />,
+    ),
+  );
+}
+
+it('holds a portrait picture box (262 x 349) before anything loads, and opens it on a tap', async () => {
+  const open = vi.fn();
+  await show([view()], undefined, { onOpenMedia: open });
+  const box = host.firstElementChild as HTMLElement;
+  expect(box.style.width).toBe('262px');
+  expect(box.style.aspectRatio).toBe('262 / 349');
+  const img = host.querySelector('img') as HTMLImageElement;
+  expect(img.className).toContain('opacity-0');
+  expect(img.className).toContain('motion-reduce:transition-none');
+  await act(async () => (host.querySelector('button') as HTMLButtonElement).click());
+  expect(open).toHaveBeenCalledWith('m1', 'a');
+});
+
+it('an album shows four cells and "+3" for seven', async () => {
+  await show(Array.from({ length: 7 }, (_, i) => view({ key: `k${i}`, id: `a${i}` })));
+  expect(host.querySelectorAll('button')).toHaveLength(4);
+  expect(host.textContent).toContain('+3');
+});
+
+it('a video shows its length', async () => {
+  await show([view({ kind: 'video', durationMs: 65_000 })]);
+  expect(host.textContent).toContain('1:05');
+});
+
+it('a file is a download link with its size, type and "sent as file"', async () => {
+  await show([view({ kind: 'file', mime: 'image/heic', name: 'IMG_2041.HEIC', size: 3_100_000, thumbUrl: null })]);
+  const a = host.querySelector('a') as HTMLAnchorElement;
+  expect(a.getAttribute('href')).toBe('/api/files/a');
+  expect(a.hasAttribute('download')).toBe(true);
+  expect(host.textContent).toContain('IMG_2041.HEIC');
+  expect(host.textContent).toContain('3.1 MB · HEIC · ส่งเป็นไฟล์');
+});
+
+it('a file the server no longer has says so and is not a link', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ status: 404, body: null })));
+  await show([view({ kind: 'file', mime: 'application/pdf', name: 'gone-file.pdf', thumbUrl: null, id: 'gone', fullUrl: '/api/files/gone' })]);
+  await act(async () => undefined);
+  expect(host.textContent).toContain('ไฟล์นี้ถูกลบแล้ว');
+  expect(host.querySelector('a')).toBeNull();
+});
+
+it('uploading: a ring with ✕ that cancels, only before the frame is sending', async () => {
+  const cancel = vi.fn();
+  await show([view({ id: null, fullUrl: null, thumbUrl: 'blob:x' })], { kind: 'uploading', pct: 64 }, { onCancel: cancel });
+  const ring = host.querySelector('[role="progressbar"]') as HTMLElement;
+  expect(ring.getAttribute('aria-valuenow')).toBe('64');
+  await act(async () => (host.querySelector('button[aria-label="ยกเลิกการส่งไฟล์"]') as HTMLButtonElement).click());
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await show([view({ id: null, fullUrl: null, thumbUrl: 'blob:x' })], { kind: 'sending' });
+  expect(host.querySelector('button[aria-label="ยกเลิกการส่งไฟล์"]')).toBeNull();
+});
+
+it('a file going up shows a bar and "7.6 / 18.2 MB"', async () => {
+  await show([view({ kind: 'file', id: null, fullUrl: null, thumbUrl: null, name: 'เมนู.pdf', mime: 'application/pdf', size: 18_200_000 })], { kind: 'uploading', pct: 42 });
+  expect(host.textContent).toContain('7.6 / 18.2 MB');
+});
+
+it('the line under the bubble: progress, retry, and the full-storage refusal with no retry', async () => {
+  const retry = vi.fn();
+  await act(async () => root.render(<UploadLine upload={{ kind: 'uploading', pct: 64 }} onRetry={retry} />));
+  expect(host.textContent).toBe('กำลังอัป 64%');
+  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'upload_failed', retryable: true }} onRetry={retry} />));
+  expect(host.textContent).toBe('อัปโหลดไม่สำเร็จ · แตะเพื่อลองใหม่');
+  await act(async () => (host.querySelector('button') as HTMLButtonElement).click());
+  expect(retry).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(<UploadLine upload={{ kind: 'failed', reason: 'storage_full', retryable: false }} onRetry={retry} />));
+  expect(host.textContent).toBe('ส่งไม่ได้ · พื้นที่เก็บไฟล์ของแอปเต็ม');
+  expect(host.querySelector('button')).toBeNull();
+});

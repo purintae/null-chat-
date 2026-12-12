@@ -1,11 +1,14 @@
 import { Ellipsis, RefreshCw, Reply } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
+import type { OutboxStatus } from '../files/outbox';
+import { isMedia, viewAttachments } from '../lib/media';
 import type { MsgStatus } from '../lib/messageStatus';
 import { statusText } from '../lib/messageStatus';
 import { messageGap } from '../lib/room';
 import type { LocalMessage } from '../store';
 import { FOCUS_RING } from '../ui/Button';
+import { AttachmentBody, TimePill, UploadLine, type OpenMedia } from './AttachmentBubble';
 
 export interface ReplyPreview {
   senderName: string;
@@ -36,7 +39,13 @@ interface Props {
   editing: boolean;
   /** The list's one tab stop (roving tabindex, spec 13). */
   tabStop: boolean;
+  /** What its files are doing (my pending message with files); undefined once it is confirmed. */
+  upload: OutboxStatus | undefined;
   onRetry(): void;
+  /** ✕ on a file still being prepared or uploaded. */
+  onCancel(): void;
+  /** A picture or video was tapped (Task 16 opens the viewer). */
+  onOpenMedia: OpenMedia;
   onJumpToReply(): void;
   /** Opens the message menu against the bubble: long press, right click, "…", Enter or the ContextMenu key. */
   onOpenMenu(anchor: HTMLElement): void;
@@ -75,8 +84,19 @@ export function MessageItem(p: Props) {
   const deleted = message.deletedAt !== null;
   const failed = message.status === 'failed';
   const menuable = hasActions(actions);
+  const files = deleted ? [] : viewAttachments(message);
+  const hasFiles = files.length > 0;
+  const caption = !deleted && message.text !== null && message.text.trim() !== '' ? message.text : null;
+  // Nothing but pictures and videos: the time sits on the picture (Figma P2), not in a bar under it.
+  const timeOnMedia = hasFiles && caption === null && !failed && p.reply === null && files.every(isMedia);
   const bubble = mine ? 'bg-bubble-mine text-on-mine' : 'bg-bubble-peer text-ink';
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
+  const timeContent = (
+    <>
+      {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
+      <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>
+    </>
+  );
 
   const bubbleRef = useRef<HTMLDivElement>(null);
   const latest = useRef(p);
@@ -204,22 +224,35 @@ export function MessageItem(p: Props) {
           style={sliding ? { translate: `${slide.offset}px 0` } : undefined}
           // A failed send fades to 75% (FAILED_BUBBLE_OPACITY): Figma's 55% left its text under AA.
           // It snaps back with an ease-out and no overshoot (spec 10.4); it follows the finger with no lag.
-          className={`relative flex max-w-full min-w-0 flex-col gap-[4px] rounded-[20px] px-[14px] py-[9px] select-none [-webkit-touch-callout:none] [touch-action:pan-y_pinch-zoom] ${
+          className={`relative flex max-w-full min-w-0 flex-col rounded-[20px] select-none [-webkit-touch-callout:none] [touch-action:pan-y_pinch-zoom] ${
             sliding ? 'transition-[scale,box-shadow]' : 'transition-[scale,box-shadow,translate]'
-          } duration-200 ease-out ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
+          } duration-200 ease-out ${hasFiles ? 'overflow-hidden' : 'gap-[4px] px-[14px] py-[9px]'} ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
         >
-          {p.reply && !deleted && <ReplyQuote reply={p.reply} mine={mine} tabStop={p.tabStop} onJump={p.onJumpToReply} />}
+          {p.reply && !deleted && (
+            <div className={hasFiles ? 'px-[14px] pt-[9px]' : 'contents'}>
+              <ReplyQuote reply={p.reply} mine={mine} tabStop={p.tabStop} onJump={p.onJumpToReply} />
+            </div>
+          )}
+          {hasFiles && (
+            <AttachmentBody
+              messageId={message.id}
+              mine={mine}
+              files={files}
+              tabStop={p.tabStop}
+              overlayTime={timeOnMedia ? <TimePill>{timeContent}</TimePill> : null}
+              upload={p.upload}
+              onOpenMedia={p.onOpenMedia}
+              onCancel={p.onCancel}
+            />
+          )}
           {deleted ? (
             <p className={`text-body ${meta}`}>ยกเลิกข้อความแล้ว</p>
           ) : (
-            <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{message.text}</p>
+            caption !== null && <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${hasFiles ? 'px-[14px] pt-[9px]' : ''}`}>{caption}</p>
           )}
           {/* A failed send has no time: it never reached the server (Figma D11). */}
-          {!failed && (
-            <p className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta}`}>
-              {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
-              <time dateTime={new Date(message.createdAt).toISOString()}>{clock(message.createdAt)}</time>
-            </p>
+          {!failed && !timeOnMedia && (
+            <p className={`flex justify-end gap-[6px] text-meta whitespace-nowrap ${meta} ${hasFiles ? 'px-[14px] pt-[4px] pb-[9px]' : ''}`}>{timeContent}</p>
           )}
         </div>
         {/* Where there is a mouse, "…" shows beside the bubble on hover (spec 4.4 A). Out of the tab order
@@ -240,7 +273,10 @@ export function MessageItem(p: Props) {
         )}
       </div>
 
-      {mine && p.showStatus && failed && (
+      {mine && hasFiles && p.upload ? (
+        <UploadLine upload={p.upload} onRetry={p.onRetry} />
+      ) : null}
+      {mine && p.showStatus && failed && !(hasFiles && p.upload) && (
         <button
           type="button"
           onClick={p.onRetry}
@@ -251,7 +287,7 @@ export function MessageItem(p: Props) {
           ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง
         </button>
       )}
-      {mine && p.showStatus && !failed && p.status && (
+      {mine && p.showStatus && !failed && p.status && !(hasFiles && p.upload) && (
         <p aria-live="polite" className="mt-[4px] text-meta text-sub">
           {statusText[p.status]}
         </p>

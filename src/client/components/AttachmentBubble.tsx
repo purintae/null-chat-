@@ -1,0 +1,363 @@
+import { CircleAlert, File as FileIcon, FileArchive, FileAudio, FileImage, FileText, FileVideo, FileX, ImageOff, Loader, Play, RefreshCw, X, type LucideIcon } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { OutboxStatus } from '../files/outbox';
+import { albumAspect, albumLayout, bubbleBox, fileTypeLabel, formatBytes, formatDuration, isMedia, MEDIA_MAX_W, progressText, type ViewAttachment } from '../lib/media';
+import { FOCUS_RING } from '../ui/Button';
+
+/** Opens a picture or video full screen (Task 16 wires it to the viewer; until then it may do nothing). */
+export type OpenMedia = (messageId: string, attachmentId: string) => void;
+
+/** The sheet laid over a picture: dark in both themes, at the opacities of Figma (time and length 65%). */
+const PILL = 'rounded-full bg-media-bg/65 px-[8px] py-[2px] text-meta whitespace-nowrap text-media-ink';
+
+const cancellable = (u: OutboxStatus | undefined): boolean => u?.kind === 'preparing' || u?.kind === 'uploading';
+
+// ---- loading a picture: placeholder first, then the thumb fades in; a 404 says the file is gone ----
+
+type Load = 'loading' | 'loaded' | 'gone' | 'error';
+
+/** Whether the server says this file no longer exists. A network failure is not "gone". */
+async function isGone(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { headers: { range: 'bytes=0-0' }, credentials: 'same-origin' });
+    void res.body?.cancel();
+    return res.status === 404;
+  } catch {
+    return false;
+  }
+}
+
+function useLoad(url: string | null) {
+  const [state, setState] = useState<Load>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const [seen, setSeen] = useState(url);
+  if (seen !== url) {
+    setSeen(url);
+    setState('loading');
+  }
+  return {
+    state,
+    attempt,
+    onLoad: () => setState('loaded'),
+    onError: () => {
+      if (url) void isGone(url).then((gone) => setState(gone ? 'gone' : 'error'));
+    },
+    retry: () => {
+      setState('loading');
+      setAttempt((n) => n + 1);
+    },
+  };
+}
+
+/** One picture or video in its box: the blurred placeholder, the thumb fading in over it (not under reduced motion). */
+function MediaTile({ a, tabStop, openable, onOpen, more }: { a: ViewAttachment; tabStop: boolean; openable: boolean; onOpen(): void; more?: number }) {
+  const load = useLoad(a.thumbUrl);
+  const video = a.kind === 'video';
+  const gone = load.state === 'gone';
+  const failed = load.state === 'error';
+  const label = more ? `ดูอีก ${more} รายการ` : video ? 'เปิดวิดีโอ' : 'เปิดรูป';
+  return (
+    <button
+      type="button"
+      tabIndex={tabStop ? 0 : -1}
+      aria-label={gone ? 'ไฟล์นี้ถูกลบแล้ว' : failed ? 'โหลดไม่ได้ แตะเพื่อลองใหม่' : label}
+      disabled={gone || (!failed && !openable)}
+      onClick={failed ? load.retry : onOpen}
+      className={`relative block size-full cursor-pointer overflow-hidden disabled:cursor-default ${video && !a.thumbUrl ? 'bg-media-bg' : 'bg-chip'} ${FOCUS_RING}`}
+    >
+      {a.placeholder && <img aria-hidden alt="" src={a.placeholder} draggable={false} className="absolute inset-0 size-full scale-110 object-cover blur-[10px]" />}
+      {a.thumbUrl && !gone && (
+        <img
+          key={load.attempt}
+          alt=""
+          src={a.thumbUrl}
+          draggable={false}
+          decoding="async"
+          onLoad={load.onLoad}
+          onError={load.onError}
+          className={`absolute inset-0 size-full object-cover transition-opacity duration-200 ease-out motion-reduce:transition-none ${load.state === 'loaded' ? 'opacity-100' : 'opacity-0'}`}
+        />
+      )}
+      {gone && (
+        <span className="absolute inset-0 flex flex-col items-center justify-center gap-[8px] bg-media-bg/60 px-[12px] text-center text-secondary text-media-ink">
+          <ImageOff aria-hidden className="size-[28px]" />
+          ไฟล์นี้ถูกลบแล้ว
+        </span>
+      )}
+      {failed && (
+        <span className="absolute inset-0 flex flex-col items-center justify-center gap-[8px] bg-media-bg/60 px-[12px] text-center text-secondary text-media-ink">
+          <RefreshCw aria-hidden className="size-[24px]" />
+          โหลดไม่ได้ แตะเพื่อลองใหม่
+        </span>
+      )}
+      {video && !gone && !failed && (
+        <>
+          <span aria-hidden className="absolute top-1/2 left-1/2 flex size-[52px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-media-bg/55 text-media-ink">
+            <Play className="size-[24px] fill-current" />
+          </span>
+          {a.durationMs !== null && (
+            <span className={`absolute bottom-[8px] left-[8px] ${PILL}`}>
+              <span className="sr-only">ความยาว </span>
+              {formatDuration(a.durationMs)}
+            </span>
+          )}
+        </>
+      )}
+      {more !== undefined && more > 0 && (
+        <span aria-hidden className="absolute inset-0 flex items-center justify-center bg-media-bg/55 text-title-lg font-bold text-media-ink">
+          +{more}
+        </span>
+      )}
+    </button>
+  );
+}
+
+// ---- upload state: the ring on media, the bar on a file ----
+
+const RING_R = 26;
+const RING_LEN = 2 * Math.PI * RING_R;
+
+/** A ring (progress) with ✕ in it while the upload can still be cancelled (R40: not once it is sending). */
+function UploadRing({ upload, onCancel }: { upload: OutboxStatus; onCancel(): void }) {
+  const pct = upload.kind === 'uploading' ? upload.pct : upload.kind === 'sending' ? 100 : 0;
+  const spin = upload.kind === 'preparing';
+  return (
+    <div className="absolute inset-0 flex items-center justify-center bg-media-bg/30">
+      <div
+        role="progressbar"
+        aria-label={spin ? 'กำลังเตรียมไฟล์' : 'กำลังอัป'}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={upload.kind === 'uploading' ? pct : undefined}
+        className="relative flex size-[56px] items-center justify-center rounded-full bg-media-bg/55 text-media-ink"
+      >
+        <svg aria-hidden viewBox="0 0 56 56" className={`absolute inset-0 size-full -rotate-90 ${spin ? 'motion-safe:animate-spin' : ''}`}>
+          <circle cx="28" cy="28" r={RING_R} fill="none" strokeWidth="3" className="stroke-media-ink/30" />
+          <circle
+            cx="28"
+            cy="28"
+            r={RING_R}
+            fill="none"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeDasharray={RING_LEN}
+            strokeDashoffset={RING_LEN * (1 - (spin ? 25 : pct) / 100)}
+            className="stroke-media-ink"
+          />
+        </svg>
+        {cancellable(upload) ? (
+          <button type="button" aria-label="ยกเลิกการส่งไฟล์" onClick={onCancel} className={`relative flex size-[40px] cursor-pointer items-center justify-center rounded-full ${FOCUS_RING}`}>
+            <X aria-hidden className="size-[20px]" />
+          </button>
+        ) : (
+          <Loader aria-hidden className="relative size-[20px] motion-safe:animate-spin" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The line under my bubble while its files go: the progress, or what went wrong and what to do (Figma P6, P10.2). */
+export function UploadLine({ upload, onRetry }: { upload: OutboxStatus; onRetry(): void }) {
+  if (upload.kind === 'failed') {
+    if (upload.retryable) {
+      return (
+        <button type="button" onClick={onRetry} className={`flex min-h-[32px] cursor-pointer items-center gap-[6px] rounded-full text-meta text-danger ${FOCUS_RING}`}>
+          <RefreshCw aria-hidden className="size-[14px] shrink-0" />
+          {upload.reason === 'send_failed' ? 'ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง' : 'อัปโหลดไม่สำเร็จ · แตะเพื่อลองใหม่'}
+        </button>
+      );
+    }
+    return (
+      <p role="status" className="flex min-h-[32px] items-center gap-[6px] text-meta text-danger">
+        <CircleAlert aria-hidden className="size-[14px] shrink-0" />
+        {upload.reason === 'storage_full' ? 'ส่งไม่ได้ · พื้นที่เก็บไฟล์ของแอปเต็ม' : upload.reason === 'too_big' ? 'ส่งไม่ได้ · ไฟล์ใหญ่เกิน 100 MB' : 'ส่งไม่ได้'}
+      </p>
+    );
+  }
+  const text = upload.kind === 'preparing' ? 'กำลังเตรียมไฟล์' : upload.kind === 'uploading' ? `กำลังอัป ${upload.pct}%` : 'กำลังส่ง';
+  return <p className="mt-[4px] text-meta text-sub">{text}</p>;
+}
+
+// ---- the media block: one picture or video, or an album ----
+
+function MediaBlock(p: {
+  messageId: string;
+  media: ViewAttachment[];
+  tabStop: boolean;
+  overlayTime: ReactNode;
+  upload: OutboxStatus | undefined;
+  onOpenMedia: OpenMedia;
+  onCancel(): void;
+}) {
+  const { media, upload } = p;
+  const uploading = upload !== undefined && upload.kind !== 'failed';
+  const open = (a: ViewAttachment) => () => {
+    if (a.id) p.onOpenMedia(p.messageId, a.id);
+  };
+  const overlay = (
+    <>
+      {p.overlayTime && <span className="absolute right-[8px] bottom-[8px]">{p.overlayTime}</span>}
+      {uploading && <UploadRing upload={upload} onCancel={p.onCancel} />}
+    </>
+  );
+
+  if (media.length === 1) {
+    const a = media[0]!;
+    const box = bubbleBox(a, MEDIA_MAX_W);
+    return (
+      // The final box is held from the first paint (width and ratio), so nothing moves when the picture arrives.
+      <div className="relative max-w-full" style={{ width: box.w, aspectRatio: `${box.w} / ${box.h}` }}>
+        <MediaTile a={a} tabStop={p.tabStop} openable={a.id !== null && !uploading} onOpen={open(a)} />
+        {overlay}
+      </div>
+    );
+  }
+
+  const layout = albumLayout(media.length);
+  const shown = media.slice(0, layout.spans.length);
+  const rest = media.length - shown.length;
+  return (
+    <div className="relative max-w-full" style={{ width: MEDIA_MAX_W, aspectRatio: albumAspect(media.length) }}>
+      <div className="absolute inset-0 grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${layout.cols}, 1fr)`, gridTemplateRows: `repeat(${layout.rows}, 1fr)` }}>
+        {shown.map((a, i) => (
+          <div key={a.key} className="relative min-h-0 min-w-0" style={{ gridRow: `span ${layout.spans[i]}` }}>
+            <MediaTile a={a} tabStop={p.tabStop} openable={a.id !== null && !uploading} onOpen={open(a)} {...(i === shown.length - 1 && rest > 0 ? { more: rest } : {})} />
+          </div>
+        ))}
+      </div>
+      {overlay}
+    </div>
+  );
+}
+
+// ---- file rows ----
+
+function iconFor(a: ViewAttachment): LucideIcon {
+  const type = fileTypeLabel(a.name, a.mime);
+  if (/^(ZIP|RAR|7Z|TAR|GZ)$/.test(type)) return FileArchive;
+  if (a.mime.startsWith('image/')) return FileImage;
+  if (a.mime.startsWith('video/')) return FileVideo;
+  if (a.mime.startsWith('audio/')) return FileAudio;
+  if (/^(PDF|DOC|DOCX|TXT|RTF|MD|CSV|XLS|XLSX|PPT|PPTX|PAGES|KEY|NUMBERS)$/.test(type) || a.mime.startsWith('text/')) return FileText;
+  return FileIcon;
+}
+
+/** Each file is asked about once a session. */
+const goneFiles = new Map<string, Promise<boolean>>();
+
+/** Whether a file on the server is gone (a 404): a file row has no picture to fail, so it asks. */
+function useGone(url: string | null): boolean {
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    let ask = goneFiles.get(url);
+    if (!ask) {
+      ask = isGone(url);
+      goneFiles.set(url, ask);
+    }
+    void ask.then((g) => live && setGone(g));
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return gone;
+}
+
+function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mine: boolean; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void }) {
+  const gone = useGone(a.fullUrl);
+  const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
+  const Icon = gone ? FileX : iconFor(a);
+  const uploading = upload !== undefined && upload.kind !== 'failed';
+  const pct = upload?.kind === 'uploading' ? upload.pct : upload?.kind === 'sending' ? 100 : 0;
+  // A picture or video that was sent as a file says so (Figma: "3.1 MB · HEIC · ส่งเป็นไฟล์").
+  const asFile = a.mime.startsWith('image/') || a.mime.startsWith('video/');
+  const circle = `grid size-[40px] shrink-0 place-items-center rounded-full ${mine ? 'bg-on-mine/15' : 'bg-bg'}`;
+  const row = 'flex w-[262px] max-w-full items-center gap-[12px] px-[12px] py-[10px]';
+  const name = <span className="line-clamp-2 text-secondary font-bold [overflow-wrap:anywhere]">{a.name ?? 'ไฟล์'}</span>;
+
+  const body = uploading ? (
+    <>
+      {cancellable(upload) ? (
+        <button type="button" aria-label="ยกเลิกการส่งไฟล์" onClick={onCancel} className={`${circle} cursor-pointer ${FOCUS_RING}`}>
+          <X aria-hidden className="size-[20px]" />
+        </button>
+      ) : (
+        <span className={circle}>
+          <Loader aria-hidden className="size-[20px] motion-safe:animate-spin" />
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-col gap-[4px]">
+        {name}
+        <span role="progressbar" aria-label="กำลังอัป" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="h-[3px] overflow-hidden rounded-full bg-current/25">
+          <span className="block h-full rounded-full bg-current" style={{ width: `${pct}%` }} />
+        </span>
+        <span className={`text-caption ${meta}`}>{progressText((a.size * pct) / 100, a.size)}</span>
+      </span>
+    </>
+  ) : (
+    <>
+      <span aria-hidden className={circle}>
+        <Icon className="size-[20px]" />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        {gone ? (
+          <span className={`text-secondary ${meta}`}>ไฟล์นี้ถูกลบแล้ว</span>
+        ) : (
+          <>
+            {name}
+            <span className={`text-caption ${meta}`}>
+              {formatBytes(a.size)} · {fileTypeLabel(a.name, a.mime)}
+              {asFile && ' · ส่งเป็นไฟล์'}
+            </span>
+          </>
+        )}
+      </span>
+    </>
+  );
+
+  // Tapping a file downloads it (R41); a file still going up, or gone, is not a link.
+  if (a.fullUrl && !uploading && !gone) {
+    return (
+      <a href={a.fullUrl} download={a.name ?? ''} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${FOCUS_RING}`}>
+        {body}
+      </a>
+    );
+  }
+  return <div className={row}>{body}</div>;
+}
+
+/**
+ * The files of a message inside its bubble (spec 7.4, Figma P2–P6): pictures and videos edge to edge
+ * (one in its own box, several as an album), then a row for each other file. The caption and the time
+ * are the bubble's. `overlayTime` is the time laid over the media when the message has nothing else.
+ */
+export function AttachmentBody(p: {
+  messageId: string;
+  mine: boolean;
+  files: ViewAttachment[];
+  tabStop: boolean;
+  overlayTime: ReactNode;
+  upload: OutboxStatus | undefined;
+  onOpenMedia: OpenMedia;
+  onCancel(): void;
+}) {
+  const media = p.files.filter(isMedia);
+  const rest = p.files.filter((f) => !isMedia(f));
+  return (
+    <>
+      {media.length > 0 && (
+        <MediaBlock messageId={p.messageId} media={media} tabStop={p.tabStop} overlayTime={p.overlayTime} upload={p.upload} onOpenMedia={p.onOpenMedia} onCancel={p.onCancel} />
+      )}
+      {rest.map((f) => (
+        <FileRow key={f.key} a={f} mine={p.mine} tabStop={p.tabStop} upload={p.upload} onCancel={p.onCancel} />
+      ))}
+    </>
+  );
+}
+
+/** The time as a sheet over the media. */
+export function TimePill({ children }: { children: ReactNode }) {
+  return <span className={`flex gap-[6px] ${PILL}`}>{children}</span>;
+}

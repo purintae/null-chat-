@@ -149,6 +149,8 @@ export const api = {
   adminLoginCode: (username: string) => post<{ code: string; expiresAt: number }>('/admin/login-codes', { username }),
   adminLookup: (username: string) =>
     get<AdminUser>(`/admin/users/by-username/${enc(username)}`),
+  /** File storage used and its two limits, in bytes (admin only). */
+  adminStorage: () => get<{ usedBytes: number; warnBytes: number; blockBytes: number }>('/admin/storage'),
   adminDisableUser: (id: string) => post<unknown>(`/admin/users/${enc(id)}/disable`),
   adminDeleteUser: (id: string) => del<unknown>(`/admin/users/${enc(id)}`),
 };

@@ -1,9 +1,12 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
+import type { OutboxStatus } from '../../files/outbox';
+import { messageSnippet } from '../../lib/media';
 import { messageActions, rovingStop, rovingTarget } from '../../lib/messageActions';
 import { messageStatus, type PeerCursors } from '../../lib/messageStatus';
-import { short, showsStatusLine } from '../../lib/room';
+import { showsStatusLine } from '../../lib/room';
 import type { TimelineItem } from '../../lib/timeline';
 import type { RoomState } from '../../store';
+import type { OpenMedia } from '../AttachmentBubble';
 import { MENU_HINT_ID, MessageItem } from '../MessageItem';
 
 /**
@@ -29,7 +32,13 @@ export function Timeline(p: {
   liftedId: string | null;
   /** The message being edited in the composer. */
   editingId: string | null;
+  /** What each of my pending messages with files is doing, by message id. */
+  outbox: Readonly<Record<string, OutboxStatus>>;
   onRetry(id: string): void;
+  /** ✕ on a file being prepared or uploaded. */
+  onCancel(id: string): void;
+  /** A picture or video was tapped (`onOpenMedia(messageId, attachmentId)`). */
+  onOpenMedia: OpenMedia;
   onJump(id: string): void;
   onOpenMenu(id: string, anchor: HTMLElement): void;
   onReply(id: string): void;
@@ -81,7 +90,7 @@ export function Timeline(p: {
           const reply = m.replyToId
             ? {
                 senderName: orig ? (orig.senderId === meId ? 'คุณ' : peerName) : '',
-                text: orig ? short(orig.text) : null,
+                text: orig ? messageSnippet(orig) : null,
                 deleted: orig ? orig.deletedAt !== null : false,
               }
             : null;
@@ -100,7 +109,10 @@ export function Timeline(p: {
                 lifted={p.liftedId === m.id}
                 editing={p.editingId === m.id}
                 tabStop={stop === m.id}
+                upload={p.outbox[m.id]}
                 onRetry={() => p.onRetry(m.id)}
+                onCancel={() => p.onCancel(m.id)}
+                onOpenMedia={p.onOpenMedia}
                 onJumpToReply={() => replyTo && p.onJump(replyTo)}
                 onOpenMenu={(anchor) => p.onOpenMenu(m.id, anchor)}
                 onSwipeReply={() => p.onReply(m.id)}

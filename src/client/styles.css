@@ -50,6 +50,10 @@
   --color-attention: #f2eadb;
   --color-online: #2e8b57;
   --color-danger: #b3261e;
+  /* Always dark, in both themes (Figma `media/bg`, `media/ink`): under a viewer, and the sheets laid over
+     a picture (time and length 65%, "ไฟล์นี้ถูกลบแล้ว" 60%, "+N" and the play button 55%). Not in the dark block below. */
+  --color-media-bg: #0e0c0a;
+  --color-media-ink: #f5f2ed;
 
   /* Type scale: px / 17 in rem (1rem = the user's body size on iOS). */
   --text-display: 2.353rem;

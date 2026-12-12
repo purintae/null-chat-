@@ -9,8 +9,9 @@ import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '..
 import { Timeline } from '../components/room/Timeline';
 import { useMessageMenu } from '../components/room/useMessageMenu';
 import { peerDisplayName } from '../copy';
+import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
-import { composerSlot, isNearBottom, short, showScrollDown, unseenCount } from '../lib/room';
+import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
 import { useRooms } from '../rooms';
@@ -21,6 +22,8 @@ import { toast } from '../ui/toast';
 import { NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
+/** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
+const toldFull = new Set<string>();
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 
 /**
@@ -43,7 +46,7 @@ const LIST_SPACE: CSSProperties = {
 export function Room({ roomId }: { roomId: string }) {
   const nav = useNav();
   const { me } = useSession();
-  const { rooms, roomsError, refreshRooms, states, meta, openRoom, loadOlder, ensureMessage, send, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
+  const { rooms, roomsError, refreshRooms, states, meta, openRoom, loadOlder, ensureMessage, send, sendFiles, outboxStatus, cancelSend, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
     useRooms();
   const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
   const bottomChrome = useBarChrome('bottom');
@@ -266,6 +269,16 @@ export function Room({ roomId }: { roomId: string }) {
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
   const unseen = unseenCount(messages, sinceId, me.id);
   const nudge = usePasswordNudge(!me.hasPassword && messages.some((m) => m.senderId !== me.id));
+  // A picture or video was tapped. Task 16 wires this to the full-screen viewer.
+  const onOpenMedia = useCallback((_messageId: string, _attachmentId: string) => undefined, []);
+  // The app's storage is full: said once for the message that hit it, not at every render (Figma P10.2).
+  useEffect(() => {
+    for (const [id, st] of Object.entries(outboxStatus)) {
+      if (st.kind !== 'failed' || st.reason !== 'storage_full' || toldFull.has(id) || !state?.messages.has(id)) continue;
+      toldFull.add(id);
+      toast('พื้นที่เก็บไฟล์ของแอปเต็มแล้ว', { id: 'storage-full', description: 'ตอนนี้ส่งได้แค่ข้อความ' });
+    }
+  }, [outboxStatus, state?.messages]);
   const typingNow = typingUsers(roomId).length > 0;
   const replyTarget = replyId ? state?.messages.get(replyId) : undefined;
 
@@ -306,7 +319,11 @@ export function Room({ roomId }: { roomId: string }) {
           roomOpen={roomOpen}
           liftedId={menu.liftedId}
           editingId={editing?.id ?? null}
+          outbox={outboxStatus}
           onRetry={(id) => retry(roomId, id)}
+          onCancel={(id) => cancelSend(roomId, id)}
+          // Task 16 opens the viewer here.
+          onOpenMedia={onOpenMedia}
           onJump={(id) => void jumpTo(id)}
           onOpenMenu={menu.openMenu}
           onReply={target.reply}
@@ -366,12 +383,17 @@ export function Room({ roomId }: { roomId: string }) {
             <Composer
               disabledReason={banner === 'offline' ? 'offline' : null}
               waiting={!summary}
-              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: short(replyTarget.text, 80) } : null}
+              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: messageSnippet(replyTarget, 80) } : null}
               editing={editing}
               onSend={(text) => {
                 const ok = send(roomId, text, replyId ?? undefined);
                 if (ok) target.clear();
                 return ok;
+              }}
+              onSendFiles={(files, text) => {
+                const res = sendFiles(roomId, files, text, replyId ?? undefined);
+                target.clear();
+                return res;
               }}
               onEdit={(id, text) => {
                 // Saved unchanged: nothing to send, and no "แก้ไขแล้ว" on a message that wasn't.

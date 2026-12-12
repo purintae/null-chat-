@@ -1,14 +1,92 @@
-import { Check, CircleX, Copy } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { Check, CircleAlert, CircleX, Copy } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type AdminUser } from '../api';
 import { apiErrorText } from '../copy';
 import { copyText } from '../lib/clipboard';
+import { FREE_QUOTA_BYTES, gbText, storageFigures } from '../lib/media';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
 import { TextField } from '../ui/TextField';
 import { toast } from '../ui/toast';
 import { SECTION_TITLE } from './MyLink';
+
+interface Storage {
+  usedBytes: number;
+  warnBytes: number;
+  blockBytes: number;
+}
+
+/**
+ * File storage (Figma P10): what is used against the free 10 GB, a bar with a mark at the warning and one at
+ * the point the app stops taking files, and a note once usage passes the warning. Loaded each time the page opens.
+ */
+function StorageCard() {
+  const [storage, setStorage] = useState<Storage | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    setFailed(false);
+    api.adminStorage().then(setStorage, () => setFailed(true));
+  }, []);
+  useEffect(load, [load]);
+
+  const f = storage ? storageFigures(storage) : null;
+  return (
+    <section aria-labelledby="admin-storage" className="px-[16px] pt-[16px]">
+      <h2 id="admin-storage" className={SECTION_TITLE}>
+        พื้นที่ไฟล์
+      </h2>
+      <div className="mt-[8px] rounded-[20px] bg-surface p-[16px]">
+        {failed ? (
+          <div className="flex items-center justify-between gap-[12px]">
+            <p role="alert" className="text-caption text-danger">
+              ดูพื้นที่ไม่ได้ในตอนนี้
+            </p>
+            <Button kind="ghost" size="sm" label="ลองใหม่" onClick={load} />
+          </div>
+        ) : storage && f ? (
+          <>
+            <p className="text-ink">
+              <span className="text-title-lg font-bold tabular-nums">{gbText(storage.usedBytes)}</span>
+              <span className="text-secondary text-sub"> จาก {gbText(FREE_QUOTA_BYTES)} ที่ใช้ฟรี</span>
+            </p>
+            <div
+              role="meter"
+              aria-label="พื้นที่ไฟล์ที่ใช้"
+              aria-valuemin={0}
+              aria-valuemax={f.scale}
+              aria-valuenow={Math.min(storage.usedBytes, f.scale)}
+              aria-valuetext={`ใช้แล้ว ${gbText(storage.usedBytes)}`}
+              className="relative mt-[12px] h-[8px] rounded-full bg-chip"
+            >
+              <div className="h-full rounded-full bg-ink" style={{ width: `${f.fill * 100}%` }} />
+              {[f.warnAt, f.blockAt].map((at) => (
+                <span key={at} aria-hidden className="absolute top-1/2 h-[16px] w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink" style={{ left: `${at * 100}%` }} />
+              ))}
+            </div>
+            <p className="mt-[8px] text-caption text-sub">
+              เตือนที่ {gbText(storage.warnBytes)} · หยุดรับไฟล์ใหม่ที่ {gbText(storage.blockBytes)}
+            </p>
+            {f.level !== 'ok' && (
+              <p role="status" className="mt-[12px] flex items-start gap-[8px] rounded-[12px] bg-attention px-[12px] py-[10px] text-caption text-ink">
+                <CircleAlert aria-hidden className="mt-px size-[16px] shrink-0" />
+                <span>
+                  {f.level === 'full'
+                    ? 'เต็มแล้ว แอปหยุดรับไฟล์ใหม่ ส่วนข้อความยังส่งได้ตามปกติ'
+                    : `ใกล้เต็มแล้ว เหลืออีก ${gbText(f.leftBytes)} แอปจะหยุดรับไฟล์ใหม่ ส่วนข้อความยังส่งได้ตามปกติ`}
+                </span>
+              </p>
+            )}
+          </>
+        ) : (
+          <p role="status" className="text-caption text-sub">
+            กำลังโหลด…
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
 
 /**
  * Admin only (the admin page, `/more/admin`): look up a user by username, issue a one-time login
@@ -116,6 +194,7 @@ export function AdminPanel() {
 
   return (
     <>
+      <StorageCard />
       <section aria-labelledby="admin-find" className="px-[16px] pt-[16px] pb-[8px]">
         <h2 id="admin-find" className={SECTION_TITLE}>
           ค้นหาบัญชี
