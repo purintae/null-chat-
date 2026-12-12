@@ -1,5 +1,3 @@
-// Node-side code (the builder runs in node), so this one test file takes node's types.
-/// <reference types="node" />
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
