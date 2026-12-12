@@ -2,6 +2,7 @@ import { CircleAlert, File as FileIcon, FileArchive, FileAudio, FileImage, FileT
 import { useEffect, useState, type ReactNode } from 'react';
 import type { OutboxStatus } from '../files/outbox';
 import { albumAspect, albumLayout, bubbleBox, fileTypeLabel, formatBytes, formatDuration, isMedia, MEDIA_MAX_W, progressText, type ViewAttachment } from '../lib/media';
+import { currentPlatform } from '../lib/platform';
 import { FOCUS_RING } from '../ui/Button';
 
 /** Opens a picture or video full screen (the viewer route, over the room). */
@@ -340,10 +341,13 @@ function FileRow({ a, mine, tabStop, upload, onCancel }: { a: ViewAttachment; mi
     </>
   );
 
-  // Tapping a file downloads it (R41); a file still going up, or gone, is not a link.
+  // Tapping a file downloads it (R41); a file still going up, or gone, is not a link. In the iOS home-screen
+  // app a download navigates the app to a file page with no way back, so there it opens beside the app.
   if (a.fullUrl && !uploading && !gone) {
+    const { ios, standalone } = currentPlatform();
+    const open = ios && standalone ? { target: '_blank', rel: 'noopener' } : { download: a.name ?? '' };
     return (
-      <a href={a.fullUrl} download={a.name ?? ''} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${ROW_FOCUS}`}>
+      <a href={a.fullUrl} {...open} tabIndex={tabStop ? 0 : -1} aria-label={`ดาวน์โหลด ${a.name ?? 'ไฟล์'}`} className={`${row} cursor-pointer ${ROW_FOCUS}`}>
         {body}
       </a>
     );

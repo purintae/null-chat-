@@ -73,6 +73,28 @@ it('a file is a download link with its size, type and "sent as file"', async () 
   expect(host.textContent).toContain('3.1 MB · HEIC · ส่งเป็นไฟล์');
 });
 
+it('a file opens beside the app (new tab, no download) in the iOS home-screen app', async () => {
+  const ua = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  try {
+    await show([view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]);
+    const a = host.querySelector('a') as HTMLAnchorElement;
+    expect(a.getAttribute('target')).toBe('_blank');
+    expect(a.getAttribute('rel')).toBe('noopener');
+    expect(a.hasAttribute('download')).toBe(false);
+  } finally {
+    ua.mockRestore();
+  }
+});
+
+it('elsewhere a file keeps download and has no target', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  await show([view({ kind: 'file', mime: 'application/pdf', name: 'CV.pdf', thumbUrl: null })]);
+  const a = host.querySelector('a') as HTMLAnchorElement;
+  expect(a.hasAttribute('download')).toBe(true);
+  expect(a.hasAttribute('target')).toBe(false);
+});
+
 it('a file the server no longer has says so and is not a link', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ status: 404, body: null })));
   await show([view({ kind: 'file', mime: 'application/pdf', name: 'gone-file.pdf', thumbUrl: null, id: 'gone', fullUrl: '/api/files/gone' })]);
