@@ -370,3 +370,10 @@ Baseline (d090020): typecheck OK, worker 160/160, client 483/483.
 - Jean (iPhone): centred scroll-down button OK (A).
 - Jean (iPhone, dev 43de53df): keyboard fix E OK. No jump on open, at the bottom or scrolled far up. The ~0.5 s close delay is acceptable (A).
 - Task 18 wording questions sent to Jean: R44 ("ไฟล์" sends originals); 6 draft toasts (file ready / open failed / cannot open / resize failed / empty file / storage full); push phrases for attachments (R34); viewer screen-reader text "รูป/วิดีโอที่ N จาก M".
+- Jean's wording answers (A / all OK / all OK / OK):
+  - R44 confirmed: "ไฟล์" sends originals.
+  - The 6 toasts are final (file ready, open failed, cannot open, resize failed, empty file, storage full).
+  - The R34 push phrases are final.
+  - The viewer's spoken "รูป/วิดีโอที่ N จาก M" is final.
+- minor (deferred): the code comments still marked "draft wording" for those strings (e.g. `AttachPicker.tsx:84`) are now stale; drop "draft" in a later tidy-up.
+- Task 18 left: Mac items only (item 3 push suppression, the Mac notification click after fix A, item 11 on the Mac), then the plan's "ผลตรวจรับรอบ 1 (Task 18)" write-up and the hub.
