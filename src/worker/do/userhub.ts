@@ -22,7 +22,7 @@ import { attachedTo, markAttached, resolveAttachments, revertAttached as revertA
 import { activityPush, messagePush, testPush, type PushPayload } from '../push/payload';
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
-import { storagePitr, type Pitr } from './pitr';
+import { ArmedRestore, errorDetail, storagePitr, type ArmResult, type Pitr } from './pitr';
 
 /** Per-socket state, kept in the hibernation-safe attachment. */
 interface SocketState {
@@ -178,6 +178,8 @@ export class UserHub extends DurableObject<Env> {
   readonly instance: string = crypto.randomUUID();
   /** PITR on this object's storage. Tests replace it: local dev has no PITR. */
   pitr: Pitr = storagePitr(this.ctx);
+  /** The restore this session arms, if any. */
+  private readonly restoreArm = new ArmedRestore<{ undo: string; instance: string }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -731,43 +733,64 @@ export class UserHub extends DurableObject<Env> {
 
   // ---- Restore (PITR) -----------------------------------------------------------------------
 
+  /** Whether this is the hub of user `name` (the user id it stored when a device first connected). */
+  async isTarget(name: string): Promise<boolean> {
+    return this.ctx.storage.kv.get<string>('userId') === name;
+  }
+
   /** Bookmark of this hub's state at `at` (epoch ms, last 30 days). Read-only. */
   async pitrBookmark(at: number): Promise<string> {
     return this.pitr.bookmarkForTime(at);
   }
 
-  /**
-   * Arms a restore to `bookmark`, closes every socket with 1012 so each device reconnects and says
-   * hello to the restored hub, and restarts the object right after replying (the restart completes
-   * the restore). Returns the undo bookmark and this session's identity.
-   */
-  async pitrRestore(bookmark: string): Promise<{ undo: string; instance: string }> {
-    const undo = await this.pitr.armRestore(bookmark);
-    for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, CLOSE_SERVICE_RESTART, 'restoring');
-    this.pitr.restart();
-    return { undo, instance: this.instance };
+  /** What the restore route records before arming, read-only: this session and a bookmark of now (the fallback undo). */
+  async pitrBefore(): Promise<{ instance: string; before: string }> {
+    return { instance: this.instance, before: await this.pitr.currentBookmark() };
   }
 
   /**
-   * Run by the restore route on the restarted hub; false while this is still the session that
-   * armed the restore. Session revocation follows D1: the restore may bring back the push
-   * subscription of a session revoked since the bookmark, and a revoked device must not get pushes.
+   * Arms a restore to `bookmark`, closes every socket with 1012 so each device reconnects and says
+   * hello to the restored hub, and restarts the object right after replying (the restart completes
+   * the restore). `instance` is the session the caller read with `pitrBefore`: an older one means
+   * this hub restarted since, so nothing is armed. Asking again with the same bookmark answers the
+   * same result.
    */
-  async afterRestore(oldInstance: string): Promise<boolean> {
-    if (oldInstance === this.instance) return false;
+  async pitrRestore(bookmark: string, instance: string): Promise<ArmResult<{ undo: string; instance: string }>> {
+    if (instance !== this.instance) return { ok: false, reason: 'restarted' };
+    return this.restoreArm.arm(this.pitr, bookmark, (undo) => {
+      for (const ws of this.ctx.getWebSockets()) closeQuietly(ws, CLOSE_SERVICE_RESTART, 'restoring');
+      return { undo, instance: this.instance };
+    });
+  }
+
+  /**
+   * Run by the restore route on the restarted hub; `same_instance` while this is still the session
+   * that armed the restore. Session revocation follows D1: the restore may bring back the push
+   * subscription of a session revoked since the bookmark, and a revoked device must not get pushes.
+   * A failed D1 read is answered (`failed`), not thrown, so the route can report it and try again.
+   */
+  async afterRestore(
+    oldInstance: string,
+  ): Promise<{ ok: true } | { ok: false; reason: 'same_instance' } | { ok: false; reason: 'failed'; detail: string }> {
+    if (oldInstance === this.instance) return { ok: false, reason: 'same_instance' };
     const userId = this.ctx.storage.kv.get<string>('userId');
     const subs = this.pushSubs();
     if (userId && subs.length > 0) {
-      const { results } = await this.env.DB.prepare(
-        `SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id
-          WHERE s.user_id = ? AND s.revoked_at IS NULL AND u.disabled_at IS NULL`,
-      )
-        .bind(userId)
-        .all<{ id: string }>();
-      const live = new Set(results.map((r) => r.id));
+      let live: Set<string>;
+      try {
+        const { results } = await this.env.DB.prepare(
+          `SELECT s.id FROM sessions s JOIN users u ON u.id = s.user_id
+            WHERE s.user_id = ? AND s.revoked_at IS NULL AND u.disabled_at IS NULL`,
+        )
+          .bind(userId)
+          .all<{ id: string }>();
+        live = new Set(results.map((r) => r.id));
+      } catch (err) {
+        return { ok: false, reason: 'failed', detail: errorDetail(err) };
+      }
       await this.pushDropSessions([...new Set(subs.map((s) => s.sessionId))].filter((id) => !live.has(id)));
     }
-    return true;
+    return { ok: true };
   }
 
   // ---- Web Push (spec 7.5) -------------------------------------------------------------------

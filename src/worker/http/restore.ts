@@ -1,5 +1,6 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { ServerMsg } from '../../shared/protocol';
+import { errorDetail, type ArmResult } from '../do/pitr';
 import type { Env } from '../env';
 
 /**
@@ -13,15 +14,29 @@ import type { Env } from '../env';
 const PITR_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 /** Object names: room ids, user ids (both UUIDs) and `drill-…` names. */
 const NAME_RE = /^[A-Za-z0-9_-]{1,128}$/;
+/** Session ids of an object (`crypto.randomUUID()`), as `finish` takes them back. */
+const INSTANCE_RE = /^[A-Za-z0-9-]{1,64}$/;
 const BOOKMARK_MAX = 1024;
 const MARKER_MAX = 200;
-const OPS: ReadonlySet<string> = new Set(['bookmark', 'apply', 'drill']);
+/**
+ * When the arming answer is lost, the room's exact last cursor is unknown; the one read just before
+ * arming plus this margin is a safe floor (a floor too high only makes devices reload once more).
+ */
+const UNKNOWN_CURSOR_SLACK = 1000;
+const OPS: ReadonlySet<string> = new Set(['bookmark', 'apply', 'finish', 'drill']);
 
-/** How long `apply` waits for the restarted object to answer `afterRestore`. Tests shorten it. */
-export const restoreRetry = { tries: 10, waitMs: 200 };
+/**
+ * `apply` and `finish` wait for the restarted object to answer `afterRestore` (`tries` × `waitMs`);
+ * `apply` asks to arm up to `armTries` times when the answer is lost. Tests shorten them.
+ */
+export const restoreRetry = { tries: 10, waitMs: 200, armTries: 3 };
 
 type Cls = 'room' | 'hub';
-/** The one log line of a call. Never the token, never a bookmark. */
+interface Target {
+  cls: Cls;
+  name: string;
+}
+/** The one log line of a call. Never the token, never a bookmark, never an error detail. */
 interface RestoreLog {
   op: string;
   cls: Cls | null;
@@ -31,11 +46,58 @@ interface RestoreEnv {
   Bindings: Env;
   Variables: { log: RestoreLog };
 }
+type Ctx = Context<RestoreEnv>;
 
 export const restoreRoutes = new Hono<RestoreEnv>();
 
 const roomOf = (env: Env, name: string) => env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(name));
 const hubOf = (env: Env, name: string) => env.USER_HUB.get(env.USER_HUB.idFromName(name));
+
+/** Armed-restore data; `lastCursor` only for a room. */
+interface Armed {
+  undo: string;
+  instance: string;
+  lastCursor?: number;
+}
+
+/** The restore RPCs of one object, on a fresh stub per call (a stub that saw the abort is broken). */
+interface RestoreTarget {
+  isTarget(): Promise<boolean>;
+  bookmark(at: number): Promise<string>;
+  before(): Promise<{ instance: string; before: string; lastCursor?: number }>;
+  arm(bookmark: string, instance: string): Promise<ArmResult<Armed>>;
+  /** `afterRestore` on the restarted object; null while the armed session still answers. */
+  after(instance: string, lastCursor: number): Promise<{ lastCursor?: number } | null>;
+}
+
+function targetOf(env: Env, t: Target): RestoreTarget {
+  if (t.cls === 'room') {
+    const room = () => roomOf(env, t.name);
+    return {
+      isTarget: () => room().isTarget(t.name),
+      bookmark: (at) => room().pitrBookmark(at),
+      before: () => room().pitrBefore(),
+      arm: (bookmark, instance) => room().pitrRestore(bookmark, instance),
+      after: async (instance, lastCursor) => {
+        const r = await room().afterRestore(lastCursor, instance);
+        return r.ok ? { lastCursor: r.lastCursor } : null;
+      },
+    };
+  }
+  const hub = () => hubOf(env, t.name);
+  return {
+    isTarget: () => hub().isTarget(t.name),
+    bookmark: (at) => hub().pitrBookmark(at),
+    before: () => hub().pitrBefore(),
+    arm: (bookmark, instance) => hub().pitrRestore(bookmark, instance),
+    after: async (instance) => {
+      const r = await hub().afterRestore(instance);
+      if (r.ok) return {};
+      if (r.reason === 'failed') throw new Error(r.detail); // here, not across the RPC: untilRestarted keeps it as the detail
+      return null;
+    },
+  };
+}
 
 /** Workers' `timingSafeEqual`, which the DOM lib this project also loads does not declare. */
 type WorkersSubtle = SubtleCrypto & { timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean };
@@ -74,23 +136,85 @@ async function readBody(req: { json(): Promise<unknown> }): Promise<Record<strin
   }
 }
 
-function targetOf(b: Record<string, unknown> | null): { cls: Cls; name: string } | null {
+function parseTarget(b: Record<string, unknown> | null): Target | null {
   if (!b || (b.cls !== 'room' && b.cls !== 'hub') || typeof b.name !== 'string' || !NAME_RE.test(b.name)) return null;
   return { cls: b.cls, name: b.name };
 }
 
-/** Calls `attempt` on fresh stubs until it answers non-null (the restarted object), within `restoreRetry`. */
-async function untilRestarted<T>(attempt: () => Promise<T | null>): Promise<T | null> {
+const isCursor = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+/**
+ * 404 unless the object is what `name` says: a room holding that room id (or a `drill-…` object
+ * that is no room), or the hub of that user. Asking makes the object exist (an empty ChatRoom gets
+ * its empty tables), but nothing is armed or written on a missing target.
+ */
+async function requireTarget(c: Ctx, obj: RestoreTarget): Promise<Response | null> {
+  try {
+    return (await obj.isTarget()) ? null : c.json({ error: 'not_found' }, 404);
+  } catch (err) {
+    return c.json({ error: 'target_check_failed', detail: errorDetail(err) }, 500);
+  }
+}
+
+/** Calls `attempt` until it answers non-null (the restarted object), within `restoreRetry`. */
+async function untilRestarted<T>(attempt: () => Promise<T | null>): Promise<{ ok: true; value: T } | { ok: false; detail: string }> {
+  let detail = 'the armed session still answers';
   for (let i = 0; i < restoreRetry.tries; i++) {
     if (i > 0) await new Promise((r) => setTimeout(r, restoreRetry.waitMs));
     try {
       const r = await attempt();
-      if (r !== null) return r;
-    } catch {
+      if (r !== null) return { ok: true, value: r };
+      detail = 'the armed session still answers';
+    } catch (err) {
       // The old session is going away or the new one is starting: try again.
+      detail = errorDetail(err);
     }
   }
-  return null;
+  return { ok: false, detail };
+}
+
+/**
+ * Asks to arm. A lost answer is asked again (at once, then after `waitMs`): the armed session
+ * answers the same result. If the object answers `restarted` after a lost answer, or never
+ * answers, whether the restore was armed (and has happened) is unknown.
+ */
+async function armOnce(obj: RestoreTarget, bookmark: string, instance: string): Promise<{ result: ArmResult<Armed> } | { unknown: string }> {
+  let lost: string | null = null;
+  for (let i = 0; i < restoreRetry.armTries; i++) {
+    if (i > 1) await new Promise((r) => setTimeout(r, restoreRetry.waitMs));
+    try {
+      const r = await obj.arm(bookmark, instance);
+      if (lost !== null && !r.ok && r.reason === 'restarted') return { unknown: lost };
+      return { result: r };
+    } catch (err) {
+      lost = errorDetail(err);
+    }
+  }
+  return { unknown: lost ?? 'no answer' };
+}
+
+/**
+ * The end of a restore: waits for the restarted object's `afterRestore`, then (room) tells every
+ * member device to reload. Shared by `apply` and `finish`.
+ */
+async function finishRestore(
+  env: Env,
+  t: Target,
+  obj: RestoreTarget,
+  instance: string,
+  lastCursor: number,
+): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; detail: string }> {
+  const after = await untilRestarted(() => obj.after(instance, lastCursor));
+  if (!after.ok) return after;
+  if (t.cls === 'hub') return { ok: true, body: {} };
+  // A device that misses this still reloads: its cursor is at or below the floor on its next hello.
+  let announced: number | null;
+  try {
+    announced = await announceRoomReset(env, t.name);
+  } catch {
+    announced = null;
+  }
+  return { ok: true, body: { lastCursor: after.value.lastCursor, announced } };
 }
 
 /**
@@ -109,7 +233,7 @@ export async function announceRoomReset(env: Env, roomId: string): Promise<numbe
 /** `{ cls, name, at }` → `{ bookmark }`: the object's state at `at`. */
 restoreRoutes.post('/bookmark', async (c) => {
   const b = await readBody(c.req);
-  const t = targetOf(b);
+  const t = parseTarget(b);
   if (!t) return c.json({ error: 'invalid_body' }, 400);
   Object.assign(c.get('log'), t);
   const at = b?.at;
@@ -117,66 +241,96 @@ restoreRoutes.post('/bookmark', async (c) => {
   if (typeof at !== 'number' || !Number.isFinite(at) || at > now || at < now - PITR_WINDOW_MS) {
     return c.json({ error: 'invalid_at' }, 400);
   }
+  const obj = targetOf(c.env, t);
+  const missing = await requireTarget(c, obj);
+  if (missing) return missing;
   try {
-    const bookmark = t.cls === 'room' ? await roomOf(c.env, t.name).pitrBookmark(at) : await hubOf(c.env, t.name).pitrBookmark(at);
-    return c.json({ bookmark });
-  } catch {
-    return c.json({ error: 'bookmark_failed' }, 500);
+    return c.json({ bookmark: await obj.bookmark(at) });
+  } catch (err) {
+    return c.json({ error: 'bookmark_failed', detail: errorDetail(err) }, 500);
   }
 });
 
 /**
- * `{ cls, name, bookmark }` → restores the object to `bookmark`. The object arms the restore and
- * restarts after replying; this waits for the restarted object to answer `afterRestore`. A room then
- * sets its reset floor and every member device is told to reload it; a hub has closed its sockets
- * (1012), so its devices reconnect. Success: `{ undo }` (+ `lastCursor`, `announced` for a room).
- * The restore is armed even when the wait fails, so that answer (502) carries `undo` too.
+ * `{ cls, name, bookmark }` → restores the object to `bookmark`: records `before` (a bookmark of now,
+ * the fallback undo), arms (the object freezes and restarts right after replying), waits for the
+ * restarted object (`afterRestore`: a room sets its reset floor) and tells a room's member devices
+ * to reload. Every answer after `before` was taken carries `before`; every answer after arming also
+ * carries what `finish` needs (`instance`, and `lastCursor` for a room). See the runbook for each error.
  */
 restoreRoutes.post('/apply', async (c) => {
   const b = await readBody(c.req);
-  const t = targetOf(b);
+  const t = parseTarget(b);
   const bookmark = b?.bookmark;
   if (!t || typeof bookmark !== 'string' || bookmark.length === 0 || bookmark.length > BOOKMARK_MAX) {
     return c.json({ error: 'invalid_body' }, 400);
   }
   Object.assign(c.get('log'), t);
+  const obj = targetOf(c.env, t);
+  const missing = await requireTarget(c, obj);
+  if (missing) return missing;
 
-  if (t.cls === 'room') {
-    let armed: { undo: string; instance: string; lastCursor: number };
-    try {
-      armed = await roomOf(c.env, t.name).pitrRestore(bookmark);
-    } catch {
-      return c.json({ error: 'restore_failed' }, 500);
-    }
-    const after = await untilRestarted(async () => {
-      const r = await roomOf(c.env, t.name).afterRestore(armed.lastCursor, armed.instance);
-      return r.ok ? r : null;
-    });
-    if (!after) return c.json({ error: 'after_restore_failed', undo: armed.undo }, 502);
-    // A device that misses this still reloads: its cursor is at or below the floor on its next hello.
-    let announced: number | null;
-    try {
-      announced = await announceRoomReset(c.env, t.name);
-    } catch {
-      announced = null;
-    }
-    return c.json({ undo: armed.undo, lastCursor: after.lastCursor, announced });
-  }
-
-  let armed: { undo: string; instance: string };
+  let pre: { instance: string; before: string; lastCursor?: number };
   try {
-    armed = await hubOf(c.env, t.name).pitrRestore(bookmark);
-  } catch {
-    return c.json({ error: 'restore_failed' }, 500);
+    pre = await obj.before();
+  } catch (err) {
+    return c.json({ error: 'before_failed', detail: errorDetail(err) }, 500);
   }
-  const ok = await untilRestarted(async () => ((await hubOf(c.env, t.name).afterRestore(armed.instance)) ? true : null));
-  if (!ok) return c.json({ error: 'after_restore_failed', undo: armed.undo }, 502);
-  return c.json({ undo: armed.undo });
+  const before = pre.before;
+  const room = t.cls === 'room';
+
+  const arming = await armOnce(obj, bookmark, pre.instance);
+  if ('unknown' in arming) {
+    // Finishing with these is safe whether or not the restore happened.
+    const lastCursor = room ? { lastCursor: (pre.lastCursor ?? 0) + UNKNOWN_CURSOR_SLACK } : {};
+    return c.json({ error: 'restore_state_unknown', before, instance: pre.instance, ...lastCursor, detail: arming.unknown }, 502);
+  }
+  const r = arming.result;
+  if (!r.ok) {
+    if (r.reason === 'arm_failed') return c.json({ error: 'restore_failed', before, detail: r.detail }, 500);
+    if (r.reason === 'restarted') return c.json({ error: 'restarted_before_arming', before }, 409);
+    const a = r.armed;
+    return c.json({ error: 'already_armed', before, undo: a.undo, instance: a.instance, ...finishCursor(a) }, 409);
+  }
+
+  const done = await finishRestore(c.env, t, obj, r.instance, r.lastCursor ?? 0);
+  if (!done.ok) {
+    return c.json({ error: 'after_restore_failed', before, undo: r.undo, instance: r.instance, ...finishCursor(r), detail: done.detail }, 502);
+  }
+  return c.json({ before, undo: r.undo, ...done.body });
+});
+
+const finishCursor = (a: Armed): { lastCursor?: number } => (a.lastCursor === undefined ? {} : { lastCursor: a.lastCursor });
+
+/**
+ * `{ cls, name, instance, lastCursor }` (`lastCursor` for a room) → only the end of a restore, with
+ * what an `apply` error answered: waits for the restarted object's `afterRestore` and (room) tells
+ * the member devices to reload. Room → `{ lastCursor, announced }`, hub → `{}`.
+ */
+restoreRoutes.post('/finish', async (c) => {
+  const b = await readBody(c.req);
+  const t = parseTarget(b);
+  const instance = b?.instance;
+  const lastCursor = b?.lastCursor;
+  if (!t || typeof instance !== 'string' || !INSTANCE_RE.test(instance) || (t.cls === 'room' && !isCursor(lastCursor))) {
+    return c.json({ error: 'invalid_body' }, 400);
+  }
+  Object.assign(c.get('log'), t);
+  const obj = targetOf(c.env, t);
+  const missing = await requireTarget(c, obj);
+  if (missing) return missing;
+  const cursor = t.cls === 'room' ? (lastCursor as number) : 0;
+  const done = await finishRestore(c.env, t, obj, instance, cursor);
+  if (!done.ok) {
+    return c.json({ error: 'after_restore_failed', instance, ...(t.cls === 'room' ? { lastCursor: cursor } : {}), detail: done.detail }, 502);
+  }
+  return c.json(done.body);
 });
 
 /**
  * `{ name, op: 'write' | 'read' | 'wipe', marker? }` on a drill object: a ChatRoom named `drill-…`
  * that is not a room. write → `{ ok }`, read → `{ markers }`, wipe (delete all its storage) → `{ ok }`.
+ * Writes are refused (409 `restoring`) while a restore is armed on it.
  */
 restoreRoutes.post('/drill', async (c) => {
   const b = await readBody(c.req);
@@ -188,16 +342,19 @@ restoreRoutes.post('/drill', async (c) => {
   Object.assign(c.get('log'), { op: `drill.${op}`, cls: 'room', name });
   if (!name.startsWith('drill-')) return c.json({ error: 'not_a_drill_name' }, 400);
   const room = roomOf(c.env, name);
+  if (op === 'read') {
+    const markers = await room.drillRead();
+    return Array.isArray(markers) ? c.json({ markers }) : c.json({ error: markers }, 409);
+  }
+  let r: 'ok' | 'real_room' | 'restoring';
   if (op === 'write') {
     const marker = b?.marker;
     if (typeof marker !== 'string' || marker.length === 0 || marker.length > MARKER_MAX) {
       return c.json({ error: 'invalid_body' }, 400);
     }
-    return (await room.drillWrite(marker)) ? c.json({ ok: true }) : c.json({ error: 'real_room' }, 409);
+    r = await room.drillWrite(marker);
+  } else {
+    r = await room.drillWipe();
   }
-  if (op === 'read') {
-    const markers = await room.drillRead();
-    return markers ? c.json({ markers }) : c.json({ error: 'real_room' }, 409);
-  }
-  return (await room.drillWipe()) ? c.json({ ok: true }) : c.json({ error: 'real_room' }, 409);
+  return r === 'ok' ? c.json({ ok: true }) : c.json({ error: r }, 409);
 });

@@ -65,9 +65,10 @@ function rollBack(sql: SqlStorage, upTo: number): void {
   sql.exec("DELETE FROM meta WHERE key = 'reset_floor'");
 }
 
-/** A stand-in for the storage PITR calls; `restart` defaults to doing nothing. */
+/** A stand-in for the storage PITR calls; `restart` defaults to doing nothing (but logging). */
 function fakePitr(log: string[], restart: () => void = () => log.push('restart')): Pitr {
   return {
+    currentBookmark: async () => 'bm-now',
     bookmarkForTime: async (at) => {
       log.push(`bookmark:${at}`);
       return `bm@${at}`;
@@ -90,6 +91,8 @@ async function restoreCall(
     envToken?: string | undefined;
     method?: string;
     bindings?: Partial<Cloudflare.Env>;
+    /** A raw body instead of `JSON.stringify(body)`. */
+    raw?: string;
   } = {},
 ): Promise<Response> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -102,7 +105,7 @@ async function restoreCall(
   const req = new Request(`${ORIGIN}/api/restore/${path}`, {
     method,
     headers,
-    ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+    ...(method === 'GET' ? {} : { body: opts.raw ?? JSON.stringify(body) }),
   });
   const ctx = createExecutionContext();
   const res = await worker.fetch(req as never, { ...env, ...opts.bindings, RESTORE_TOKEN: envToken }, ctx);
@@ -114,7 +117,13 @@ afterEach(() => {
   vi.restoreAllMocks();
   restoreRetry.tries = 10;
   restoreRetry.waitMs = 200;
+  restoreRetry.armTries = 3;
 });
+
+/** A ChatRoom namespace whose every stub is `stub`: for answers a real object cannot be made to give. */
+function fakeRooms(stub: Record<string, unknown>): Cloudflare.Env['CHAT_ROOM'] {
+  return { idFromName: (n: string) => env.CHAT_ROOM.idFromName(n), get: () => stub } as unknown as Cloudflare.Env['CHAT_ROOM'];
+}
 
 describe('reset for cursors ahead', () => {
   it('a client whose cursor is ahead gets reset on hello, reloads, and sees messages sent after', async () => {
@@ -206,7 +215,7 @@ describe('after a room restore (R51b floor)', () => {
 });
 
 describe('ChatRoom PITR RPCs', () => {
-  it('pitrRestore freezes writes, arms, returns { undo, instance, lastCursor }, then restarts', async () => {
+  it('pitrRestore freezes writes, arms once, returns { undo, instance, lastCursor }, then restarts; asking again answers the same', async () => {
     const stub = await newRoom('alice', 'bob');
     const first = await stub.send('alice', { id: uuid(), text: 'kept' });
     if (!first.ok) throw new Error('send failed');
@@ -216,9 +225,22 @@ describe('ChatRoom PITR RPCs', () => {
     });
 
     expect(await stub.pitrBookmark(1234)).toBe('bm@1234');
-    const armed = await stub.pitrRestore('bm-0');
-    expect(armed).toEqual({ undo: 'undo-of-bm-0', instance: expect.any(String), lastCursor: 1 });
-    expect(log).toEqual(['bookmark:1234', 'arm:bm-0', 'restart']);
+    const pre = await stub.pitrBefore();
+    expect(pre).toEqual({ instance: expect.any(String), before: 'bm-now', lastCursor: 1 });
+    // Two calls at once share one arming.
+    const [armed, again] = await Promise.all([stub.pitrRestore('bm-0', pre.instance), stub.pitrRestore('bm-0', pre.instance)]);
+    expect(armed).toEqual({ ok: true, undo: 'undo-of-bm-0', instance: pre.instance, lastCursor: 1 });
+    expect(again).toEqual(armed);
+    // A later call answers the same result and schedules the restart again; the bookmark is armed once.
+    expect(await stub.pitrRestore('bm-0', pre.instance)).toEqual(armed);
+    expect(log).toEqual(['bookmark:1234', 'arm:bm-0', 'restart', 'restart', 'restart']);
+    // Another bookmark is refused with the armed one; an older session's id arms nothing.
+    expect(await stub.pitrRestore('bm-9', pre.instance)).toEqual({
+      ok: false,
+      reason: 'other_bookmark',
+      armed: { undo: 'undo-of-bm-0', instance: pre.instance, lastCursor: 1 },
+    });
+    expect(await stub.pitrRestore('bm-0', 'an-older-session')).toEqual({ ok: false, reason: 'restarted' });
 
     // Frozen until the abort: nothing is acked and then rolled back.
     expect(await stub.send('alice', { id: uuid(), text: 'lost' })).toEqual({ ok: false, reason: 'invalid' });
@@ -227,15 +249,15 @@ describe('ChatRoom PITR RPCs', () => {
     await stub.mark('bob', 'read', 1);
     expect(await rejection(stub, (i) => i.setCanSend('bob', false))).toBe(true);
     expect(await rejection(stub, (i) => i.init('x', []))).toBe(true);
-    expect(await rejection(stub, (i) => i.pitrRestore('bm-1'))).toBe(true); // armed once only
     expect((await stub.summary('bob'))!.lastCursor).toBe(1);
     expect((await stub.history('bob', {})).map((m) => m.text)).toEqual(['kept']);
 
     // The same instance refuses afterRestore; a restarted one accepts.
+    if (!armed.ok) throw new Error('not armed');
     expect(await stub.afterRestore(1, armed.instance)).toEqual({ ok: false });
   });
 
-  it('pitrRestore that fails to arm leaves the room writable', async () => {
+  it('pitrRestore that fails to arm answers arm_failed and leaves the room writable', async () => {
     const stub = await newRoom('alice', 'bob');
     await runInDurableObject(stub, (i: ChatRoom) => {
       i.pitr = {
@@ -245,13 +267,26 @@ describe('ChatRoom PITR RPCs', () => {
         },
       };
     });
-    expect(await rejection(stub, (i) => i.pitrRestore('nope'))).toBe(true);
+    const pre = await stub.pitrBefore();
+    expect(await stub.pitrRestore('nope', pre.instance)).toEqual({ ok: false, reason: 'arm_failed', detail: 'bad bookmark' });
     expect(await stub.send('alice', { id: uuid(), text: 'still fine' })).toMatchObject({ ok: true });
+  });
+
+  it('isTarget: a room answers to its own id, a drill object to a drill- name, nothing else', async () => {
+    const roomId = uuid();
+    const stub = roomStub(roomId);
+    await stub.init(roomId, [{ userId: 'alice', role: 'owner' }]);
+    expect(await stub.isTarget(roomId)).toBe(true);
+    expect(await stub.isTarget(uuid())).toBe(false);
+    const drill = `drill-${uuid()}`;
+    expect(await roomStub(drill).isTarget(drill)).toBe(true);
+    const typo = uuid();
+    expect(await roomStub(typo).isTarget(typo)).toBe(false); // an object that holds no room
   });
 });
 
 describe('UserHub PITR RPCs', () => {
-  it('pitrRestore closes every socket with 1012 and returns { undo, instance }; afterRestore refuses the same instance', async () => {
+  it('pitrRestore closes every socket with 1012 and returns { undo, instance } once; afterRestore refuses the same instance', async () => {
     const { a } = await friends();
     const s1 = await openSocket(a.cookie);
     const s2 = await openSocket(a.cookie);
@@ -260,40 +295,46 @@ describe('UserHub PITR RPCs', () => {
     await runInDurableObject(hub, (i: UserHub) => {
       i.pitr = fakePitr(log);
     });
-    const armed = await hub.pitrRestore('bm-h');
-    expect(armed).toEqual({ undo: 'undo-of-bm-h', instance: expect.any(String) });
+    expect(await hub.isTarget(a.user.id)).toBe(true);
+    expect(await hub.isTarget(uuid())).toBe(false);
+    const pre = await hub.pitrBefore();
+    expect(pre).toEqual({ instance: expect.any(String), before: 'bm-now' });
+    const armed = await hub.pitrRestore('bm-h', pre.instance);
+    expect(armed).toEqual({ ok: true, undo: 'undo-of-bm-h', instance: pre.instance });
+    expect(await hub.pitrRestore('bm-h', pre.instance)).toEqual(armed); // armed once
     expect((await s1.closed).code).toBe(1012);
     expect((await s2.closed).code).toBe(1012);
-    expect(log).toEqual(['arm:bm-h', 'restart']);
-    expect(await hub.afterRestore(armed.instance)).toBe(false);
+    expect(log).toEqual(['arm:bm-h', 'restart', 'restart']);
+    expect(await hub.pitrRestore('bm-h', 'an-older-session')).toEqual({ ok: false, reason: 'restarted' });
+    expect(await hub.afterRestore(pre.instance)).toEqual({ ok: false, reason: 'same_instance' });
   });
 
   it('afterRestore drops push subscriptions of sessions D1 no longer has live (revocation follows D1)', async () => {
     const { a } = await friends();
     const live = await env.DB.prepare('SELECT id FROM sessions WHERE user_id = ?').bind(a.user.id).first<{ id: string }>();
     const hub = hubStub(a.user.id);
-    const keys = { p256dh: 'p', auth: 'a' };
     await runInDurableObject(hub, (_i: UserHub, s) => {
       s.storage.kv.put('userId', a.user.id);
-      const add = (endpoint: string, sessionId: string): void => {
-        s.storage.sql.exec(
-          'INSERT INTO push_subs (endpoint, session_id, p256dh, auth, created_at, fails) VALUES (?, ?, ?, ?, 0, 0)',
-          endpoint,
-          sessionId,
-          keys.p256dh,
-          keys.auth,
-        );
-      };
-      add('https://push.example.net/live', live!.id);
-      add('https://push.example.net/revoked', 'a-session-revoked-after-the-bookmark');
+      addPushSub(s, 'https://push.example.net/live', live!.id);
+      addPushSub(s, 'https://push.example.net/revoked', 'a-session-revoked-after-the-bookmark');
     });
-    expect(await hub.afterRestore('an-older-instance')).toBe(true);
+    expect(await hub.afterRestore('an-older-instance')).toEqual({ ok: true });
     const left = await runInDurableObject(hub, (_i: UserHub, s) =>
       s.storage.sql.exec('SELECT endpoint FROM push_subs ORDER BY endpoint').toArray().map((r) => r.endpoint),
     );
     expect(left).toEqual(['https://push.example.net/live']);
   });
 });
+
+function addPushSub(s: DurableObjectState, endpoint: string, sessionId: string): void {
+  s.storage.sql.exec(
+    'INSERT INTO push_subs (endpoint, session_id, p256dh, auth, created_at, fails) VALUES (?, ?, ?, ?, 0, 0)',
+    endpoint,
+    sessionId,
+    'p',
+    'a',
+  );
+}
 
 describe('announceRoomReset', () => {
   it('announceRoomReset sends {t:"reset", roomId} to every connected member device', async () => {
@@ -313,7 +354,7 @@ describe('announceRoomReset', () => {
 describe('restore routes', () => {
   it('restore routes: 404 without RESTORE_TOKEN set, 403 with a wrong token or a foreign Origin', async () => {
     const body = { cls: 'room', name: 'drill-auth', at: Date.now() - 1000 };
-    for (const path of ['bookmark', 'apply', 'drill', 'anything']) {
+    for (const path of ['bookmark', 'apply', 'finish', 'drill', 'anything']) {
       expect((await restoreCall(path, body, { envToken: undefined })).status, path).toBe(404);
       expect((await restoreCall(path, body, { envToken: '' })).status, path).toBe(404);
     }
@@ -404,9 +445,9 @@ describe('restore routes', () => {
 
     // The RPCs refuse on their own as well.
     const real = roomStub(roomId);
-    expect(await real.drillWrite('X')).toBe(false);
-    expect(await real.drillRead()).toBeNull();
-    expect(await real.drillWipe()).toBe(false);
+    expect(await real.drillWrite('X')).toBe('real_room');
+    expect(await real.drillRead()).toBe('real_room');
+    expect(await real.drillWipe()).toBe('real_room');
     expect((await restoreCall('drill', { name, op: 'write' })).status).toBe(400); // no marker
     expect((await restoreCall('drill', { name, op: 'explode' })).status).toBe(400);
   });
@@ -429,7 +470,7 @@ describe('restore routes', () => {
 
     const res = await restoreCall('apply', { cls: 'room', name: roomId, bookmark: 'bm-3' });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ undo: 'undo-of-bm-3', lastCursor: 6, announced: 2 });
+    expect(await res.json()).toEqual({ before: 'bm-now', undo: 'undo-of-bm-3', lastCursor: 6, announced: 2 });
     expect(log).toEqual(['arm:bm-3']);
     expect(await nextOfType(sa, 'reset')).toEqual({ t: 'reset', roomId });
     expect(await nextOfType(sb, 'reset')).toEqual({ t: 'reset', roomId });
@@ -455,42 +496,213 @@ describe('restore routes', () => {
     });
     const res = await restoreCall('apply', { cls: 'hub', name: a.user.id, bookmark: 'bm-h' });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ undo: 'undo-of-bm-h' });
+    expect(await res.json()).toEqual({ before: 'bm-now', undo: 'undo-of-bm-h' });
     expect((await s1.closed).code).toBe(1012);
     // Devices reconnect to the restarted hub.
     const s2 = await openSocket(a.cookie);
     s2.ws.close();
   });
 
-  it('apply that never sees a restarted instance fails but still returns the undo bookmark', async () => {
+  it('apply that never sees the restarted object answers 502 with before, undo and what finish needs; finish waits for the restart', async () => {
     restoreRetry.tries = 3;
     restoreRetry.waitMs = 10;
     const name = `drill-${uuid()}`;
-    await runInDurableObject(roomStub(name), (i: ChatRoom) => {
+    const stub = roomStub(name);
+    await runInDurableObject(stub, (i: ChatRoom) => {
       i.pitr = fakePitr([]); // restart does nothing: the same instance keeps answering
     });
     const res = await restoreCall('apply', { cls: 'room', name, bookmark: 'bm-x' });
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ error: 'after_restore_failed', undo: 'undo-of-bm-x' });
+    const body = (await res.json()) as { instance: string; lastCursor: number };
+    expect(body).toEqual({
+      error: 'after_restore_failed',
+      before: 'bm-now',
+      undo: 'undo-of-bm-x',
+      instance: expect.any(String),
+      lastCursor: 0,
+      detail: 'the armed session still answers',
+    });
+
+    // finish is refused while the armed session still answers...
+    const finish = { cls: 'room', name, instance: body.instance, lastCursor: body.lastCursor };
+    const early = await restoreCall('finish', finish);
+    expect(early.status).toBe(502);
+    expect(await early.json()).toEqual({ error: 'after_restore_failed', instance: body.instance, lastCursor: 0, detail: 'the armed session still answers' });
+    // ...and completes once the object has restarted (as the armed restore makes it).
+    await runInDurableObject(stub, (_i, s) => {
+      setTimeout(() => s.abort('test restart'), 10);
+    });
+    restoreRetry.tries = 20;
+    const done = await restoreCall('finish', finish);
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ lastCursor: 1, announced: 0 });
+    const meta = await runInDurableObject(roomStub(name), (_i, s) =>
+      Object.fromEntries(s.storage.sql.exec("SELECT key, value FROM meta WHERE key IN ('reset_floor', 'next_cursor')").toArray().map((r) => [r.key, r.value])),
+    );
+    expect(meta).toEqual({ reset_floor: '0', next_cursor: '2' });
+    // Writes work again on the restarted object.
+    expect(await (await restoreCall('drill', { name, op: 'write', marker: 'C' })).json()).toEqual({ ok: true });
   });
 
-  it('apply refuses a bad body and reports a bookmark the object rejects', async () => {
+  it('finish checks its body and its target', async () => {
+    const name = `drill-${uuid()}`;
+    expect((await restoreCall('finish', { cls: 'room', name, lastCursor: 3 })).status).toBe(400); // no instance
+    expect((await restoreCall('finish', { cls: 'room', name, instance: uuid() })).status).toBe(400); // room: no lastCursor
+    expect((await restoreCall('finish', { cls: 'room', name, instance: uuid(), lastCursor: -1 })).status).toBe(400);
+    expect((await restoreCall('finish', { cls: 'room', name, instance: 'a b', lastCursor: 1 })).status).toBe(400);
+    const missing = await restoreCall('finish', { cls: 'hub', name: uuid(), instance: uuid() });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'not_found' });
+  });
+
+  it('a hub afterRestore whose D1 read fails ends in a 502 with what finish needs', async () => {
+    restoreRetry.tries = 3;
+    restoreRetry.waitMs = 10;
+    const { a } = await friends();
+    const hub = hubStub(a.user.id);
+    const failingDb = {
+      prepare: () => {
+        throw new Error('D1 down');
+      },
+    } as unknown as D1Database;
+    let armedInstance = '';
+    await runInDurableObject(hub, (i: UserHub, s) => {
+      s.storage.kv.put('userId', a.user.id);
+      addPushSub(s, 'https://push.example.net/x', 'some-session');
+      armedInstance = i.instance;
+      // As if restarted: a new session whose D1 is down.
+      i.pitr = fakePitr([], () => {
+        const self = i as unknown as { instance: string; env: Cloudflare.Env };
+        self.instance = uuid();
+        self.env = { ...self.env, DB: failingDb };
+      });
+    });
+    const res = await restoreCall('apply', { cls: 'hub', name: a.user.id, bookmark: 'bm-h' });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'after_restore_failed', before: 'bm-now', undo: 'undo-of-bm-h', instance: armedInstance, detail: 'D1 down' });
+  });
+
+  it('apply: a bookmark the object rejects is restore_failed with nothing armed', async () => {
+    const name = `drill-${uuid()}`;
+    await runInDurableObject(roomStub(name), (i: ChatRoom) => {
+      i.pitr = {
+        ...fakePitr([]),
+        armRestore: async () => {
+          throw new Error('bad bookmark');
+        },
+      };
+    });
+    const res = await restoreCall('apply', { cls: 'room', name, bookmark: 'not-a-bookmark' });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'restore_failed', before: 'bm-now', detail: 'bad bookmark' });
+    expect(await (await restoreCall('drill', { name, op: 'write', marker: 'A' })).json()).toEqual({ ok: true }); // writable
+  });
+
+  it('apply on an object already armed with another bookmark answers 409 with that restore\'s finish data', async () => {
+    restoreRetry.tries = 2;
+    restoreRetry.waitMs = 10;
+    const name = `drill-${uuid()}`;
+    const stub = roomStub(name);
+    await runInDurableObject(stub, (i: ChatRoom) => {
+      i.pitr = fakePitr([]);
+    });
+    const pre = await stub.pitrBefore();
+    await stub.pitrRestore('bm-1', pre.instance);
+    const res = await restoreCall('apply', { cls: 'room', name, bookmark: 'bm-2' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'already_armed', before: 'bm-now', undo: 'undo-of-bm-1', instance: pre.instance, lastCursor: 0 });
+    // Drill writes are refused while armed; reads still answer.
+    expect(await (await restoreCall('drill', { name, op: 'write', marker: 'X' })).json()).toEqual({ error: 'restoring' });
+    expect((await restoreCall('drill', { name, op: 'wipe' })).status).toBe(409);
+    expect(await (await restoreCall('drill', { name, op: 'read' })).json()).toEqual({ markers: [] });
+  });
+
+  it('a lost arming answer is asked again: the armed session answers the same result', async () => {
+    let calls = 0;
+    const stub = {
+      isTarget: async () => true,
+      pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
+      pitrRestore: async () => {
+        calls++;
+        if (calls === 1) throw new Error('reply lost');
+        return { ok: true, undo: 'u-1', instance: 'i-1', lastCursor: 5 };
+      },
+      afterRestore: async () => ({ ok: true, lastCursor: 6 }),
+    };
+    const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ before: 'bm-now', undo: 'u-1', lastCursor: 6, announced: 0 });
+    expect(calls).toBe(2);
+  });
+
+  it('a lost arming answer and then a restarted object: state unknown, 502 with before and safe finish data', async () => {
+    let calls = 0;
+    const stub = {
+      isTarget: async () => true,
+      pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
+      pitrRestore: async () => {
+        calls++;
+        if (calls === 1) throw new Error('reply lost');
+        return { ok: false, reason: 'restarted' };
+      },
+    };
+    const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'restore_state_unknown', before: 'bm-now', instance: 'i-1', lastCursor: 1005, detail: 'reply lost' });
+  });
+
+  it('an object that restarted between before and arming armed nothing: 409 restarted_before_arming', async () => {
+    const stub = {
+      isTarget: async () => true,
+      pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
+      pitrRestore: async () => ({ ok: false, reason: 'restarted' }),
+    };
+    const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'restarted_before_arming', before: 'bm-now' });
+  });
+
+  it('bookmark, apply and finish answer 404 for a room or hub that is not there', async () => {
+    const { a, roomId } = await friends();
+    await openSocket(a.cookie).then((s) => s.ws.close()); // the hub learns its user id
+    const at = Date.now() - 1000;
+    const nowhere = uuid();
+    const calls: [string, Record<string, unknown>][] = [
+      ['bookmark', { cls: 'room', name: nowhere, at }],
+      ['apply', { cls: 'room', name: nowhere, bookmark: 'bm' }],
+      ['finish', { cls: 'room', name: nowhere, instance: uuid(), lastCursor: 1 }],
+      ['bookmark', { cls: 'room', name: a.user.id, at }], // a user id passed as a room
+      ['bookmark', { cls: 'hub', name: nowhere, at }],
+      ['apply', { cls: 'hub', name: nowhere, bookmark: 'bm' }],
+      ['bookmark', { cls: 'hub', name: roomId, at }], // a room id passed as a hub
+    ];
+    for (const [path, body] of calls) {
+      const res = await restoreCall(path, body);
+      expect(res.status, `${path} ${JSON.stringify(body)}`).toBe(404);
+      expect(await res.json()).toEqual({ error: 'not_found' });
+    }
+    // The real ones answer.
+    await runInDurableObject(roomStub(roomId), (i: ChatRoom) => {
+      i.pitr = fakePitr([]);
+    });
+    await runInDurableObject(hubStub(a.user.id), (i: UserHub) => {
+      i.pitr = fakePitr([]);
+    });
+    expect(await (await restoreCall('bookmark', { cls: 'room', name: roomId, at })).json()).toEqual({ bookmark: `bm@${at}` });
+    expect(await (await restoreCall('bookmark', { cls: 'hub', name: a.user.id, at })).json()).toEqual({ bookmark: `bm@${at}` });
+  });
+
+  it('malformed JSON bodies are 400 on every op', async () => {
+    for (const path of ['bookmark', 'apply', 'finish', 'drill']) {
+      for (const raw of ['{not json', '[]', '"x"', 'null', '']) {
+        const res = await restoreCall(path, null, { raw });
+        expect(res.status, `${path} ${raw}`).toBe(400);
+        expect(await res.json()).toEqual({ error: 'invalid_body' });
+      }
+    }
     const name = `drill-${uuid()}`;
     expect((await restoreCall('apply', { cls: 'room', name })).status).toBe(400);
     expect((await restoreCall('apply', { cls: 'room', name, bookmark: 42 })).status).toBe(400);
     expect((await restoreCall('apply', { cls: 'room', name, bookmark: 'x'.repeat(1025) })).status).toBe(400);
-    // The object's own refusal is covered in-process above ("fails to arm"); here only the route's answer,
-    // through a namespace whose pitrRestore rejects (an RPC that throws prints an uncaught-exception line).
-    const rejecting = {
-      idFromName: (n: string) => env.CHAT_ROOM.idFromName(n),
-      get: () => ({
-        pitrRestore: async () => {
-          throw new Error('bad bookmark');
-        },
-      }),
-    } as unknown as Cloudflare.Env['CHAT_ROOM'];
-    const res = await restoreCall('apply', { cls: 'room', name, bookmark: 'not-a-bookmark' }, { bindings: { CHAT_ROOM: rejecting } });
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'restore_failed' });
   });
 });

@@ -4,7 +4,7 @@ import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYN
 import type { Message, RoomEvent } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments } from '../files/service';
-import { storagePitr, type Pitr } from './pitr';
+import { ArmedRestore, storagePitr, type ArmResult, type Pitr } from './pitr';
 
 export type SendResult =
   | { ok: true; seq: number; createdAt: number }
@@ -32,7 +32,7 @@ interface MessageRow extends Record<string, SqlStorageValue> {
 
 export type EventsSinceResult = { reset: true } | { reset: false; events: RoomEvent[] };
 
-/** What `pitrRestore` hands the restore route. */
+/** What an armed restore hands the restore route (`pitrRestore` answers it with `ok: true`). */
 export interface PitrArmed {
   /** Bookmark of the state just before the restore: applying it undoes the restore. */
   undo: string;
@@ -43,6 +43,9 @@ export interface PitrArmed {
 }
 
 export type AfterRestoreResult = { ok: true; lastCursor: number } | { ok: false };
+
+/** Why a drill op did nothing: the object is a room, or a restore is armed (writes are frozen). */
+export type DrillRefusal = 'real_room' | 'restoring';
 
 export interface RoomSummaryData {
   lastCursor: number;
@@ -74,8 +77,13 @@ export class ChatRoom extends DurableObject<Env> {
   readonly instance: string = crypto.randomUUID();
   /** PITR on this object's storage. Tests replace it: local dev has no PITR. */
   pitr: Pitr = storagePitr(this.ctx);
-  /** Set once a restore is armed: the restore will roll this session back, so it acks no more writes. */
-  private frozen = false;
+  /** The restore this session arms, if any. */
+  private readonly restoreArm = new ArmedRestore<PitrArmed>();
+
+  /** From arming a restore on: the restore will roll this session back, so it acks no more writes. */
+  private get frozen(): boolean {
+    return this.restoreArm.active;
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -467,31 +475,41 @@ export class ChatRoom extends DurableObject<Env> {
 
   // ---- Restore (PITR) -----------------------------------------------------------------------
 
+  /** Whether `name` is this object: the room it holds, or a `drill-…` object that is no room. */
+  async isTarget(name: string): Promise<boolean> {
+    const roomId = this.hasTable('meta') ? this.roomId() : '';
+    return roomId === name || (roomId === '' && name.startsWith('drill-'));
+  }
+
   /** Bookmark of this object's state at `at` (epoch ms, last 30 days). Read-only. */
   async pitrBookmark(at: number): Promise<string> {
     return this.pitr.bookmarkForTime(at);
   }
 
   /**
-   * Arms a restore to `bookmark` and restarts the object right after replying (the restart
-   * completes the restore). Writes are refused from before the arming until the restart, so
-   * `lastCursor` is the highest cursor this session will ever have handed out. A failed arming
-   * leaves the room as it was.
+   * What the restore route records before arming, read-only: this session's identity, a bookmark
+   * of the state now (the fallback undo) and the newest cursor (a lower bound of what the session
+   * will have handed out by the time it is frozen).
    */
-  async pitrRestore(bookmark: string): Promise<PitrArmed> {
-    if (this.frozen) throw new Error('a restore is already armed');
-    this.frozen = true;
-    let undo: string;
-    try {
-      undo = await this.pitr.armRestore(bookmark);
-    } catch (err) {
-      this.frozen = false;
-      throw err;
-    }
-    // A wiped drill object has no tables left: nothing was handed out.
-    const lastCursor = this.hasTable('meta') ? this.nextCursor() - 1 : 0;
-    this.pitr.restart();
-    return { undo, instance: this.instance, lastCursor };
+  async pitrBefore(): Promise<{ instance: string; before: string; lastCursor: number }> {
+    return { instance: this.instance, before: await this.pitr.currentBookmark(), lastCursor: this.lastCursorNow() };
+  }
+
+  /**
+   * Arms a restore to `bookmark` and restarts the object right after replying (the restart
+   * completes the restore). `instance` is the session the caller read with `pitrBefore`: an older
+   * one means this object restarted since, so nothing is armed (`restarted`). Writes are refused
+   * from the moment arming starts, so `lastCursor` is the highest cursor this session ever hands
+   * out. Asking again with the same bookmark answers the same result; a failed arming leaves the
+   * room writable.
+   */
+  async pitrRestore(bookmark: string, instance: string): Promise<ArmResult<PitrArmed>> {
+    if (instance !== this.instance) return { ok: false, reason: 'restarted' };
+    return this.restoreArm.arm(this.pitr, bookmark, (undo) => ({
+      undo,
+      instance: this.instance,
+      lastCursor: this.lastCursorNow(),
+    }));
   }
 
   /**
@@ -517,19 +535,19 @@ export class ChatRoom extends DurableObject<Env> {
 
   // ---- Restore drill (objects named `drill-…` that are not rooms) ----------------------------
 
-  /** Stores a marker. False, writing nothing, on a real room (one with `meta.room_id`). */
-  async drillWrite(marker: string): Promise<boolean> {
-    if (this.isRoom()) return false;
-    this.assertWritable();
+  /** Stores a marker; refused on a real room (one with `meta.room_id`) or while a restore is armed. */
+  async drillWrite(marker: string): Promise<'ok' | DrillRefusal> {
+    if (this.isRoom()) return 'real_room';
+    if (this.frozen) return 'restoring';
     const sql = this.ctx.storage.sql;
     sql.exec('CREATE TABLE IF NOT EXISTS drill (n INTEGER PRIMARY KEY, marker TEXT NOT NULL, at INTEGER NOT NULL)');
     sql.exec('INSERT INTO drill (marker, at) VALUES (?, ?)', marker, Date.now());
-    return true;
+    return 'ok';
   }
 
-  /** The markers in write order. Null on a real room. */
-  async drillRead(): Promise<string[] | null> {
-    if (this.isRoom()) return null;
+  /** The markers in write order; refused on a real room. */
+  async drillRead(): Promise<string[] | 'real_room'> {
+    if (this.isRoom()) return 'real_room';
     if (!this.hasTable('drill')) return [];
     return this.ctx.storage.sql
       .exec('SELECT marker FROM drill ORDER BY n')
@@ -537,12 +555,17 @@ export class ChatRoom extends DurableObject<Env> {
       .map((r) => r.marker as string);
   }
 
-  /** Deletes all of this object's storage. False, deleting nothing, on a real room. */
-  async drillWipe(): Promise<boolean> {
-    if (this.isRoom()) return false;
-    this.assertWritable();
+  /** Deletes all of this object's storage; refused on a real room or while a restore is armed. */
+  async drillWipe(): Promise<'ok' | DrillRefusal> {
+    if (this.isRoom()) return 'real_room';
+    if (this.frozen) return 'restoring';
     await this.ctx.storage.deleteAll();
-    return true;
+    return 'ok';
+  }
+
+  /** The newest cursor handed out; 0 for a wiped drill object, which has no tables left. */
+  private lastCursorNow(): number {
+    return this.hasTable('meta') ? this.nextCursor() - 1 : 0;
   }
 
   private assertWritable(): void {

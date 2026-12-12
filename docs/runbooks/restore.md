@@ -12,39 +12,63 @@
    - กลับกัน: **กู้ D1 ย้อนเวลา ทำให้ session ที่ถูกยกเลิกหลัง `T` กลับมาใช้ได้** และบัญชีที่ถูกปิดหลัง `T` กลับมาเปิด ต้องจดรายการไว้ก่อนกู้แล้วยกเลิกซ้ำ (ขั้นตอน prod ข้อ 6)
 3. **R2 กู้ไม่ได้:** ไฟล์ที่ลบไปแล้ว (ยกเลิกส่ง ลบบัญชี หรือ cron ลบไฟล์ค้าง) หายถาวร
    - หลังกู้ ข้อความที่อ้างไฟล์ที่ไม่มีแล้วจะเปิดไฟล์ไม่ได้ (404) และแถว `attachments` ที่ไม่มี object ใน R2 ยังนับพื้นที่อยู่
+   - กลับกัน: กู้แค่ DO ของห้อง ข้อความหลัง `T` หายไปจากห้อง แต่แถว `attachments` ของไฟล์ในข้อความเหล่านั้น (ยังเป็น `attached`) และ object ใน R2 ยังอยู่ cron ไม่ลบให้ และยังนับรวมในเพดานพื้นที่ ต้องลบเองถ้าต้องการพื้นที่คืน
 4. **D1 Time Travel บน Workers Free ย้อนได้ 7 วัน**
 5. **DO PITR ย้อนได้ 30 วัน** (route กู้ปฏิเสธ `at` ที่เก่ากว่านั้นหรืออยู่ในอนาคตด้วย 400)
 
 ## สิ่งที่ต้องรู้ก่อนใช้ route กู้ DO
 
-- **Route:** `POST /api/restore/{bookmark,apply,drill}` ไม่ใช้ session ของใคร ใช้ token อย่างเดียว
+- **Route:** `POST /api/restore/{bookmark,apply,finish,drill}` ไม่ใช้ session ของใคร ใช้ token อย่างเดียว
   - ไม่ได้ตั้ง secret `RESTORE_TOKEN` → ทุก route ตอบ 404 (เหมือน path ที่ไม่มี)
   - token ผิดหรือไม่ส่ง → 403 `{"error":"forbidden"}` (เทียบแบบ constant time)
-  - ต้องมี header `Origin` เท่ากับ origin ของ host นั้นเอง ไม่อย่างนั้นได้ 403 `{"error":"forbidden_origin"}` ก่อนถึง route กู้
-- **Log:** ทุกครั้งที่เรียกถึง route กู้ Worker พิมพ์หนึ่งบรรทัด `{"event":"restore","op":…,"cls":…,"name":…,"status":…}` ไม่มี token และไม่มี bookmark ดูได้ด้วย `npx wrangler tail`
+  - ต้องมี header `Origin` เท่ากับ origin ของ host นั้นเอง ไม่อย่างนั้นได้ 403 `{"error":"forbidden_origin"}` จากตัวตรวจ Origin ของทั้งแอป ซึ่งตอบก่อนถึง route กู้
+- **Log:** ทุกครั้งที่เรียกถึง route กู้ Worker พิมพ์หนึ่งบรรทัด `{"event":"restore","op":…,"cls":…,"name":…,"status":…}` ไม่มี token, bookmark หรือ `detail` ดูได้ด้วย `npx wrangler tail`
+  - ครั้งที่ถูกตัวตรวจ Origin ปฏิเสธ (403 `forbidden_origin`) ไม่ถึง route กู้ จึง**ไม่มี** log บรรทัดนี้
 - **ชื่อ object:** `cls: "room"` ใช้ room id (`rooms.id`) ส่วน `cls: "hub"` ใช้ user id (`users.id`)
+  - `bookmark`, `apply` และ `finish` ตรวจก่อนว่า object เป็นของชื่อนั้นจริง: ห้องต้องมี `meta.room_id` เท่ากับชื่อ (หรือเป็น object ซ้อม `drill-…` ที่ไม่ใช่ห้อง) ส่วน hub ต้องเก็บ user id เท่ากับชื่อ (hub รู้ user id ตั้งแต่เครื่องแรกต่อ socket) ไม่ตรงได้ 404 `{"error":"not_found"}` และไม่มีอะไรถูกตั้งกู้
+  - การถามทำให้ object ของชื่อที่พิมพ์ผิดถูกสร้างขึ้น (ChatRoom สร้างตารางว่างตอนเริ่ม) เป็น object ว่างที่ไม่มีข้อมูล ไม่ต้องทำอะไรกับมัน
 - **กู้ห้อง (`apply` ของ room) ทำอะไร:**
-  1. ห้องหยุดรับการเขียนทันที ข้อความที่ส่งเข้ามาช่วงนี้ได้ nack และ outbox ของเครื่องส่งซ้ำเอง
-  2. ห้องตั้งการกู้ไว้ แล้วตอบ undo bookmark กับ cursor สูงสุดที่เคยแจก (`L_pre`) จากนั้นรีสตาร์ตตัวเอง (หน่วง 100 ms) ซึ่งทำให้การกู้มีผล
-  3. route รอให้ instance ใหม่ตอบ (ลองได้ 10 ครั้ง ห่างกัน 200 ms) แล้วตั้ง reset floor = `L_pre` และให้ cursor ถัดไปเริ่มที่ `L_pre + 2`
-  4. route ส่ง `{ t: 'reset', roomId }` ไปทุกเครื่องของสมาชิกที่ต่ออยู่ (ตาม D1 `room_members`) เครื่องโหลดห้องใหม่
+  1. route ขอ `before` = bookmark ของสถานะตอนนี้ (ใช้ย้อนแทน `undo` ได้ถ้าพลาด) กับ id ของ session ปัจจุบันของห้อง
+  2. ห้องหยุดรับการเขียนทันที:
+     - ข้อความที่ส่งเข้ามาช่วงนี้ได้ nack เครื่องผู้ส่งแสดงข้อความนั้นเป็น "ส่งไม่สำเร็จ" ให้แตะส่งใหม่เอง (ไม่ส่งซ้ำให้อัตโนมัติ)
+     - แก้ไขข้อความได้ nack และยกเลิกส่งได้ `not_allowed`
+  3. ห้องตั้งการกู้ไว้ แล้วตอบ `undo` กับ cursor สูงสุดที่เคยแจก (`L_pre`) จากนั้นรีสตาร์ตตัวเอง (หน่วง 100 ms) ซึ่งทำให้การกู้มีผล ถ้าคำตอบหาย route ถามซ้ำ ห้องที่ตั้งไว้แล้วตอบผลเดิม
+  4. route รอให้ instance ใหม่ตอบ (ลองได้ 10 ครั้ง ห่างกัน 200 ms) แล้วตั้ง reset floor = `L_pre` และให้ cursor ถัดไปเริ่มที่ `L_pre + 2`
+  5. route ส่ง `{ t: 'reset', roomId }` ไปทุกเครื่องของสมาชิกที่ต่ออยู่ (ตาม D1 `room_members`) เครื่องโหลดห้องใหม่
   - เครื่องที่ไม่ได้ต่ออยู่ตอนกู้จะถือ cursor ที่ไม่เกิน floor จึงได้ `reset` ตอน `hello` ครั้งถัดไป ไม่มีเครื่องไหนได้ cursor ซ้ำกับของเดิม
-- **กู้ hub (`apply` ของ hub):** ปิด socket ทุกตัวของคนนั้นด้วย code 1012 ก่อนรีสตาร์ต เครื่องต่อใหม่เองและส่ง `hello`
-- **ถ้ารอ instance ใหม่ไม่ทัน:** ได้ 502 `{"error":"after_restore_failed","undo":"…"}`
-  - การกู้ถูกตั้งไว้แล้วและมีผลเมื่อ object รีสตาร์ต แต่ห้องยังไม่ได้ตั้ง reset floor (hub: ยังไม่ได้ลบ push subscription ของ session ที่ยกเลิกแล้ว)
-  - ให้เรียก `apply` ซ้ำทันทีด้วย bookmark เดิม: กู้ไปจุดเดิมอีกครั้งและตั้ง floor
-  - เก็บ `undo` ของครั้งแรกไว้ ตัวนั้นคือตัวที่ย้อนกลับไปก่อนกู้ ส่วน undo ของครั้งที่สองชี้สถานะหลังกู้ครั้งแรก
+- **กู้ hub (`apply` ของ hub):** ขั้นตอนเดียวกัน แต่ hub ปิด socket ทุกตัวของคนนั้นด้วย code 1012 ก่อนรีสตาร์ต (เครื่องต่อใหม่เองและส่ง `hello`) และหลังรีสตาร์ตลบ push subscription ของ session ที่ D1 ไม่ถือว่ายังใช้อยู่
+
+### ถ้า `apply` ไม่ได้ 200
+
+**ห้ามเรียก `apply` ซ้ำเพื่อแก้ 502 หรือสถานะที่ไม่รู้** `apply` ครั้งที่สองบน session ที่รีสตาร์ตแล้วจะตั้งการกู้อีกรอบ ซึ่งย้อนข้อความที่ส่งสำเร็จหลังรีสตาร์ตทิ้ง และได้ floor ต่ำเกินไป ให้ใช้ `finish` แทน (ทำแค่ขั้นที่ 4–5 ด้วยค่าที่ได้มา)
+
+| คำตอบ | ความหมาย | ทำอะไรต่อ |
+|---|---|---|
+| 404 `not_found` | ชื่อไม่ตรงกับ object (พิมพ์ผิด หรือส่ง user id เป็น room) | แก้ชื่อแล้วเรียก `apply` ใหม่ ไม่มีอะไรถูกตั้งกู้ |
+| 500 `before_failed` / `target_check_failed` | ถาม object ไม่ได้ก่อนตั้งกู้ | ไม่มีอะไรถูกตั้งกู้ ดู `detail` แล้วเรียก `apply` ใหม่ได้ |
+| 500 `restore_failed` | object ปฏิเสธการตั้งกู้ (เช่น bookmark ผิด) | ไม่มีอะไรถูกตั้งกู้ ห้องเขียนได้ตามเดิม แก้ bookmark แล้วเรียก `apply` ใหม่ได้ |
+| 409 `restarted_before_arming` | object รีสตาร์ตระหว่างขอ `before` กับตั้งกู้ | ไม่มีอะไรถูกตั้งกู้ เรียก `apply` ใหม่ได้ |
+| 409 `already_armed` | session นี้ถูกตั้งกู้ไว้แล้วด้วย bookmark อื่น (ได้ `undo`, `instance`, `lastCursor` ของครั้งนั้น) | อย่าตั้งซ้ำ เรียก `finish` ด้วย `instance` และ `lastCursor` ที่ได้ |
+| 502 `after_restore_failed` | ตั้งกู้แล้ว แต่ instance ใหม่ยังไม่ตอบ `afterRestore` ทันเวลา (ได้ `before`, `undo`, `instance`, `lastCursor`, `detail`) | เรียก `finish` ด้วย `instance` และ `lastCursor` ที่ได้ ซ้ำจนได้ 200 |
+| 502 `restore_state_unknown` | คำตอบของการตั้งกู้หาย และ object รีสตาร์ตแล้ว (หรือไม่ตอบเลย) ไม่รู้ว่าการกู้เกิดขึ้นหรือยัง (ได้ `before`, `instance`, และ `lastCursor` = cursor ก่อนตั้งกู้ + 1000 สำหรับห้อง) | 1. เรียก `finish` ด้วยค่าที่ได้ ปลอดภัยทั้งกรณีที่กู้แล้วและยังไม่กู้ (floor ที่สูงเกินแค่ทำให้เครื่องโหลดห้องใหม่อีกครั้ง) ถ้า `finish` ได้ 502 "the armed session still answers" ทุกครั้ง แปลว่า session เดิมยังอยู่และไม่ได้ตั้งกู้ ข้ามไปข้อ 2 2. ตรวจว่าข้อมูลตรงกับ bookmark หรือยัง (ห้องซ้อม: `drill read`, ห้องจริง: ประวัติในแอป) 3. ถ้ายังไม่ตรง (การกู้ไม่เกิด) ถึงจะเรียก `apply` ใหม่ได้ |
+
+- ถ้าต้องการย้อนสถานะกลับไปก่อน `apply` แต่ไม่มี `undo` (เช่น `restore_state_unknown`) ให้ใช้ `before` เป็น bookmark ของ `apply` แทน
+- `finish` ที่ตอบ 502 `after_restore_failed` แปลว่า session ที่ตั้งกู้ยังตอบอยู่ (ยังไม่รีสตาร์ต) หรือ `detail` บอกสาเหตุอื่น เรียกซ้ำได้เรื่อย ๆ
+- `finish` ของห้องที่ตอบ 404 หลังกู้แปลว่าห้องไม่มีอยู่ ณ bookmark นั้น (สร้างหลัง `T`) ถ้ากู้ D1 ไปที่ `T` เดียวกันแล้ว ห้องนี้ก็ไม่มีใน D1 เหมือนกัน ไม่มีเครื่องไหนขอ event ของห้องนี้อีก
 
 ### รูปแบบ HTTP
 
+ทุกคำตอบที่พลาดหลังเรียก object แล้วมี `detail` (ข้อความ error ไม่เกิน 200 ตัวอักษร) ประกอบ
+
 | Route | Body | ตอบเมื่อสำเร็จ | ตอบเมื่อพลาด |
 |---|---|---|---|
-| `bookmark` | `{"cls":"room"\|"hub","name":"…","at":<epoch ms>}` | 200 `{"bookmark":"…"}` | 400 `invalid_body` / `invalid_at`, 500 `bookmark_failed` |
-| `apply` | `{"cls":"room"\|"hub","name":"…","bookmark":"…"}` | room: 200 `{"undo":"…","lastCursor":<n>,"announced":<hub ที่รับ reset หรือ null>}`; hub: 200 `{"undo":"…"}` | 400 `invalid_body`, 500 `restore_failed` (ตั้งการกู้ไม่ได้ เช่น bookmark ผิด ห้องยังเขียนได้ตามเดิม), 502 `after_restore_failed` + `undo` |
-| `drill` | `{"name":"drill-…","op":"write"\|"read"\|"wipe","marker":"…"}` (`marker` เฉพาะ write) | write/wipe: 200 `{"ok":true}`; read: 200 `{"markers":[…]}` | 400 `invalid_body` / `not_a_drill_name`, 409 `real_room` |
+| `bookmark` | `{"cls":"room"\|"hub","name":"…","at":<epoch ms>}` | 200 `{"bookmark":"…"}` | 400 `invalid_body` / `invalid_at`, 404 `not_found`, 500 `bookmark_failed` |
+| `apply` | `{"cls":"room"\|"hub","name":"…","bookmark":"…"}` | room: 200 `{"before":"…","undo":"…","lastCursor":<n>,"announced":<hub ที่รับ reset หรือ null>}`; hub: 200 `{"before":"…","undo":"…"}` | ดูตารางด้านบน และ 400 `invalid_body` |
+| `finish` | `{"cls":"room"\|"hub","name":"…","instance":"…","lastCursor":<n>}` (`lastCursor` เฉพาะ room) | room: 200 `{"lastCursor":<n>,"announced":…}`; hub: 200 `{}` | 400 `invalid_body`, 404 `not_found`, 502 `after_restore_failed` + `instance` (+ `lastCursor`) |
+| `drill` | `{"name":"drill-…","op":"write"\|"read"\|"wipe","marker":"…"}` (`marker` เฉพาะ write) | write/wipe: 200 `{"ok":true}`; read: 200 `{"markers":[…]}` | 400 `invalid_body` / `not_a_drill_name`, 409 `real_room` / `restoring` (ตั้งกู้ไว้อยู่ เขียนไม่ได้) |
 
 - `at` ต้องไม่อยู่ในอนาคตตามนาฬิกาของ server ให้ใช้ "ตอนนี้ลบ 2 วินาที" เสมอ
-- `drill` ใช้ได้เฉพาะชื่อที่ขึ้นต้นด้วย `drill-` และปฏิเสธ object ที่เป็นห้องจริง (มี `meta.room_id`) `bookmark` กับ `apply` ใช้กับ object ซ้อมได้ด้วย `cls: "room"`
+- `drill` ใช้ได้เฉพาะชื่อที่ขึ้นต้นด้วย `drill-` และปฏิเสธ object ที่เป็นห้องจริง (มี `meta.room_id`) `bookmark`, `apply` และ `finish` ใช้กับ object ซ้อมได้ด้วย `cls: "room"`
 
 ## ตั้งค่า shell และ token
 
@@ -134,7 +158,7 @@ restore bookmark "{\"cls\":\"room\",\"name\":\"$NAME\",\"at\":$AT}"         # {"
 sleep 3
 restore drill "{\"name\":\"$NAME\",\"op\":\"write\",\"marker\":\"B\"}"
 restore drill "{\"name\":\"$NAME\",\"op\":\"read\"}"                        # {"markers":["A","B"]}
-restore apply "{\"cls\":\"room\",\"name\":\"$NAME\",\"bookmark\":\"<B1>\"}" # {"undo":"<U1>","lastCursor":1,"announced":0}
+restore apply "{\"cls\":\"room\",\"name\":\"$NAME\",\"bookmark\":\"<B1>\"}" # {"before":"<P1>","undo":"<U1>","lastCursor":1,"announced":0}
 restore drill "{\"name\":\"$NAME\",\"op\":\"read\"}"                        # {"markers":["A"]}
 # (เลือกทำ) ย้อนการกู้ แล้วต้องเห็น A, B อีกครั้ง
 restore apply "{\"cls\":\"room\",\"name\":\"$NAME\",\"bookmark\":\"<U1>\"}"
@@ -153,7 +177,7 @@ restore drill "{\"name\":\"$NAME\",\"op\":\"read\"}"                        # {"
    ```sh
    ROOM='<ROOM_ID>'
    restore bookmark "{\"cls\":\"room\",\"name\":\"$ROOM\",\"at\":$AT}"           # <B2>
-   restore apply "{\"cls\":\"room\",\"name\":\"$ROOM\",\"bookmark\":\"<B2>\"}"   # {"undo":"<U2>","lastCursor":…,"announced":2}
+   restore apply "{\"cls\":\"room\",\"name\":\"$ROOM\",\"bookmark\":\"<B2>\"}"   # {"before":"<P2>","undo":"<U2>","lastCursor":…,"announced":2}
    ```
 
 3. ทั้งสองเครื่องต้องโหลดห้องใหม่เองและเห็น 3 ข้อความ
@@ -206,27 +230,33 @@ restore drill "{\"name\":\"$NAME\",\"op\":\"read\"}"                        # {"
      --command "UPDATE users SET disabled_at = <now ms> WHERE id IN ('<user1>')"
    ```
 
-7. **กู้ DO ไปที่ `T` เดียวกัน** ทุกห้องและทุก hub ที่ได้รับผล (ถ้าไม่แน่ใจ ทำทั้งหมดจากรายการในข้อ 3) จด undo ทุกตัวลงไฟล์นอก repo
+7. **กู้ DO ไปที่ `T` เดียวกัน** ทุกห้องและทุก hub ที่ได้รับผล (ถ้าไม่แน่ใจ ทำทั้งหมดจากรายการในข้อ 3) จดคำตอบทุกตัว (มี `before` และ `undo`) ลงไฟล์นอก repo
 
    ```sh
    UNDO="$HOME/null-chat-undo-$(date +%Y%m%d-%H%M).jsonl"
-   for ROOM in <room ids>; do
-     B=$(restore bookmark "{\"cls\":\"room\",\"name\":\"$ROOM\",\"at\":<T>}" | jq -r .bookmark)
-     printf '{"cls":"room","name":"%s","result":%s}\n' "$ROOM" \
-       "$(restore apply "{\"cls\":\"room\",\"name\":\"$ROOM\",\"bookmark\":\"$B\"}")" >> "$UNDO"
-   done
-   for USER in <user ids>; do
-     B=$(restore bookmark "{\"cls\":\"hub\",\"name\":\"$USER\",\"at\":<T>}" | jq -r .bookmark)
-     printf '{"cls":"hub","name":"%s","result":%s}\n' "$USER" \
-       "$(restore apply "{\"cls\":\"hub\",\"name\":\"$USER\",\"bookmark\":\"$B\"}")" >> "$UNDO"
-   done
-   grep -c after_restore_failed "$UNDO"   # ต้องได้ 0 ถ้าไม่ใช่ ทำ apply ของตัวนั้นซ้ำ
+   # $1 = room|hub, $2 = id: ขอ bookmark ที่ T ถ้าไม่ได้ bookmark จริงก็ไม่ apply
+   restore_one() {
+     local B
+     B=$(restore bookmark "{\"cls\":\"$1\",\"name\":\"$2\",\"at\":<T>}" | jq -r '.bookmark // empty')
+     if [ -z "$B" ]; then
+       printf '{"cls":"%s","name":"%s","result":"no bookmark, not applied"}\n' "$1" "$2" >> "$UNDO"
+       return
+     fi
+     printf '{"cls":"%s","name":"%s","result":%s}\n' "$1" "$2" \
+       "$(restore apply "{\"cls\":\"$1\",\"name\":\"$2\",\"bookmark\":\"$B\"}")" >> "$UNDO"
+   }
+   for ROOM_ID in <room ids>; do restore_one room "$ROOM_ID"; done
+   for HUB_USER in <user ids>; do restore_one hub "$HUB_USER"; done   # ไม่ใช้ $USER เพราะทับตัวแปรของ shell
+   grep -E '"error"|not applied' "$UNDO"   # ต้องว่าง
    ```
+
+   - บรรทัดที่มี `"error"`: ทำตามตาราง "ถ้า apply ไม่ได้ 200" (ห้าม apply ซ้ำ)
+   - บรรทัด `not applied`: เรียก `restore bookmark` ของตัวนั้นเพื่อดูคำตอบ ถ้าเป็น 404 ของ hub ที่ผู้ใช้ไม่เคยต่อ socket ข้ามได้ เพราะไม่มีอะไรให้กู้
 
 8. **ตรวจ:** จำนวนแถวสมเหตุสมผลกับ `T`, บัญชีของ Jean ครบ, เปิดแอปแล้วห้องโหลดใหม่และข้อความตรงกับ `T`, ส่งข้อความใหม่ได้ทั้งสองฝั่ง
 9. **ปิด token** และตรวจ 404
 
-**ย้อนการกู้ทั้งหมด:** D1 ใช้ `time-travel restore --bookmark=<UD>` และ DO ใช้ `apply` ด้วย `undo` ของแต่ละตัวในไฟล์ `$UNDO` (ต้องตั้ง token อีกครั้ง)
+**ย้อนการกู้ทั้งหมด:** D1 ใช้ `time-travel restore --bookmark=<UD>` และ DO ใช้ `apply` ด้วย `undo` ของแต่ละตัวในไฟล์ `$UNDO` (ตัวที่ไม่มี `undo` ใช้ `before`) ต้องตั้ง token อีกครั้ง
 
 ## ซ้อมบน prod (Task 19)
 
