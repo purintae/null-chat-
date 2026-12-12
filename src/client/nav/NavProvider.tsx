@@ -208,7 +208,8 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     if (!sw) return;
     const onMessage = (e: MessageEvent) => {
       const path = openMessageTarget(e.data);
-      if (path !== null) api.push(parsePath(new URL(path, location.origin).pathname));
+      // Start over at the target (a tab, or a page over the chats root), whatever is open now.
+      if (path !== null) api.reset(parsePath(new URL(path, location.origin).pathname));
     };
     sw.addEventListener('message', onMessage);
     return () => sw.removeEventListener('message', onMessage);

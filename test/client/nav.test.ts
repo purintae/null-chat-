@@ -606,6 +606,61 @@ describe('NavProvider reset (signing in or out starts over)', () => {
   });
 });
 
+describe('NavProvider: a notification click while the app is open', () => {
+  // happy-dom has no service worker container: a stub the worker's `open` message is dispatched on.
+  const sw = new EventTarget();
+  beforeAll(() => {
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: sw });
+  });
+  afterAll(() => {
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+  mountAt('/');
+  const click = (data: unknown) => act(async () => void sw.dispatchEvent(new MessageEvent('message', { data })));
+  const open = (url: string) => click({ t: 'open', url });
+
+  it('on a chats root it opens the tab, as before', async () => {
+    await open('/activity');
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/activity', 'activity', 0]);
+  });
+
+  it('from a stacked page of the More tab it lands on the tab root, and back reaches chats', async () => {
+    await act(async () => nav.switchTab('more'));
+    await act(async () => nav.push({ name: 'more', page: 'notifications' }));
+    expect(nav.depth).toBe(1);
+    await open('/activity');
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/activity', 'activity', 0]);
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/', { nullChatNav: 0 }, 'chats', 0]);
+  });
+
+  it('inside a room it opens the other room on top, over the chats base', async () => {
+    await act(async () => nav.push(room('a')));
+    await open('/r/b');
+    expect([location.pathname, nav.route, nav.depth]).toEqual(['/r/b', room('b'), 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/', 'chats', 0]);
+  });
+
+  it('the screen already shown: nothing happens', async () => {
+    await act(async () => nav.push(room('a')));
+    const len = history.length;
+    await open('/r/a');
+    expect([history.length, nav.route]).toEqual([len, room('a')]);
+    await act(async () => nav.back());
+  });
+
+  it('a message that is not an open, or points off the origin, changes nothing', async () => {
+    const before = [location.pathname, nav.tab, nav.depth, history.length];
+    await click({ t: 'other', url: '/activity' });
+    await click('/activity');
+    await click(null);
+    await open('https://evil.example/activity');
+    await open('//evil.example/activity');
+    expect([location.pathname, nav.tab, nav.depth, history.length]).toEqual(before);
+  });
+});
+
 describe('NavProvider: the viewer', () => {
   mountAt('/r/x');
 
