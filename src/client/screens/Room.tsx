@@ -117,32 +117,10 @@ export function Room({ roomId }: { roomId: string }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
-  // The bars and the keyboard resize the list's padding: a reader at the bottom stays there (the
-  // latest message never hides under the composer or the keyboard); one higher up stays put.
-  useBarHeight(root, topBar, '--bar-top', (delta) => {
-    const el = scroller.current;
-    if (!el) return;
-    if (nearBottom.current) pinToBottom();
-    else if (delta !== 0) el.scrollTop += delta;
-  });
-  useBarHeight(root, bottomBar, '--bar-bottom', () => {
-    if (nearBottom.current) pinToBottom();
-  });
-  useKeyboardInsets(root, () => {
-    if (nearBottom.current) pinToBottom();
-  });
-  useResize(scroller, () => {
-    if (nearBottom.current) pinToBottom();
-  });
-
-  // Snapshot the unread position once, when the room first shows messages.
-  useEffect(() => {
-    if (!ready || anchor !== undefined || !state) return;
-    setAnchor(firstUnreadSeq(messages, me.id, state.members[me.id]?.lastReadSeq ?? 0));
-  }, [ready, anchor, state, messages, me.id]);
-
   // Read is what has scrolled into view above the composer (spec 7.2), from the first scroll on: a
-  // reader scrolled up to older messages leaves the new ones unread. onScroll asks again.
+  // reader scrolled up to older messages leaves the new ones unread. A scroll asks again, and so does
+  // any size change below, which can uncover messages without one (the keyboard closing, the
+  // composer shrinking after a send, a taller window).
   const markSeen = useMarkSeen({
     roomId,
     sent,
@@ -151,6 +129,34 @@ export function Room({ roomId }: { roomId: string }) {
     bar: bottomBar,
     markRead,
   });
+
+  // The bars and the keyboard resize the list's padding: a reader at the bottom stays there (the
+  // latest message never hides under the composer or the keyboard); one higher up stays put.
+  useBarHeight(root, topBar, '--bar-top', (delta) => {
+    const el = scroller.current;
+    if (!el) return;
+    if (nearBottom.current) pinToBottom();
+    else if (delta !== 0) el.scrollTop += delta;
+    markSeen();
+  });
+  useBarHeight(root, bottomBar, '--bar-bottom', () => {
+    if (nearBottom.current) pinToBottom();
+    markSeen();
+  });
+  useKeyboardInsets(root, () => {
+    if (nearBottom.current) pinToBottom();
+    markSeen();
+  });
+  useResize(scroller, () => {
+    if (nearBottom.current) pinToBottom();
+    markSeen();
+  });
+
+  // Snapshot the unread position once, when the room first shows messages.
+  useEffect(() => {
+    if (!ready || anchor !== undefined || !state) return;
+    setAnchor(firstUnreadSeq(messages, me.id, state.members[me.id]?.lastReadSeq ?? 0));
+  }, [ready, anchor, state, messages, me.id]);
 
   // First scroll: the "new messages" line just under the header, else the bottom.
   useLayoutEffect(() => {
