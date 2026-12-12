@@ -4,7 +4,7 @@
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-11",
   "compatibility_flags": ["nodejs_compat"],
-  "vars": { "ENVIRONMENT": "dev" },
+  "vars": { "ENVIRONMENT": "dev", "VAPID_SUBJECT": "https://chatbynull.site" },
   // 03:17 Thailand time (UTC+7). Not inherited by env.production, so it is repeated there.
   "triggers": { "crons": ["17 20 * * *"] },
   // Inherited by env.production. /assets/* runs the worker first so a missing chunk is a 404
@@ -33,7 +33,7 @@
   "env": {
     "production": {
       "name": "null-chat",
-      "vars": { "ENVIRONMENT": "production" },
+      "vars": { "ENVIRONMENT": "production", "VAPID_SUBJECT": "https://chatbynull.site" },
       "triggers": { "crons": ["17 20 * * *"] },
       // Prod lives only on chatbynull.site: a PWA is tied to its origin, so a second (workers.dev)
       // origin would mean a separate install and a separate sign-in.

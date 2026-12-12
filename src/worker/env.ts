@@ -9,6 +9,12 @@ export interface Env {
   USER_HUB: DurableObjectNamespace<UserHub>;
   CHAT_ROOM: DurableObjectNamespace<ChatRoom>;
   ENVIRONMENT: 'dev' | 'production';
+  /** VAPID application server public key (raw uncompressed P-256 point, base64url). A plain var. */
+  VAPID_PUBLIC_KEY: string;
+  /** VAPID private key as a JWK string. A secret: set it with `wrangler secret put`. */
+  VAPID_PRIVATE_JWK: string;
+  /** VAPID `sub` claim, a contact URL. */
+  VAPID_SUBJECT: string;
 }
 
 /** Hono generics shared by every route and middleware. */

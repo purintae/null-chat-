@@ -1,0 +1,2 @@
+# Fill with: node scripts/vapid-keys.mjs > .dev.vars  (also prints VAPID_PUBLIC_KEY, which is a var in wrangler.jsonc)
+VAPID_PRIVATE_JWK=
