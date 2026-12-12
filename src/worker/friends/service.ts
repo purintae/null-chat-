@@ -31,6 +31,15 @@ export async function notify(env: Env, userIds: string[], msg: ServerMsg): Promi
   await Promise.allSettled(userIds.map((id) => hubStub(env, id).deliver(msg)));
 }
 
+/**
+ * Each side forgets the other's cached presence: while they are not friends no `online`
+ * delivery reaches it, so a kept entry would be stale when they become friends again.
+ * Best effort, like `notify`.
+ */
+async function forgetPresence(env: Env, a: string, b: string): Promise<void> {
+  await Promise.allSettled([hubStub(env, a).forgetPresence(b), hubStub(env, b).forgetPresence(a)]);
+}
+
 /** Adds an activity row at a user's hub. Never throws: the action it logs already succeeded. */
 export async function logActivity(env: Env, userId: string, input: ActivityAddInput): Promise<void> {
   try {
@@ -145,6 +154,7 @@ export async function makeFriends(env: Env, me: string, other: string): Promise<
     await healRoom(env, roomId);
     if (!created) await setRoomCanSend(env, roomId, [a, b], true);
   }
+  await forgetPresence(env, a, b);
   await notify(env, [a, b], { t: 'friends.changed' });
   if (created) await notify(env, [a, b], { t: 'rooms.changed' });
   return true;
@@ -235,6 +245,7 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
   )
     .bind(a, b, me, now)
     .run();
+  await forgetPresence(env, a, b);
   // The blocked user is not told; they see the room closed on their next refresh.
   await notify(env, [me], { t: 'friends.changed' });
   await resolveActivity(env, me, 'friend.request', other, 'blocked');
@@ -267,6 +278,7 @@ export async function unfriend(env: Env, me: string, other: string): Promise<boo
     .bind(a, b)
     .run();
   if (res.meta.changes === 0) return false;
+  await forgetPresence(env, a, b);
   await notify(env, [a, b], { t: 'friends.changed' });
   return true;
 }

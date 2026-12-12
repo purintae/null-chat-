@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { RoomSummary } from '../../src/shared/protocol';
 import type { Env } from '../../src/worker/env';
 import { peersById } from '../../src/worker/presence';
-import { get, openSocket, post, signup } from './helpers';
+import { del, get, openSocket, post, signup } from './helpers';
 
 const hub = (userId: string) => env.USER_HUB.get(env.USER_HUB.idFromName(userId));
 
@@ -74,6 +74,22 @@ describe('UserHub.presenceOf', () => {
     sb.ws.close(1000, 'bye');
     await sb.closed;
     await expect.poll(async () => (await hub(a.user.id).presenceOf([b.user.id]))[b.user.id]).toBe(false);
+  });
+
+  it('forgets a cached friend when the friendship ends, so a re-friend starts fresh', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await befriend(a, b);
+    const sb = await openSocket(b.cookie);
+    expect(await hub(a.user.id).presenceOf([b.user.id])).toEqual({ [b.user.id]: true }); // cached
+    await del(`/api/friends/${b.user.id}`, a.cookie);
+    sb.ws.close(1000, 'bye'); // not friends now: no delivery reaches Alice
+    await sb.closed;
+    await expect
+      .poll(async () => (await runInDurableObject(hub(b.user.id), (i) => i.isOnline())) as boolean)
+      .toBe(false);
+    await befriend(a, b);
+    expect(await hub(a.user.id).presenceOf([b.user.id])).toEqual({ [b.user.id]: false });
   });
 
   it("keeps the cache apart from the hub's own announced state", async () => {

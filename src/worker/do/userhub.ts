@@ -548,6 +548,11 @@ export class UserHub extends DurableObject<Env> {
     return this.openSockets().length > 0;
   }
 
+  /** Drops the cached online state of `userId`; called when a friendship with them begins or ends. */
+  async forgetPresence(userId: string): Promise<void> {
+    this.ctx.storage.kv.delete(PRESENCE_PREFIX + userId);
+  }
+
   /**
    * Online state of the given users, from the cache `deliver` keeps. A user not cached yet is
    * asked once (their hub's `isOnline`) and remembered; a failed ask counts as offline and is
