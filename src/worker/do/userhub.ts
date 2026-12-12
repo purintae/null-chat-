@@ -18,7 +18,7 @@ import {
 } from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { Env } from '../env';
-import { markAttached, resolveAttachments, revertAttached as revertAttachedRows } from '../files/service';
+import { attachedTo, markAttached, resolveAttachments, revertAttached as revertAttachedRows } from '../files/service';
 import { activityPush, messagePush, testPush, type PushPayload } from '../push/payload';
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
@@ -511,7 +511,10 @@ export class UserHub extends DurableObject<Env> {
         // Only the rows this call flips from `ready` are ours to undo; every file that was `ready` must be
         // flipped here, or a concurrent send took it first (one message per file).
         flipped = await markAttached(this.env, userId, msg.id, fileIds);
-        if (flipped.length !== resolved.readyIds.length) {
+        const mine = new Set(flipped);
+        const missed = resolved.readyIds.filter((id) => !mine.has(id));
+        // Not flipped by us: fine only when an overlapping attempt of THIS message id flipped it meanwhile.
+        if (missed.length > 0 && (await attachedTo(this.env, msg.id, missed)) !== missed.length) {
           await this.revertAttached(msg.id, flipped);
           throw new Error('attachment taken');
         }
@@ -520,7 +523,11 @@ export class UserHub extends DurableObject<Env> {
       try {
         r = await room.send(userId, input);
       } catch (err) {
-        await this.revertAttached(msg.id, flipped);
+        // The room may have stored the message before the call failed (a lost response): its files must stay
+        // attached. If it never did, they stay attached to a message that does not exist (a logged leak).
+        if (fileIds.length > 0) {
+          console.error(JSON.stringify({ event: 'send-threw-files-kept', files: fileIds.length, error: err instanceof Error ? err.message.slice(0, 200) : 'unknown' }));
+        }
         throw err;
       }
       if (!r.ok) await this.revertAttached(msg.id, flipped);

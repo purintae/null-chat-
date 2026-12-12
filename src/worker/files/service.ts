@@ -346,6 +346,17 @@ export async function markAttached(env: Env, userId: string, messageId: string, 
   return results.map((r) => r.id);
 }
 
+/** How many of `ids` are attached to this very message (an overlapping attempt of the same send flipped them). */
+export async function attachedTo(env: Env, messageId: string, ids: string[]): Promise<number> {
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS n FROM attachments
+      WHERE message_id = ? AND status = 'attached' AND deleted_at IS NULL AND id IN (${ids.map(() => '?').join(',')})`,
+  )
+    .bind(messageId, ...ids)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
 /** The send failed: the rows this attempt flipped (and only those) go back to `ready`. */
 export async function revertAttached(env: Env, messageId: string, ids: string[]): Promise<void> {
   await env.DB.prepare(

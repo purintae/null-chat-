@@ -2,7 +2,9 @@ import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isInlineMime, sniffMime, type Attachment } from '../../src/shared/files';
 import { FILE_MAX_BYTES, ATTACHMENTS_PER_MESSAGE, ORPHAN_UPLOAD_TTL_MS } from '../../src/shared/limits';
-import type { Message } from '../../src/shared/protocol';
+import type { Message, ServerMsg } from '../../src/shared/protocol';
+import type { UserHub } from '../../src/worker/do/userhub';
+import type { Env } from '../../src/worker/env';
 import { runDailyCleanup } from '../../src/worker/cron';
 import worker from '../../src/worker/index';
 import { deleteAttachments, storageUsed } from '../../src/worker/files/service';
@@ -11,7 +13,7 @@ import {
   attRow, befriend, clearR2, createAtt, fillStorage, getRaw, JPEG, JUNK, MP4, nextEvents, PNG, put, putBlob,
   putThumb, sendMsg, upload, type U,
 } from './files-helpers';
-import { del, get, ORIGIN, openSocket, post, signup } from './helpers';
+import { del, get, ORIGIN, openSocket, post, signup, type TestSocket } from './helpers';
 
 beforeEach(clearR2);
 
@@ -43,6 +45,14 @@ describe('sniffMime / isInlineMime', () => {
     expect(isInlineMime('application/octet-stream')).toBe(false);
   });
 });
+
+/** The ack or nack of the next send, skipping events and other frames. */
+async function replyOf(s: TestSocket): Promise<ServerMsg> {
+  for (;;) {
+    const m = await s.next();
+    if (m.t === 'ack' || m.t === 'nack') return m;
+  }
+}
 
 const PH = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 
@@ -275,7 +285,7 @@ describe('one message per file', () => {
     const m2 = crypto.randomUUID();
     s1.ws.send(JSON.stringify({ t: 'send', roomId, id: m1, text: '', attachmentIds: [id] }));
     s2.ws.send(JSON.stringify({ t: 'send', roomId, id: m2, text: '', attachmentIds: [id] }));
-    const replies = await Promise.all([s1.next(), s2.next()]);
+    const replies = await Promise.all([replyOf(s1), replyOf(s2)]);
     expect(replies.map((r) => r.t).sort()).toEqual(['ack', 'nack']);
     const winner = replies[0]!.t === 'ack' ? m1 : m2;
     expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: winner });
@@ -283,18 +293,53 @@ describe('one message per file', () => {
     expect((await room.history(a.user.id, {})).filter((m) => m.attachmentIds.includes(id))).toHaveLength(1);
   });
 
-  it('a retry of a stored message does not release its files when the retry fails', async () => {
+  /** Makes every `send` this user's hub forwards to a room throw, as a lost RPC response would. */
+  const breakRoomSend = (userId: string) =>
+    runInDurableObject(env.USER_HUB.get(env.USER_HUB.idFromName(userId)), (hub: UserHub) => {
+      const inst = hub as unknown as { env: Env };
+      const real = inst.env;
+      inst.env = {
+        ...real,
+        CHAT_ROOM: {
+          idFromName: (n: string) => real.CHAT_ROOM.idFromName(n),
+          get: () => ({ send: () => Promise.reject(new Error('rpc lost')) }),
+        },
+      } as unknown as Env;
+      return () => {
+        inst.env = real;
+      };
+    });
+
+  it('a send whose room call throws keeps the files attached (the room may have stored the message)', async () => {
     const { a, roomId } = await pair();
     const sa = await openSocket(a.cookie);
     const id = await upload(a, roomId, PNG(50));
     const first = await sendMsg(sa, roomId, { attachmentIds: [id] });
     expect(first.reply.t).toBe('ack');
-    // the room refuses the retry (it throws for an unknown room-side error); the files stay with the stored message
-    const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
-    await room.setCanSend(a.user.id, false);
+    // the ack was lost: the client resends the same message, and this time the room call throws
+    await breakRoomSend(a.user.id);
     const again = await sendMsg(sa, roomId, { id: first.id, attachmentIds: [id] });
-    expect(again.reply.t).toBe('ack'); // the stored result is returned even without permission
+    expect(again.reply).toMatchObject({ t: 'nack', reason: 'invalid' });
     expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: first.id });
+    // a fresh message whose room call throws also leaves its rows attached (no revert on a throw)
+    const id2 = await upload(a, roomId, PNG(50));
+    const third = await sendMsg(sa, roomId, { attachmentIds: [id2] });
+    expect(third.reply).toMatchObject({ t: 'nack', reason: 'invalid' });
+    expect(await attRow(id2)).toMatchObject({ status: 'attached', message_id: third.id });
+  });
+
+  it('two overlapping attempts of the same message id both end up acked', async () => {
+    const { a, roomId } = await pair();
+    const s1 = await openSocket(a.cookie);
+    const s2 = await openSocket(a.cookie);
+    const id = await upload(a, roomId, PNG(50));
+    const m = crypto.randomUUID();
+    const frame = JSON.stringify({ t: 'send', roomId, id: m, text: '', attachmentIds: [id] });
+    s1.ws.send(frame);
+    s2.ws.send(frame);
+    const replies = await Promise.all([replyOf(s1), replyOf(s2)]);
+    expect(replies.map((r) => r.t)).toEqual(['ack', 'ack']);
+    expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: m });
   });
 });
 
