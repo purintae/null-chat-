@@ -6,6 +6,8 @@ export interface Env {
   /** The static assets (the client build); index.html for any other path (SPA fallback). */
   ASSETS: Fetcher;
   DB: D1Database;
+  /** Uploaded files (R2). Every read and write goes through the Worker. */
+  FILES: R2Bucket;
   USER_HUB: DurableObjectNamespace<UserHub>;
   CHAT_ROOM: DurableObjectNamespace<ChatRoom>;
   ENVIRONMENT: 'dev' | 'production';
@@ -15,6 +17,9 @@ export interface Env {
   VAPID_PRIVATE_JWK: string;
   /** VAPID `sub` claim, a contact URL. */
   VAPID_SUBJECT: string;
+  /** Optional overrides of the storage caps in bytes (src/shared/limits.ts has the defaults). Only dev sets them. */
+  STORAGE_WARN_BYTES?: string;
+  STORAGE_BLOCK_BYTES?: string;
 }
 
 /** Hono generics shared by every route and middleware. */

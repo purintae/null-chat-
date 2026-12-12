@@ -1,3 +1,4 @@
+import type { Attachment } from './files';
 import type { Peer } from './types';
 
 export type Entity = {
@@ -17,6 +18,8 @@ export interface Message {
   text: string | null;
   entities: Entity[];
   attachmentIds: string[];
+  /** The files, in send order. Empty for text and for an unsent message. */
+  attachments: Attachment[];
   replyToId: string | null;
   forwardedFrom: string | null;
   threadId: string | null;
@@ -36,7 +39,7 @@ export type RoomEvent =
 
 export type ClientMsg =
   | { t: 'hello'; cursors: Record<string, number> }
-  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string }
+  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string; attachmentIds?: string[] }
   | { t: 'edit'; roomId: string; id: string; text: string }
   | { t: 'unsend'; roomId: string; id: string }
   | { t: 'read'; roomId: string; seq: number }

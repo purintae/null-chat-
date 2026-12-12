@@ -1,7 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
-import { HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
+import type { Attachment } from '../../shared/files';
+import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
 import type { Message, RoomEvent } from '../../shared/protocol';
 import type { Env } from '../env';
+import { deleteAttachments } from '../files/service';
 
 export type SendResult =
   | { ok: true; seq: number; createdAt: number }
@@ -44,6 +46,7 @@ interface FullMessageRow extends Record<string, SqlStorageValue> {
   text: string | null;
   entities: string | null;
   attachment_ids: string | null;
+  attachments: string | null;
   reply_to_id: string | null;
   forwarded_from: string | null;
   thread_id: string | null;
@@ -86,6 +89,9 @@ export class ChatRoom extends DurableObject<Env> {
          deleted_at INTEGER
        )`,
     );
+    // The files of a message, as JSON (added later: only when the column is missing).
+    const columns = sql.exec('PRAGMA table_info(messages)').toArray();
+    if (!columns.some((c) => c.name === 'attachments')) sql.exec('ALTER TABLE messages ADD COLUMN attachments TEXT');
     sql.exec(
       'CREATE TABLE IF NOT EXISTS events (cursor INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL)',
     );
@@ -122,7 +128,7 @@ export class ChatRoom extends DurableObject<Env> {
    */
   async send(
     userId: string,
-    input: { id: string; text: string; replyToId?: string },
+    input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] },
   ): Promise<SendResult> {
     const sql = this.ctx.storage.sql;
     const outcome = this.ctx.storage.transactionSync((): SendResult & { created?: RoomEvent } => {
@@ -144,7 +150,10 @@ export class ChatRoom extends DurableObject<Env> {
       // 3. Someone else's id, then input validation.
       if (existing) return { ok: false, reason: 'invalid' };
       if (!UUID_RE.test(input.id)) return { ok: false, reason: 'invalid' };
-      if (input.text.trim() === '') return { ok: false, reason: 'invalid' };
+      const files = input.attachments ?? [];
+      if (files.length > ATTACHMENTS_PER_MESSAGE) return { ok: false, reason: 'invalid' };
+      // The text may be empty only when files come with it.
+      if (input.text.trim() === '' && files.length === 0) return { ok: false, reason: 'invalid' };
       if (input.text.length > MESSAGE_MAX) return { ok: false, reason: 'too_long' };
 
       if (input.replyToId !== undefined) {
@@ -155,13 +164,16 @@ export class ChatRoom extends DurableObject<Env> {
       const cursor = this.nextCursor();
       const createdAt = Date.now();
       sql.exec(
-        `INSERT INTO messages (id, seq, sender_id, type, text, entities, attachment_ids, reply_to_id,
+        `INSERT INTO messages (id, seq, sender_id, type, text, entities, attachment_ids, attachments, reply_to_id,
                                flags, link_preview, created_at)
-         VALUES (?, ?, ?, 'text', ?, '[]', '[]', ?, 0, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, 0, NULL, ?)`,
         input.id,
         cursor,
         userId,
-        input.text,
+        files.length > 0 ? 'attachment' : 'text',
+        files.length > 0 && input.text.trim() === '' ? null : input.text,
+        JSON.stringify(files.map((f) => f.id)),
+        JSON.stringify(files),
         input.replyToId ?? null,
         createdAt,
       );
@@ -170,10 +182,11 @@ export class ChatRoom extends DurableObject<Env> {
         roomId,
         seq: cursor,
         senderId: userId,
-        type: 'text',
-        text: input.text,
+        type: files.length > 0 ? 'attachment' : 'text',
+        text: files.length > 0 && input.text.trim() === '' ? null : input.text,
         entities: [],
-        attachmentIds: [],
+        attachmentIds: files.map((f) => f.id),
+        attachments: files,
         replyToId: input.replyToId ?? null,
         forwardedFrom: null,
         threadId: null,
@@ -228,14 +241,17 @@ export class ChatRoom extends DurableObject<Env> {
    */
   async unsend(userId: string, id: string): Promise<UnsendResult> {
     const sql = this.ctx.storage.sql;
+    let fileIds: string[] = [];
     const outcome = this.ctx.storage.transactionSync((): UnsendResult & { event?: RoomEvent; roomId?: string } => {
       const own = this.checkOwn(userId, id);
       if (!own.ok) return own;
       if (own.row.deleted_at !== null) return { ok: true };
 
       const deletedAt = Date.now();
+      const stored = sql.exec('SELECT attachment_ids FROM messages WHERE id = ?', id).toArray()[0]?.attachment_ids;
+      fileIds = typeof stored === 'string' ? (JSON.parse(stored) as string[]) : [];
       sql.exec(
-        "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', deleted_at = ? WHERE id = ?",
+        "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', attachments = '[]', deleted_at = ? WHERE id = ?",
         deletedAt,
         id,
       );
@@ -246,7 +262,15 @@ export class ChatRoom extends DurableObject<Env> {
     });
     const { event, roomId, ...result } = outcome;
     if (event && roomId) this.publish(roomId, event);
+    // The message is gone for good: free its files (rows, R2 objects and the storage they counted).
+    if (fileIds.length > 0) this.ctx.waitUntil(deleteAttachments(this.env, fileIds));
     return result as UnsendResult;
+  }
+
+  /** Whether this user is a member who may still send here (a closed room says no). */
+  async canSend(userId: string): Promise<boolean> {
+    const m = this.ctx.storage.sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
+    return m?.can_send === 1;
   }
 
   /** Original seq and createdAt of a message, for acking an edit or unsend. */
@@ -420,6 +444,7 @@ export class ChatRoom extends DurableObject<Env> {
       text: r.text,
       entities: r.entities ? (JSON.parse(r.entities) as Message['entities']) : [],
       attachmentIds: r.attachment_ids ? (JSON.parse(r.attachment_ids) as string[]) : [],
+      attachments: r.attachments ? (JSON.parse(r.attachments) as Attachment[]) : [],
       replyToId: r.reply_to_id,
       forwardedFrom: r.forwarded_from,
       threadId: r.thread_id,
@@ -460,7 +485,7 @@ export class ChatRoom extends DurableObject<Env> {
     for (const r of rows) {
       const ev = JSON.parse(r.payload as string) as RoomEvent;
       if (ev.kind === 'message.created' && ev.message.id === id) {
-        ev.message = { ...ev.message, text: null, entities: [], attachmentIds: [], deletedAt };
+        ev.message = { ...ev.message, text: null, entities: [], attachmentIds: [], attachments: [], deletedAt };
       } else if (ev.kind === 'message.edited' && ev.id === id) {
         ev.text = '';
         ev.entities = [];

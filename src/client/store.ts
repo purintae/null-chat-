@@ -60,6 +60,7 @@ export function addPending(
     text: msg.text,
     entities: [],
     attachmentIds: [],
+    attachments: [],
     replyToId: msg.replyToId ?? null,
     forwardedFrom: null,
     threadId: null,
@@ -103,7 +104,7 @@ export function markAcked(state: RoomState, id: string, ack: { seq: number; crea
 }
 
 function tombstone(m: LocalMessage, deletedAt: number): LocalMessage {
-  return { ...m, text: null, entities: [], attachmentIds: [], deletedAt };
+  return { ...m, text: null, entities: [], attachmentIds: [], attachments: [], deletedAt };
 }
 
 /**

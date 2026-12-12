@@ -272,6 +272,7 @@ describe('otherRoomToast', () => {
     text: 'ไปกินข้าวกัน',
     entities: [],
     attachmentIds: [],
+    attachments: [],
     replyToId: null,
     forwardedFrom: null,
     threadId: null,

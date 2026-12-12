@@ -7,6 +7,10 @@
   "vars": {
     "ENVIRONMENT": "dev",
     "VAPID_SUBJECT": "https://chatbynull.site",
+    // Dev lowers the storage caps for good: the dev and prod buckets share one 10 GB free tier, so together they
+    // stay under 9.8 GB while prod keeps 8 / 9.5 GB. Not inherited by env.production, which sets none (limits.ts defaults).
+    "STORAGE_WARN_BYTES": "200000000",
+    "STORAGE_BLOCK_BYTES": "300000000",
     // Dev key pair only; the private half is the dev secret VAPID_PRIVATE_JWK. Prod has its own pair (Task 19).
     "VAPID_PUBLIC_KEY": "BNwlIHpfpUbS92OsZp6HGVhFJoUtRk1UWE4wskUqrNWpBWaJjzOUT9vTvOsE8dAYOqvkls3FIiJHhoUDc7jWcP8"
   },

@@ -12,6 +12,7 @@ function msg(id: string, seq: number, over: Partial<Message> = {}): Message {
     text: `text ${id}`,
     entities: [],
     attachmentIds: [],
+    attachments: [],
     replyToId: null,
     forwardedFrom: null,
     threadId: null,

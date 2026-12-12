@@ -6,6 +6,7 @@ import type { AppEnv, Env } from './env';
 import { activityRoutes } from './http/activity';
 import { adminRoutes } from './http/admin';
 import { authRoutes } from './http/auth';
+import { fileRoutes } from './http/files';
 import { friendRoutes } from './http/friends';
 import { loginRoutes } from './http/login';
 import { pushRoutes } from './http/push';
@@ -27,6 +28,7 @@ app.route('/', sessionRoutes);
 app.route('/', adminRoutes);
 app.route('/', friendRoutes);
 app.route('/', roomRoutes);
+app.route('/', fileRoutes);
 app.route('/', activityRoutes);
 app.route('/', pushRoutes);
 

@@ -4,6 +4,7 @@ import { LOGIN_CODE_TTL_MS } from '../../shared/limits';
 import { normalizeUsername } from '../../shared/names';
 import { kickAll, requireSession } from '../auth/session';
 import type { AppEnv } from '../env';
+import { deleteUserFiles, storageLimits, storageUsed } from '../files/service';
 import { notify } from '../friends/service';
 import { loginCodeHash } from './login';
 
@@ -122,6 +123,13 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
       c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(r.room_id)).setCanSend(id, false),
     ),
     notify(c.env, peers.results.map((p) => p.peer_id), { t: 'friends.changed' }),
+    deleteUserFiles(c.env, id),
   ]);
   return c.body(null, 204);
+});
+
+/** Storage in use (counted from D1) and the two caps in force. */
+adminRoutes.get('/admin/storage', requireSession, requireAdmin, async (c) => {
+  const { warnBytes, blockBytes } = storageLimits(c.env);
+  return c.json({ usedBytes: await storageUsed(c.env), warnBytes, blockBytes });
 });

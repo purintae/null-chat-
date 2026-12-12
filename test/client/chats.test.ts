@@ -5,7 +5,7 @@ import { applyEvents, emptyRoom } from '@/client/store';
 import type { Message, RoomSummary } from '@/shared/protocol';
 
 const msg = (over: Partial<Message> = {}): Message => ({
-  id: 'm1', roomId: 'r1', seq: 1, senderId: 'u2', type: 'text', text: 'สวัสดี', entities: [], attachmentIds: [],
+  id: 'm1', roomId: 'r1', seq: 1, senderId: 'u2', type: 'text', text: 'สวัสดี', entities: [], attachmentIds: [], attachments: [],
   replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: 1, editedAt: null, deletedAt: null,
   ...over,
 });

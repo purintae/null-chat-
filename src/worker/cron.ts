@@ -1,5 +1,6 @@
 import { SESSION_IDLE_REVOKE_MS } from '../shared/limits';
 import type { Env } from './env';
+import { deleteOrphanUploads } from './files/service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Rows are kept this long past their expiry (every rate-limit window is at most an hour). */
@@ -13,7 +14,7 @@ export interface CleanupReport {
   loginCodes: number;
   revokedSessions: number;
   idleSessions: number;
-  /** Stays 0 until the upload cleanup is wired in. */
+  /** Uploads that never became part of a message and were deleted (at most 500 a run). */
   orphanUploads: number;
 }
 
@@ -46,12 +47,19 @@ export async function runDailyCleanup(env: Env, now: number): Promise<CleanupRep
     }
   }
 
+  let orphanUploads = 0;
+  try {
+    orphanUploads = await deleteOrphanUploads(env, now);
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'orphan-uploads-failed', error: String(err) }));
+  }
+
   return {
     rateLimits: rateLimits?.meta.changes ?? 0,
     loginRequests: loginRequests?.meta.changes ?? 0,
     loginCodes: loginCodes?.meta.changes ?? 0,
     revokedSessions: revokedSessions?.meta.changes ?? 0,
     idleSessions: idleRows.length,
-    orphanUploads: 0,
+    orphanUploads,
   };
 }

@@ -58,3 +58,21 @@ export const PRESENCE_STALE_MS = 60_000;
 
 /** `POST /api/push/test` calls allowed per user per window. */
 export const PUSH_TEST_PER_USER = { limit: 5, windowSec: 600 } as const;
+
+/** The biggest file (and the size a create may declare). */
+export const FILE_MAX_BYTES = 100_000_000;
+/** The biggest thumbnail. */
+export const THUMB_MAX_BYTES = 1_000_000;
+/** Pictures are shrunk on the sender's device to this long edge (unless sent as a file). */
+export const IMAGE_LONG_EDGE = 2048;
+export const THUMB_LONG_EDGE = 640;
+/** The blurred placeholder's long edge, and the longest data URL kept for it. */
+export const PLACEHOLDER_EDGE = 24;
+export const PLACEHOLDER_MAX_CHARS = 2048;
+/** Files in one message. */
+export const ATTACHMENTS_PER_MESSAGE = 10;
+/** Storage in use at which the admins are warned, and at which new uploads are refused. Env vars of the same name override them. */
+export const STORAGE_WARN_BYTES = 8_000_000_000;
+export const STORAGE_BLOCK_BYTES = 9_500_000_000;
+/** An upload that never became part of a message is deleted after this long. */
+export const ORPHAN_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;

@@ -74,7 +74,7 @@ const message = (over: Partial<Message> = {}): Message => ({
   type: 'text',
   text: 'hello',
   entities: [],
-  attachmentIds: [],
+  attachmentIds: [], attachments: [],
   replyToId: null,
   forwardedFrom: null,
   threadId: null,

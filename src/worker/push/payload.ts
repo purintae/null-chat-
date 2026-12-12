@@ -1,5 +1,6 @@
 // What the service worker receives. The titles and bodies are drafts until Jean checks the wording.
 import type { ActivityRow } from '../../shared/activity';
+import type { Attachment } from '../../shared/files';
 import type { Message } from '../../shared/protocol';
 
 export interface PushPayload {
@@ -16,8 +17,25 @@ const preview = (text: string): string => {
   return chars.length > BODY_CHARS ? chars.slice(0, BODY_CHARS).join('') : text;
 };
 
+/** What the files of a message say in a notification (draft wording). */
+function attachmentPhrase(files: Attachment[]): string {
+  const file = files.find((f) => f.kind === 'file');
+  if (file) return file.name ? `ส่งไฟล์ ${file.name}` : 'ส่งไฟล์';
+  const images = files.filter((f) => f.kind === 'image').length;
+  const videos = files.length - images;
+  if (videos === 0) return images === 1 ? 'ส่งรูป' : `ส่งรูป ${images} รูป`;
+  if (images === 0) return videos === 1 ? 'ส่งวิดีโอ' : `ส่งวิดีโอ ${videos} รายการ`;
+  return `ส่งรูปและวิดีโอ ${files.length} รายการ`;
+}
+
 export function messagePush(sender: string, msg: Message, unreadBadge: number): PushPayload {
-  const body = msg.text !== null && msg.text !== '' ? preview(msg.text) : 'ส่งไฟล์';
+  const caption = msg.text !== null && msg.text !== '' ? msg.text : null;
+  const body =
+    msg.attachments.length > 0
+      ? preview(caption === null ? attachmentPhrase(msg.attachments) : `${attachmentPhrase(msg.attachments)}: ${caption}`)
+      : caption !== null
+        ? preview(caption)
+        : 'ส่งไฟล์';
   return {
     web_push: 8030,
     notification: { title: sender, body, navigate: `/r/${msg.roomId}`, tag: msg.roomId },

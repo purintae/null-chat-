@@ -7,6 +7,7 @@ import type {
   ActivityResolution,
   ActivityRow,
 } from '../../shared/activity';
+import type { Attachment } from '../../shared/files';
 import { PBKDF2_ITERATIONS, PRESENCE_CACHE_TTL_MS, SESSION_IDLE_REVOKE_MS } from '../../shared/limits';
 import {
   CLOSE_POLICY,
@@ -17,6 +18,7 @@ import {
 } from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
 import type { Env } from '../env';
+import { markAttached, resolveAttachments } from '../files/service';
 import { activityPush, messagePush, testPush, type PushPayload } from '../push/payload';
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
@@ -128,7 +130,12 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
         ? (v as ClientMsg)
         : null;
     case 'send':
-      return isStr(m.roomId) && isStr(m.id) && isStr(m.text) ? (v as ClientMsg) : null;
+      return isStr(m.roomId) &&
+        isStr(m.id) &&
+        isStr(m.text) &&
+        (m.attachmentIds === undefined || (Array.isArray(m.attachmentIds) && m.attachmentIds.every(isStr)))
+        ? (v as ClientMsg)
+        : null;
     case 'edit':
       return isStr(m.roomId) && isStr(m.id) && isStr(m.text) ? (v as ClientMsg) : null;
     case 'unsend':
@@ -491,9 +498,24 @@ export class UserHub extends DurableObject<Env> {
     try {
       if (!userId) throw new Error('no user');
       const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(msg.roomId));
-      const input: { id: string; text: string; replyToId?: string } = { id: msg.id, text: msg.text };
+      const input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] } = { id: msg.id, text: msg.text };
       if (typeof msg.replyToId === 'string') input.replyToId = msg.replyToId;
+      const fileIds = msg.attachmentIds ?? [];
+      if (fileIds.length > 0) {
+        // One D1 query checks them all; any failure is the same `invalid`.
+        const files = await resolveAttachments(this.env, userId, msg.roomId, msg.id, fileIds);
+        if (!files) throw new Error('invalid attachments');
+        input.attachments = files;
+      }
       const r = await room.send(userId, input);
+      // Stored: the files now belong to the message. Done before the ack goes out; the room's fan-out may reach a peer a moment earlier.
+      if (r.ok && fileIds.length > 0) {
+        try {
+          await markAttached(this.env, userId, msg.id, fileIds);
+        } catch (err) {
+          console.error(JSON.stringify({ event: 'mark-attached-failed', error: String(err) }));
+        }
+      }
       reply = r.ok
         ? { t: 'ack', id: msg.id, seq: r.seq, createdAt: r.createdAt }
         : { t: 'nack', id: msg.id, reason: r.reason };

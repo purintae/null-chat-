@@ -178,7 +178,7 @@ describe('rate helpers', () => {
 describe('roomPreview', () => {
   const summary = { id: 'r1', unread: 4, lastMessage: null } as unknown as RoomSummary;
   const msg = (id: string, seq: number, senderId: string) => ({
-    id, roomId: 'r1', seq, senderId, type: 'text' as const, text: id, entities: [], attachmentIds: [],
+    id, roomId: 'r1', seq, senderId, type: 'text' as const, text: id, entities: [], attachmentIds: [], attachments: [],
     replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: seq, editedAt: null, deletedAt: null,
   });
   it('uses the summary for a room that is not loaded', () => {

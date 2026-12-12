@@ -1,0 +1,396 @@
+import { kindFor, sniffMime, type Attachment, type AttachmentKind } from '../../shared/files';
+import {
+  ATTACHMENTS_PER_MESSAGE,
+  FILE_MAX_BYTES,
+  ORPHAN_UPLOAD_TTL_MS,
+  PLACEHOLDER_MAX_CHARS,
+  STORAGE_BLOCK_BYTES,
+  STORAGE_WARN_BYTES,
+  THUMB_MAX_BYTES,
+} from '../../shared/limits';
+import type { Env } from '../env';
+
+/** D1 allows 100 bound variables a statement; ids are bound in chunks under that. */
+const ID_CHUNK = 90;
+/** R2 `delete` takes up to 1000 keys. */
+const R2_DELETE_CHUNK = 1000;
+/** Orphans handled in one cron run (subrequest budget). */
+const ORPHANS_PER_RUN = 500;
+const THUMB_MIMES: ReadonlySet<string> = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const WARNED_KEY = 'storage_warned';
+
+export const blobKey = (roomId: string, id: string): string => `m/${roomId}/${id}`;
+export const thumbKey = (roomId: string, id: string): string => `m/${roomId}/${id}.t`;
+
+export interface AttachmentRow extends Record<string, unknown> {
+  id: string;
+  room_id: string | null;
+  uploader_id: string;
+  purpose: string;
+  kind: AttachmentKind;
+  r2_key: string;
+  thumb_key: string | null;
+  mime: string;
+  size: number;
+  thumb_size: number;
+  name: string | null;
+  width: number | null;
+  height: number | null;
+  duration_ms: number | null;
+  placeholder: string | null;
+  status: 'uploading' | 'ready' | 'attached';
+  message_id: string | null;
+  created_at: number;
+  deleted_at: number | null;
+}
+
+const toAttachment = (r: AttachmentRow): Attachment => ({
+  id: r.id,
+  kind: r.kind,
+  mime: r.mime,
+  size: r.size,
+  name: r.name,
+  width: r.width,
+  height: r.height,
+  durationMs: r.duration_ms,
+  placeholder: r.placeholder,
+  hasThumb: r.thumb_key !== null && r.thumb_size > 0,
+});
+
+const sizeOf = (v: string | undefined, fallback: number): number => {
+  const n = v === undefined || !/^\d+$/.test(v) ? NaN : Number(v);
+  return Number.isSafeInteger(n) && n > 0 ? n : fallback;
+};
+
+/** The caps in force: the env var of the same name when set to a positive integer, else the default. */
+export function storageLimits(env: Env): { warnBytes: number; blockBytes: number } {
+  return {
+    warnBytes: sizeOf(env.STORAGE_WARN_BYTES, STORAGE_WARN_BYTES),
+    blockBytes: sizeOf(env.STORAGE_BLOCK_BYTES, STORAGE_BLOCK_BYTES),
+  };
+}
+
+const USED_SQL = 'SELECT COALESCE(SUM(size + thumb_size), 0) FROM attachments WHERE deleted_at IS NULL';
+
+/** Bytes in use, counted from D1 (the reservation made at create, plus thumbs once uploaded). */
+export async function storageUsed(env: Env): Promise<number> {
+  const row = await env.DB.prepare(`SELECT (${USED_SQL}) AS n`).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+// ---- the warning: once per crossing -------------------------------------------------------------
+
+/** After usage grew: at or past the warn level, tell every active admin once (`app_state.storage_warned`). */
+async function warnIfCrossed(env: Env): Promise<void> {
+  const { warnBytes } = storageLimits(env);
+  if ((await storageUsed(env)) < warnBytes) return;
+  const claimed = await env.DB.prepare("INSERT OR IGNORE INTO app_state (key, value) VALUES (?, ?)")
+    .bind(WARNED_KEY, String(Date.now()))
+    .run();
+  if (claimed.meta.changes === 0) return;
+  const { results } = await env.DB.prepare('SELECT id FROM users WHERE is_admin = 1 AND disabled_at IS NULL').all<{ id: string }>();
+  const sent = await Promise.allSettled(
+    results.map((a) =>
+      env.USER_HUB.get(env.USER_HUB.idFromName(a.id)).activityAdd({ kind: 'admin.storage', actorUserId: null, refId: null }),
+    ),
+  );
+  // Nobody could be told: let the next upload try again instead of staying silent for good.
+  if (sent.length > 0 && sent.every((s) => s.status === 'rejected')) {
+    await env.DB.prepare('DELETE FROM app_state WHERE key = ?').bind(WARNED_KEY).run();
+  }
+}
+
+/** After usage shrank: below the warn level the flag is cleared, so a later crossing warns again. */
+async function rearmIfBelow(env: Env): Promise<void> {
+  const { warnBytes } = storageLimits(env);
+  if ((await storageUsed(env)) < warnBytes) await env.DB.prepare('DELETE FROM app_state WHERE key = ?').bind(WARNED_KEY).run();
+}
+
+async function growthSideEffects(env: Env): Promise<void> {
+  try {
+    await warnIfCrossed(env);
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'storage-warn-failed', error: String(err) }));
+  }
+}
+
+// ---- create --------------------------------------------------------------------------------------
+
+export interface CreateInput {
+  kind: AttachmentKind;
+  mime: string;
+  size: number;
+  name: string | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  placeholder: string | null;
+  hasThumb: boolean;
+}
+
+const optInt = (v: unknown, max: number): number | null | undefined =>
+  v === undefined || v === null ? null : typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= max ? v : undefined;
+
+/** Parses a create body; `'too_large'` when the declared size is over the cap, null when it is malformed. */
+export function parseCreate(b: unknown): CreateInput | 'too_large' | null {
+  if (typeof b !== 'object' || b === null) return null;
+  const o = b as Record<string, unknown>;
+  if (o.kind !== 'image' && o.kind !== 'video' && o.kind !== 'file') return null;
+  if (typeof o.mime !== 'string' || o.mime === '' || o.mime.length > 127) return null;
+  if (typeof o.size !== 'number' || !Number.isSafeInteger(o.size) || o.size <= 0) return null;
+  if (o.size > FILE_MAX_BYTES) return 'too_large';
+  if (o.name !== undefined && o.name !== null && (typeof o.name !== 'string' || o.name.length > 255)) return null;
+  const width = optInt(o.width, 100_000);
+  const height = optInt(o.height, 100_000);
+  const durationMs = optInt(o.durationMs, 31_536_000_000);
+  if (width === undefined || height === undefined || durationMs === undefined) return null;
+  if (o.placeholder !== undefined && o.placeholder !== null && (typeof o.placeholder !== 'string' || o.placeholder.length > PLACEHOLDER_MAX_CHARS)) {
+    return null;
+  }
+  if (typeof o.hasThumb !== 'boolean') return null;
+  return {
+    kind: o.kind,
+    mime: o.mime,
+    size: o.size,
+    name: typeof o.name === 'string' && o.name !== '' ? o.name : null,
+    width,
+    height,
+    durationMs,
+    placeholder: typeof o.placeholder === 'string' && o.placeholder !== '' ? o.placeholder : null,
+    hasThumb: o.hasThumb,
+  };
+}
+
+/**
+ * Creates the row and reserves its declared size in the same statement, so two uploads racing for the
+ * last bytes cannot both fit. Null when it would pass the block level.
+ */
+export async function createAttachment(env: Env, userId: string, roomId: string, i: CreateInput): Promise<string | null> {
+  const id = crypto.randomUUID();
+  const res = await env.DB.prepare(
+    `INSERT INTO attachments (id, room_id, uploader_id, purpose, kind, r2_key, thumb_key, mime, size, name, width, height,
+                              duration_ms, placeholder, status, created_at)
+     SELECT ?1, ?2, ?3, 'message', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'uploading', ?14
+      WHERE (${USED_SQL}) + ?8 <= ?15`,
+  )
+    .bind(
+      id, roomId, userId, i.kind, blobKey(roomId, id), i.hasThumb ? thumbKey(roomId, id) : null, i.mime, i.size, i.name,
+      i.width, i.height, i.durationMs, i.placeholder, Date.now(), storageLimits(env).blockBytes,
+    )
+    .run();
+  if (res.meta.changes === 0) return null;
+  await growthSideEffects(env);
+  return id;
+}
+
+// ---- upload --------------------------------------------------------------------------------------
+
+export type UploadResult =
+  | { ok: true }
+  | { ok: false; status: 404 | 409 | 413 | 415 | 507; error: string };
+
+const fail = (status: 404 | 409 | 413 | 415 | 507, error: string): UploadResult => ({ ok: false, status, error });
+
+/** `Content-Length` as a number, or null when missing or not a plain integer. */
+function declaredLength(req: Request): number | null {
+  const h = req.headers.get('Content-Length');
+  return h !== null && /^\d{1,15}$/.test(h) ? Number(h) : null;
+}
+
+async function ownRow(env: Env, userId: string, id: string): Promise<AttachmentRow | null> {
+  return env.DB.prepare('SELECT * FROM attachments WHERE id = ? AND uploader_id = ? AND deleted_at IS NULL')
+    .bind(id, userId)
+    .first<AttachmentRow>();
+}
+
+/** Streams the body into R2 through a fixed-length stream: a body that is not exactly `len` bytes fails the put. */
+async function streamInto(env: Env, key: string, req: Request, len: number, contentType?: string): Promise<boolean> {
+  if (!req.body) return false;
+  const fixed = new FixedLengthStream(len);
+  // The copy is awaited (and its failure swallowed) so a body of the wrong length never leaves a dangling rejection.
+  const copy = req.body.pipeTo(fixed.writable).then(
+    () => true,
+    () => false,
+  );
+  try {
+    await env.FILES.put(key, fixed.readable, contentType ? { httpMetadata: { contentType } } : undefined);
+    return await copy;
+  } catch {
+    await copy;
+    await env.FILES.delete(key).catch(() => undefined);
+    return false;
+  }
+}
+
+/** The first bytes and the size R2 actually holds, in one read. */
+async function headOf(env: Env, key: string): Promise<{ head: Uint8Array; size: number } | null> {
+  const o = await env.FILES.get(key, { range: { offset: 0, length: 16 } });
+  return o ? { head: new Uint8Array(await o.arrayBuffer()), size: o.size } : null;
+}
+
+export async function receiveBlob(env: Env, userId: string, id: string, req: Request): Promise<UploadResult> {
+  const row = await ownRow(env, userId, id);
+  if (!row || row.purpose !== 'message') return fail(404, 'not_found');
+  if (row.status === 'attached') return fail(409, 'already_attached');
+  const len = declaredLength(req);
+  // Before any R2 call: the length must be there, within the cap, and the one declared at create.
+  if (len === null || len > FILE_MAX_BYTES || len !== row.size) return fail(413, 'bad_length');
+  if (!(await streamInto(env, row.r2_key, req, len))) return fail(413, 'bad_length');
+
+  const stored = await headOf(env, row.r2_key);
+  if (!stored || stored.size !== row.size) {
+    await env.FILES.delete(row.r2_key).catch(() => undefined);
+    return fail(413, 'bad_length');
+  }
+  const mime = sniffMime(stored.head) ?? 'application/octet-stream';
+  const res = await env.DB.prepare(
+    "UPDATE attachments SET mime = ?, kind = ?, size = ?, status = 'ready' WHERE id = ? AND deleted_at IS NULL AND status != 'attached'",
+  )
+    .bind(mime, kindFor(row.kind, mime), stored.size, id)
+    .run();
+  if (res.meta.changes === 0) {
+    await env.FILES.delete(row.r2_key).catch(() => undefined);
+    return fail(404, 'not_found');
+  }
+  return { ok: true };
+}
+
+export async function receiveThumb(env: Env, userId: string, id: string, req: Request): Promise<UploadResult> {
+  const row = await ownRow(env, userId, id);
+  if (!row || row.purpose !== 'message' || row.thumb_key === null) return fail(404, 'not_found');
+  if (row.status === 'attached') return fail(409, 'already_attached');
+  const len = declaredLength(req);
+  if (len === null || len <= 0 || len > THUMB_MAX_BYTES) return fail(413, 'bad_length');
+  const type = (req.headers.get('Content-Type') ?? '').split(';')[0]!.trim().toLowerCase();
+  if (!THUMB_MIMES.has(type)) return fail(415, 'unsupported_type');
+  if (!(await streamInto(env, row.thumb_key, req, len, type))) return fail(413, 'bad_length');
+
+  const stored = await headOf(env, row.thumb_key);
+  const wrongBytes = !stored || stored.size !== len || sniffMime(stored.head) !== type;
+  // A refused re-upload must not take the earlier good thumb with it.
+  if (wrongBytes) {
+    if (row.thumb_size === 0) await env.FILES.delete(row.thumb_key).catch(() => undefined);
+    return fail(stored && stored.size === len ? 415 : 413, stored && stored.size === len ? 'unsupported_type' : 'bad_length');
+  }
+  // Count the thumb now, unless that passes the block level.
+  const res = await env.DB.prepare(
+    `UPDATE attachments SET thumb_size = ?1
+      WHERE id = ?2 AND deleted_at IS NULL AND (${USED_SQL}) - thumb_size + ?1 <= ?3`,
+  )
+    .bind(len, id, storageLimits(env).blockBytes)
+    .run();
+  if (res.meta.changes === 0) {
+    if (row.thumb_size === 0) await env.FILES.delete(row.thumb_key).catch(() => undefined);
+    return fail(507, 'storage_full');
+  }
+  await growthSideEffects(env);
+  return { ok: true };
+}
+
+// ---- sending -------------------------------------------------------------------------------------
+
+/**
+ * One D1 query for every id of a send. Returns the attachments in the order of `ids`, or null when
+ * anything is off: too many, a duplicate, missing or deleted, someone else's, another room's, or neither
+ * `ready` nor already attached to this very message (a retried send).
+ */
+export async function resolveAttachments(
+  env: Env,
+  userId: string,
+  roomId: string,
+  messageId: string,
+  ids: string[],
+): Promise<Attachment[] | null> {
+  if (ids.length === 0 || ids.length > ATTACHMENTS_PER_MESSAGE || new Set(ids).size !== ids.length) return null;
+  const { results } = await env.DB.prepare(`SELECT * FROM attachments WHERE id IN (${ids.map(() => '?').join(',')})`)
+    .bind(...ids)
+    .all<AttachmentRow>();
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const out: Attachment[] = [];
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (
+      !r ||
+      r.deleted_at !== null ||
+      r.uploader_id !== userId ||
+      r.room_id !== roomId ||
+      r.purpose !== 'message' ||
+      !(r.status === 'ready' || (r.status === 'attached' && r.message_id === messageId))
+    ) {
+      return null;
+    }
+    out.push(toAttachment(r));
+  }
+  return out;
+}
+
+/** After the room stored the message: the files now belong to it. Safe to repeat. */
+export async function markAttached(env: Env, userId: string, messageId: string, ids: string[]): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE attachments SET status = 'attached', message_id = ?1
+      WHERE uploader_id = ?2 AND deleted_at IS NULL AND (status = 'ready' OR (status = 'attached' AND message_id = ?1))
+        AND id IN (${ids.map(() => '?').join(',')})`,
+  )
+    .bind(messageId, userId, ...ids)
+    .run();
+}
+
+// ---- deleting ------------------------------------------------------------------------------------
+
+interface DeletedKeys extends Record<string, unknown> {
+  r2_key: string;
+  thumb_key: string | null;
+}
+
+/** One `delete(keys[])` per 1000 keys: R2 calls count as subrequests. A failing chunk is logged, the rest still go. */
+async function purgeR2(env: Env, rows: DeletedKeys[]): Promise<void> {
+  const keys = rows.flatMap((r) => (r.thumb_key ? [r.r2_key, r.thumb_key] : [r.r2_key]));
+  for (let i = 0; i < keys.length; i += R2_DELETE_CHUNK) {
+    try {
+      await env.FILES.delete(keys.slice(i, i + R2_DELETE_CHUNK));
+    } catch (err) {
+      console.error(JSON.stringify({ event: 'r2-delete-failed', keys: keys.slice(i, i + R2_DELETE_CHUNK).length, error: String(err) }));
+    }
+  }
+}
+
+/** Marks the rows deleted (so they stop counting and stop being served), then removes the R2 objects and re-checks the warning. */
+export async function deleteAttachments(env: Env, ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const now = Date.now();
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += ID_CHUNK) chunks.push(ids.slice(i, i + ID_CHUNK));
+  const results = await env.DB.batch(
+    chunks.map((ch) =>
+      env.DB.prepare(
+        `UPDATE attachments SET deleted_at = ? WHERE deleted_at IS NULL AND id IN (${ch.map(() => '?').join(',')}) RETURNING r2_key, thumb_key`,
+      ).bind(now, ...ch),
+    ),
+  );
+  await purgeR2(env, results.flatMap((r) => (r.results ?? []) as DeletedKeys[]));
+  await rearmIfBelow(env);
+}
+
+/** Every file a user uploaded (admin deleting the account). Returns how many rows were removed. */
+export async function deleteUserFiles(env: Env, userId: string): Promise<number> {
+  const { results } = await env.DB.prepare(
+    'UPDATE attachments SET deleted_at = ? WHERE uploader_id = ? AND deleted_at IS NULL RETURNING r2_key, thumb_key',
+  )
+    .bind(Date.now(), userId)
+    .all<DeletedKeys>();
+  await purgeR2(env, results);
+  await rearmIfBelow(env);
+  return results.length;
+}
+
+/** Cron: uploads that never became part of a message within the TTL, at most 500 a run. Returns how many. */
+export async function deleteOrphanUploads(env: Env, now: number): Promise<number> {
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM attachments WHERE status IN ('uploading', 'ready') AND deleted_at IS NULL AND created_at < ?
+      ORDER BY created_at LIMIT ?`,
+  )
+    .bind(now - ORPHAN_UPLOAD_TTL_MS, ORPHANS_PER_RUN)
+    .all<{ id: string }>();
+  await deleteAttachments(env, results.map((r) => r.id));
+  return results.length;
+}

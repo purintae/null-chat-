@@ -127,7 +127,7 @@ const created = (roomId: string, senderId: string, text: string, seq = 1): RoomE
     type: 'text',
     text,
     entities: [],
-    attachmentIds: [],
+    attachmentIds: [], attachments: [],
     replyToId: null,
     forwardedFrom: null,
     threadId: null,

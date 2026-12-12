@@ -2,6 +2,8 @@ import { applyD1Migrations, env } from 'cloudflare:test';
 import { beforeEach } from 'vitest';
 
 const TABLES = [
+  'attachments',
+  'app_state',
   'room_members',
   'rooms',
   'relationships',
