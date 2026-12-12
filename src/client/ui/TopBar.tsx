@@ -6,10 +6,9 @@ import { FOCUS_RING, GLASS_FOCUS_RING } from './Button';
 /**
  * How the bars (TopBar's two, the TabBar's region, later the composer) sit over scrolling
  * content (spec 11.3, R6/R15).
- * - `floating` (glass passed on the iPhone): an iOS 26 scroll edge. ONE layer behind the bar,
- *   from the screen's edge (safe area included) to FADE px past the bar: a blurred `bg` wash,
- *   solid behind the bar's content, then faded out by an eased mask. The mask fades the blur with
- *   the wash, and nothing else is stacked there, so there is no seam and no line.
+ * - `floating` (glass passed on the iPhone): an iOS 26 progressive scroll edge, behind the bar,
+ *   from the screen's edge (safe area included) to FADE px past the bar: blur that grows from the
+ *   far end toward the bar, under a `bg` tint that does the same. No seam and no line.
  *   Glass buttons are clear and bend what scrolls under.
  * - `opaque` (glass failed): a solid `bg` panel with a `line` divider; glass buttons are tinted.
  */
@@ -19,26 +18,43 @@ export type Chrome = 'floating' | 'opaque';
 export const CHROME: Chrome = 'floating';
 
 /** How far past the bar's edge the scroll edge fades out (px). */
-const FADE = 28;
-/**
- * The fade's curve, smoothstep (eased at both ends): an eased start leaves no band where the solid
- * part ends, an eased end none where it meets the page. [position 0–1 through the fade, opacity].
- */
-const EASE = [
-  [0, 1],
-  [0.2, 0.9],
-  [0.4, 0.65],
-  [0.6, 0.35],
-  [0.8, 0.1],
-  [1, 0],
-] as const;
+export const FADE = 56;
+/** The blur radii (px) of the progressive blur's layers: weakest (far end) to strongest (next to the bar). */
+export const BLUR_STEPS = [1, 2, 4, 8, 16] as const;
+/** The tint's strength (%) next to and behind the bar. */
+const TINT = 85;
+const FAR = 100000;
 
-/** Solid up to FADE px before the far end, then eased out. Mask stops carry only alpha (the RGB is ignored). */
-function edgeMask(direction: 'to bottom' | 'to top') {
-  const stops = EASE.map(([t, a]) => `rgb(0 0 0 / ${a}) calc(100% - ${FADE - t * FADE}px)`).join(', ');
-  return `linear-gradient(${direction}, ${stops})`;
+type Stop = readonly [distanceFromFarEnd: number, alpha: number];
+
+/** A linear gradient along the fade; `direction` points from the bar toward the far end. */
+function along(direction: 'to bottom' | 'to top', stops: Stop[], colour: (alpha: number) => string) {
+  const list = [...stops].sort((x, y) => y[0] - x[0]).map(([d, a]) => `${colour(a)} calc(100% - ${d}px)`);
+  return `linear-gradient(${direction}, ${list.join(', ')})`;
 }
-const MASK = { top: edgeMask('to bottom'), bottom: edgeMask('to top') };
+/** Mask stops carry only alpha (the RGB is ignored). */
+const maskColour = (a: number) => `rgb(0 0 0 / ${a})`;
+const tintColour = (a: number) => `color-mix(in srgb, var(--color-bg) ${a * TINT}%, transparent)`;
+
+/**
+ * Layer k's band, measured from the far end in steps of s = FADE / layers: it ramps in over
+ * [(k-1)s, ks], holds to (k+1)s and ramps out by (k+2)s, so neighbours overlap and the sum has no
+ * visible steps. The weakest starts solid at the far end; the strongest holds on through the bar.
+ */
+function bandStops(k: number): Stop[] {
+  const s = FADE / BLUR_STEPS.length;
+  const last = k === BLUR_STEPS.length - 1;
+  const rampIn: Stop[] = k === 0 ? [[0, 1]] : [[(k - 1) * s, 0], [k * s, 1]];
+  const rampOut: Stop[] = last ? [[FAR, 1]] : [[(k + 1) * s, 1], [(k + 2) * s, 0]];
+  return [...rampIn, ...rampOut];
+}
+
+const BLUR_MASKS = {
+  top: BLUR_STEPS.map((_, k) => along('to bottom', bandStops(k), maskColour)),
+  bottom: BLUR_STEPS.map((_, k) => along('to top', bandStops(k), maskColour)),
+};
+const TINT_STOPS: Stop[] = [[0, 0], [FADE, 1], [FAR, 1]];
+const TINT_FILL = { top: along('to bottom', TINT_STOPS, tintColour), bottom: along('to top', TINT_STOPS, tintColour) };
 
 const BARS: Record<Chrome, { top: string; bottom: string }> = {
   floating: { top: '', bottom: '' },
@@ -51,16 +67,39 @@ const BARS: Record<Chrome, { top: string; bottom: string }> = {
  */
 export function useBarChrome(edge: 'top' | 'bottom') {
   const chrome = CHROME;
-  const backdrop =
-    chrome === 'floating' ? (
-      <span
-        aria-hidden
-        data-scroll-edge={edge}
-        className={`pointer-events-none absolute inset-x-0 bg-bg/80 backdrop-blur-xl backdrop-saturate-150 ${edge === 'top' ? 'top-0' : 'bottom-0'}`}
-        style={{ [edge === 'top' ? 'bottom' : 'top']: -FADE, maskImage: MASK[edge], WebkitMaskImage: MASK[edge] }}
-      />
-    ) : null;
-  return { chrome, className: BARS[chrome][edge], backdrop };
+  return { chrome, className: BARS[chrome][edge], backdrop: scrollEdge(edge, chrome) };
+}
+
+/**
+ * The progressive scroll edge (floating only): one wrapper holding 5 masked blur layers (the
+ * strongest, 16 px, also saturates and covers the bar's own area) and a `bg` tint. Layers are
+ * stacked, so nothing else sits between them and the content, and the wrapper alone carries the
+ * `data-scroll-edge` hook that hides the top edge at rest.
+ */
+export function scrollEdge(edge: 'top' | 'bottom', chrome: Chrome) {
+  if (chrome !== 'floating') return null;
+  return (
+    <span
+      aria-hidden
+      data-scroll-edge={edge}
+      className={`pointer-events-none absolute inset-x-0 ${edge === 'top' ? 'top-0' : 'bottom-0'}`}
+      style={{ [edge === 'top' ? 'bottom' : 'top']: -FADE }}
+    >
+      {BLUR_STEPS.map((px, k) => {
+        const mask = BLUR_MASKS[edge][k];
+        const filter = `blur(${px}px)${k === BLUR_STEPS.length - 1 ? ' saturate(1.5)' : ''}`;
+        return (
+          <span
+            key={px}
+            data-blur={px}
+            className="absolute inset-0"
+            style={{ backdropFilter: filter, WebkitBackdropFilter: filter, maskImage: mask, WebkitMaskImage: mask }}
+          />
+        );
+      })}
+      <span data-tint className="absolute inset-0" style={{ backgroundImage: TINT_FILL[edge] }} />
+    </span>
+  );
 }
 
 /**
