@@ -1,4 +1,4 @@
-import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { deleteDB, openDB, type DBSchema, type IDBPDatabase, type StoreKey, type StoreNames, type StoreValue } from 'idb';
 import type { RoomSummary } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
 import { safeStorage } from '../lib/storage';
@@ -43,6 +43,48 @@ export interface LocalSchema extends DBSchema {
 /** Every message of a room, as a key range of `messages`. */
 export const roomRange = (roomId: string): IDBKeyRange => IDBKeyRange.bound([roomId, -Infinity], [roomId, Infinity]);
 
+/**
+ * Says why the cache failed, for Web Inspector on an iPhone: the operation and the error's name only
+ * (never a message's text, a draft or a user id). The app goes on without the cache either way.
+ */
+function warnFailed(op: string, err: unknown): void {
+  const name = typeof (err as { name?: unknown } | null)?.name === 'string' ? (err as { name: string }).name : typeof err;
+  console.warn('[local cache] IndexedDB failed:', op, name);
+}
+
+/** An error of our own, told by its name. */
+const failure = (name: string): Error => Object.assign(new Error(name), { name });
+
+/**
+ * A transaction's requests, settled together with `tx.done` (idb's pattern): a transaction that aborts
+ * (a full disk, an I/O error) rejects the one awaited promise, never a request's own promise unhandled.
+ * Each request is marked handled as it is added, so one awaited in between cannot strand the others.
+ */
+export function txRequests(done: Promise<void>): { add<T>(request: Promise<T>): Promise<T>; settled(): Promise<void> } {
+  const all: Promise<unknown>[] = [];
+  const add = <T>(request: Promise<T>): Promise<T> => {
+    request.catch(() => {});
+    all.push(request);
+    return request;
+  };
+  add(done);
+  return { add, settled: async () => void (await Promise.all(all)) };
+}
+
+/**
+ * One read, settled with its transaction. (idb's `get` shortcut does not wait for a read's `tx.done`,
+ * which it has already made, so an aborted read would leave that rejection unhandled.)
+ */
+export async function getOne<Name extends StoreNames<LocalSchema>>(
+  db: IDBPDatabase<LocalSchema>,
+  store: Name,
+  key: StoreKey<LocalSchema, Name>,
+): Promise<StoreValue<LocalSchema, Name> | undefined> {
+  const tx = db.transaction(store, 'readonly');
+  const [value] = await Promise.all([tx.store.get(key), tx.done]);
+  return value;
+}
+
 const dbName = (userId: string) => `${DB_PREFIX}${userId}`;
 
 /**
@@ -52,6 +94,7 @@ const dbName = (userId: string) => `${DB_PREFIX}${userId}`;
  */
 export class AccountDb {
   private isClosed = false;
+  private warned = false;
   private readonly closers = new Set<() => void>();
 
   constructor(
@@ -63,12 +106,20 @@ export class AccountDb {
     return this.isClosed;
   }
 
-  /** Runs `fn` on the open database; undefined once closed, or when IndexedDB fails (quota, private mode). */
-  async run<T>(fn: (db: IDBPDatabase<LocalSchema>) => Promise<T>): Promise<T | undefined> {
+  /**
+   * Runs `fn` (named `op` for the warning) on the open database; undefined once closed, or when IndexedDB
+   * fails (quota, private mode, an aborted transaction), which is told once per handle.
+   */
+  async run<T>(op: string, fn: (db: IDBPDatabase<LocalSchema>) => Promise<T>): Promise<T | undefined> {
     if (this.isClosed) return undefined;
     try {
       return await fn(this.db);
-    } catch {
+    } catch (err) {
+      // A write cut off by sign-out (the handle closed under it) is no failure.
+      if (!this.isClosed && !this.warned) {
+        this.warned = true;
+        warnFailed(op, err);
+      }
       return undefined;
     }
   }
@@ -108,7 +159,11 @@ function idb(): IDBFactory | null {
 
 /** Opens (creating if needed) the account's database. Rejects when IndexedDB is missing, fails or stays blocked. */
 export async function openAccountDb(userId: string): Promise<AccountDb> {
-  if (!idb()) throw new Error('indexeddb_unavailable');
+  if (!idb()) {
+    const err = failure('IndexedDBMissing');
+    warnFailed('open', err);
+    throw err;
+  }
   // Listed before the open: a database that gets created is always one a later wipe can find.
   addAccount(userId);
   let account: AccountDb | null = null;
@@ -133,7 +188,7 @@ export async function openAccountDb(userId: string): Promise<AccountDb> {
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('indexeddb_open_timeout')), OPEN_TIMEOUT_MS);
+    timer = setTimeout(() => reject(failure('OpenTimeout')), OPEN_TIMEOUT_MS);
   });
   try {
     const db = await Promise.race([opening, timeout]);
@@ -141,6 +196,7 @@ export async function openAccountDb(userId: string): Promise<AccountDb> {
     if (leave) account.close();
     return account;
   } catch (err) {
+    warnFailed('open', err);
     // An open that finishes after we gave up is closed at once.
     opening.then(
       (db) => db.close(),

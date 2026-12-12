@@ -7,7 +7,7 @@ import { clearCreated, initialAddUsername, loadCreated, saveCreated, signedInVie
 import { currentPlatform, installSkipped, skipInstall } from './lib/platform';
 import { clearSignin } from './lib/signin';
 import { safeStorage } from './lib/storage';
-import { bootAccount, enterAccount, type LocalAccount } from './local/account';
+import { accountWithoutCache, bootAccount, enterAccount, type LocalAccount } from './local/account';
 import { LocalContext } from './local/context';
 import { useNav } from './nav/NavProvider';
 import type { Route } from './nav/routes';
@@ -61,25 +61,43 @@ export function App() {
   // the cached Me of the account signed in here (local/account bootAccount).
   useEffect(() => {
     let cancelled = false;
-    void bootAccount(async () => (await api.me()).user).then((boot) => {
-      if (cancelled) {
-        if (boot.state === 'in') boot.local.close();
-        return;
-      }
-      // Signed in (a sign-in that finished as the page reloaded included): no request to wait on.
-      if (boot.state === 'in' && !boot.offline) clearSignin(session());
-      if (boot.state === 'out' && loadCreated(session())) {
-        // The new account's session is gone (signed out elsewhere, or site data cleared).
-        clearCreated(session());
-        setCreated(null);
-        setSignedUpHere(false);
-      }
-      setAuth(boot);
-    });
+    void bootAccount(async () => (await api.me()).user).then(
+      (boot) => {
+        if (cancelled) {
+          if (boot.state === 'in') boot.local.close();
+          return;
+        }
+        // Signed in (a sign-in that finished as the page reloaded included): no request to wait on.
+        if (boot.state === 'in' && !boot.offline) clearSignin(session());
+        if (boot.state === 'out' && loadCreated(session())) {
+          // The new account's session is gone (signed out elsewhere, or site data cleared).
+          clearCreated(session());
+          setCreated(null);
+          setSignedUpHere(false);
+        }
+        setAuth(boot);
+      },
+      // Never an endless "กำลังโหลด…": anything unexpected is "เชื่อมต่อไม่ได้" with its retry.
+      () => {
+        if (!cancelled) setAuth({ state: 'error' });
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [attempt]);
+
+  // Signed in or up: loading while the account's cache opens (any other account's data goes first), so
+  // nothing on the way-in screen can be sent twice. A cache that cannot open is no reason to stay out.
+  const goIn = useCallback((me: Me, then: () => void) => {
+    setAuth({ state: 'loading' });
+    void enterAccount(me)
+      .catch(() => accountWithoutCache(me.id))
+      .then((local) => {
+        setAuth({ state: 'in', me, local, offline: false });
+        then();
+      });
+  }, []);
 
   // Where the app starts after signing in: the chats list (spec 6.1 step 4), or the /add/ link's
   // page, which the shell at once turns into the friends tab and sends.
@@ -92,17 +110,11 @@ export function App() {
       setCreated(flag);
       setSignedUpHere(true);
       setSignedUpNow(true);
-      // Loading while the account's cache opens (any other account's data goes first): the way-in
-      // screen is gone, so nothing on it can be sent twice.
-      setAuth({ state: 'loading' });
-      void enterAccount(me).then((local) => {
-        setAuth({ state: 'in', me, local, offline: false });
-        // Created first, on the app's start (a stale signed-in URL such as /more/password would
-        // otherwise open over it); its password page then stacks on that.
-        reset(home());
-      });
+      // Created first, on the app's start (a stale signed-in URL such as /more/password would
+      // otherwise open over it); its password page then stacks on that.
+      goIn(me, () => reset(home()));
     },
-    [addUsername, reset, home],
+    [addUsername, goIn, reset, home],
   );
   const enter = useCallback(() => {
     clearCreated(session());
@@ -112,13 +124,9 @@ export function App() {
   const signedIn = useCallback(
     (me: Me) => {
       clearSignin(session());
-      setAuth({ state: 'loading' });
-      void enterAccount(me).then((local) => {
-        setAuth({ state: 'in', me, local, offline: false });
-        reset(home());
-      });
+      goIn(me, () => reset(home()));
     },
-    [reset, home],
+    [goIn, reset, home],
   );
   // The session has already wiped the account's data (SessionProvider): only the screens change here.
   const signedOut = useCallback(() => {

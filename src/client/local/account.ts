@@ -12,21 +12,29 @@ export type { LocalAccount } from './context';
  * failing or blocked never stops sign-in or chat: the account then runs without a cache (`db` null).
  */
 export async function openLocalAccount(userId: string): Promise<LocalAccount> {
-  let db: AccountDb | null = null;
+  let db: AccountDb;
   try {
     db = await openAccountDb(userId);
   } catch {
-    db = null;
+    return accountWithoutCache(userId);
   }
-  const [states, rooms, drafts] = db ? await Promise.all([loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db)]) : [{}, null, {}];
-  const store = new DraftStore(db, drafts);
+  const [states, rooms, drafts] = await Promise.all([loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db)]);
+  return account(userId, db, new DraftStore(db, drafts), { states, rooms });
+}
+
+/** The account with nothing on the device (`db` null): drafts live in memory for the session. */
+export function accountWithoutCache(userId: string): LocalAccount {
+  return account(userId, null, new DraftStore(null), { states: {}, rooms: null });
+}
+
+function account(userId: string, db: AccountDb | null, drafts: DraftStore, hydrated: LocalAccount['hydrated']): LocalAccount {
   return {
     userId,
     db,
-    drafts: store,
-    hydrated: { states, rooms },
+    drafts,
+    hydrated,
     close() {
-      store.close();
+      drafts.close();
       db?.close();
     },
   };

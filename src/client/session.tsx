@@ -74,15 +74,8 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
   /** Booted from the cache: Me is asked again once the socket opens. */
   const askOnOpen = useRef(offline);
   const askMeRef = useRef<() => void>(() => {});
-  /**
-   * Signed out here or from elsewhere: the account's data leaves the device before the signed-out
-   * screen shows (the handle closes and pending writes stop first; the delete itself is not waited for).
-   */
-  const ended = useRef(false);
-  const wipeHere = useCallback(() => {
-    const l = localRef.current;
-    if (l) void signOutLocal(l);
-  }, []);
+  /** Ends the session here; the socket (created once) reaches the current one through this ref. */
+  const endSessionRef = useRef<() => void>(() => {});
   const listeners = useRef(new Set<(m: ServerMsg) => void>());
   const failListeners = useRef(new Set<(id: string) => void>());
   const cursorSource = useRef<() => Record<string, number>>(() => ({}));
@@ -110,12 +103,8 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
               if (askOnOpen.current) askMeRef.current();
             }
             if (s === 'closed' && info?.permanent) {
-              if (info.code === CLOSE_SESSION_REVOKED) {
-                if (ended.current) return;
-                ended.current = true;
-                wipeHere();
-                signedOutRef.current();
-              } else setConnectionFailed(true);
+              if (info.code === CLOSE_SESSION_REVOKED) endSessionRef.current();
+              else setConnectionFailed(true);
             }
           },
         },
@@ -157,15 +146,24 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
     socket.connect();
   }, [socket]);
 
+  /**
+   * The one way a session ends here: logout, close 4001, a 401 from `/api/me`, or another account's Me.
+   * Once (a late answer after that changes nothing): the socket closes, the account's data leaves the
+   * device (the handle closes and pending writes stop first; the delete itself is not waited for), the
+   * app icon's count goes, and then the signed-out screen.
+   */
+  const ended = useRef(false);
   const signOutHere = useCallback(() => {
-    // Once: a late answer (another /api/me, a close) after the session ended changes nothing.
     if (ended.current) return;
     ended.current = true;
     socket.close();
-    wipeHere();
+    const l = localRef.current;
+    if (l) void signOutLocal(l);
+    setBadge(0);
     clearPendingAddRef.current();
     signedOutRef.current();
-  }, [socket, wipeHere]);
+  }, [socket]);
+  endSessionRef.current = signOutHere;
 
   /** A fresh Me from `/api/me`. Another account's (signed in elsewhere on this device meanwhile) ends this one here. */
   const tookMe = useCallback(
@@ -230,7 +228,6 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
         return false;
       }
     }
-    setBadge(0);
     signOutHere();
     return true;
   }, [signOutHere]);

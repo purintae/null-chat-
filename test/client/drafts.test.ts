@@ -6,8 +6,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import type { Message, RoomSummary } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { Composer } from '@/client/components/Composer';
-import { openLocalAccount, type LocalAccount } from '@/client/local/account';
+import * as account from '@/client/local/account';
+import type { LocalAccount } from '@/client/local/account';
 import { LocalContext } from '@/client/local/context';
+import { loadDrafts } from '@/client/local/drafts';
 import { Chats } from '@/client/screens/Chats';
 
 const NOW = new Date(2026, 11, 12, 13, 26).getTime();
@@ -40,6 +42,14 @@ const summary = (id: string, name: string, over: Partial<RoomSummary> = {}): Roo
   ...over,
 });
 
+/** Every account a test opens is closed after it (its pagehide listener goes with it). */
+const live = new Set<LocalAccount>();
+const openLocalAccount = async (userId: string) => {
+  const local = await account.openLocalAccount(userId);
+  live.add(local);
+  return local;
+};
+
 const onSend = vi.fn((_text: string) => true);
 const onEdit = vi.fn((_id: string, _text: string) => true);
 let host: HTMLDivElement;
@@ -57,6 +67,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  for (const local of live) local.close();
+  live.clear();
   host.remove();
   vi.useRealTimers();
 });
@@ -68,11 +80,7 @@ const idle = async () => {
 };
 const stored = async (local: LocalAccount) => {
   await idle();
-  const out: Record<string, string> = {};
-  await local.db!.run(async (d) => {
-    for (const k of await d.getAllKeys('drafts')) out[String(k)] = (await d.get('drafts', k))!;
-  });
-  return out;
+  return loadDrafts(local.db!);
 };
 
 /** The room's composer beside the chats list, as on a phone going back and forth. */

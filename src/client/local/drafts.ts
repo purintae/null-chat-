@@ -103,7 +103,8 @@ export class DraftStore {
       this.publish(next);
     }
     if (this.db) {
-      void this.db.run(async (d) => {
+      // idb's write shortcuts settle the request together with its transaction.
+      void this.db.run('drafts.write', async (d) => {
         if (keep) await d.put('drafts', text, roomId);
         else await d.delete('drafts', roomId);
       });
@@ -117,10 +118,9 @@ export class DraftStore {
 }
 
 export async function loadDrafts(db: AccountDb): Promise<Record<string, string>> {
-  const out = await db.run(async (d) => {
+  const out = await db.run('drafts.load', async (d) => {
     const tx = d.transaction('drafts', 'readonly');
-    const [keys, values] = await Promise.all([tx.store.getAllKeys(), tx.store.getAll()]);
-    await tx.done;
+    const [keys, values] = await Promise.all([tx.store.getAllKeys(), tx.store.getAll(), tx.done]);
     const drafts: Record<string, string> = {};
     keys.forEach((k, i) => {
       const text = values[i];

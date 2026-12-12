@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { THUMB_MAX_BYTES } from '@/shared/limits';
 import { useLocal } from './context';
-import type { AccountDb } from './db';
+import { getOne, type AccountDb } from './db';
 
 /** A stored thumb, or null when there is none (or no cache). */
 export async function getThumb(db: AccountDb, id: string): Promise<Blob | null> {
-  const row = await db.run((d) => d.get('thumbs', id));
+  const row = await db.run('thumbs.get', (d) => getOne(d, 'thumbs', id));
   return row ? new Blob([row.data], { type: row.type }) : null;
 }
 
@@ -13,7 +13,7 @@ export async function getThumb(db: AccountDb, id: string): Promise<Blob | null> 
 export async function putThumb(db: AccountDb, id: string, roomId: string, blob: Blob): Promise<void> {
   if (db.closed || blob.size === 0 || blob.size > THUMB_MAX_BYTES) return;
   const data = await blob.arrayBuffer();
-  await db.run((d) => d.put('thumbs', { id, roomId, type: blob.type, data }));
+  await db.run('thumbs.put', (d) => d.put('thumbs', { id, roomId, type: blob.type, data }));
 }
 
 /** Fetches what the bubble just showed (the HTTP cache has it: thumbs are immutable) and keeps it. */

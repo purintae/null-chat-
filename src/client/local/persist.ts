@@ -2,7 +2,7 @@ import { LOCAL_MESSAGES_PER_ROOM } from '@/shared/limits';
 import type { RoomSummary } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
 import type { LocalMessage, RoomState } from '../store';
-import { roomRange, type AccountDb, type StoredMessage, type StoredRoom } from './db';
+import { getOne, roomRange, txRequests, type AccountDb, type StoredMessage, type StoredRoom } from './db';
 
 /** Writes wait this long after the last change (snapshots and drafts alike). */
 export const SAVE_DEBOUNCE_MS = 500;
@@ -47,25 +47,27 @@ export async function saveRoomSnapshot(db: AccountDb, roomId: string, state: Roo
   const kept = keptMessages(state);
   const files = new Set(kept.flatMap((m) => m.attachments.map((a) => a.id)));
   const room: StoredRoom = { roomId, cursor: state.cursor, members: state.members };
-  await db.run(async (d) => {
+  await db.run('snapshot.save', async (d) => {
     const tx = d.transaction(['rooms', 'messages', 'thumbs'], 'readwrite');
+    const req = txRequests(tx.done);
     const messages = tx.objectStore('messages');
-    void messages.delete(roomRange(roomId));
-    for (const m of kept) void messages.put(stored(m));
-    void tx.objectStore('rooms').put(room);
+    req.add(messages.delete(roomRange(roomId)));
+    for (const m of kept) req.add(messages.put(stored(m)));
+    req.add(tx.objectStore('rooms').put(room));
     const thumbs = tx.objectStore('thumbs');
-    for (const id of await thumbs.index('roomId').getAllKeys(roomId)) if (!files.has(id)) void thumbs.delete(id);
-    await tx.done;
+    for (const id of await req.add(thumbs.index('roomId').getAllKeys(roomId))) if (!files.has(id)) req.add(thumbs.delete(id));
+    await req.settled();
   });
 }
 
 /** Every stored room as state to start from: loaded, not stale, `seen` = `cursor`. */
 export async function loadRoomSnapshots(db: AccountDb): Promise<Record<string, RoomState>> {
-  const out = await db.run(async (d) => {
+  const out = await db.run('snapshot.load', async (d) => {
     const tx = d.transaction(['rooms', 'messages'], 'readonly');
+    const req = txRequests(tx.done);
     const states: Record<string, RoomState> = {};
-    for (const room of await tx.objectStore('rooms').getAll()) {
-      const rows = (await tx.objectStore('messages').getAll(roomRange(room.roomId))).sort((a, b) => a.seq - b.seq);
+    for (const room of await req.add(tx.objectStore('rooms').getAll())) {
+      const rows = (await req.add(tx.objectStore('messages').getAll(roomRange(room.roomId)))).sort((a, b) => a.seq - b.seq);
       states[room.roomId] = {
         messages: new Map(rows.map((m) => [m.id, { ...m, status: 'sent' as const }])),
         order: rows.map((m) => m.id),
@@ -76,18 +78,18 @@ export async function loadRoomSnapshots(db: AccountDb): Promise<Record<string, R
         members: room.members,
       };
     }
-    await tx.done;
+    await req.settled();
     return states;
   });
   return out ?? {};
 }
 
 export async function saveMe(db: AccountDb, me: Me): Promise<void> {
-  await db.run((d) => d.put('meta', me, 'me'));
+  await db.run('me.save', (d) => d.put('meta', me, 'me'));
 }
 
 export async function loadMe(db: AccountDb): Promise<Me | null> {
-  return ((await db.run((d) => d.get('meta', 'me'))) as Me | undefined) ?? null;
+  return ((await db.run('me.load', (d) => getOne(d, 'meta', 'me'))) as Me | undefined) ?? null;
 }
 
 /**
@@ -96,26 +98,27 @@ export async function loadMe(db: AccountDb): Promise<Me | null> {
  */
 export async function saveRoomList(db: AccountDb, list: RoomSummary[]): Promise<void> {
   const keep = new Set(list.map((r) => r.id));
-  await db.run(async (d) => {
+  await db.run('roomList.save', async (d) => {
     const tx = d.transaction(['meta', 'rooms', 'messages', 'drafts', 'thumbs'], 'readwrite');
-    void tx.objectStore('meta').put(list, 'roomList');
-    for (const roomId of await tx.objectStore('rooms').getAllKeys()) {
+    const req = txRequests(tx.done);
+    req.add(tx.objectStore('meta').put(list, 'roomList'));
+    for (const roomId of await req.add(tx.objectStore('rooms').getAllKeys())) {
       if (keep.has(roomId)) continue;
-      void tx.objectStore('rooms').delete(roomId);
-      void tx.objectStore('messages').delete(roomRange(roomId));
+      req.add(tx.objectStore('rooms').delete(roomId));
+      req.add(tx.objectStore('messages').delete(roomRange(roomId)));
     }
-    for (const roomId of await tx.objectStore('drafts').getAllKeys()) if (!keep.has(roomId)) void tx.objectStore('drafts').delete(roomId);
-    let cursor = await tx.objectStore('thumbs').index('roomId').openKeyCursor();
+    for (const roomId of await req.add(tx.objectStore('drafts').getAllKeys())) if (!keep.has(roomId)) req.add(tx.objectStore('drafts').delete(roomId));
+    let cursor = await req.add(tx.objectStore('thumbs').index('roomId').openKeyCursor());
     while (cursor) {
-      if (!keep.has(cursor.key)) void tx.objectStore('thumbs').delete(cursor.primaryKey);
-      cursor = await cursor.continue();
+      if (!keep.has(cursor.key)) req.add(tx.objectStore('thumbs').delete(cursor.primaryKey));
+      cursor = await req.add(cursor.continue());
     }
-    await tx.done;
+    await req.settled();
   });
 }
 
 export async function loadRoomList(db: AccountDb): Promise<RoomSummary[] | null> {
-  return ((await db.run((d) => d.get('meta', 'roomList'))) as RoomSummary[] | undefined) ?? null;
+  return ((await db.run('roomList.load', (d) => getOne(d, 'meta', 'roomList'))) as RoomSummary[] | undefined) ?? null;
 }
 
 export interface SnapshotSaver {

@@ -10,21 +10,25 @@ import type { Me } from '@/shared/types';
 import { ApiError } from '@/client/api';
 import { AttachmentBody } from '@/client/components/AttachmentBubble';
 import type { ViewAttachment } from '@/client/lib/media';
-import { bootAccount, enterAccount, openLocalAccount, signOutLocal, type LocalAccount } from '@/client/local/account';
+import * as account from '@/client/local/account';
+import { signOutLocal, type LocalAccount } from '@/client/local/account';
 import { LocalContext } from '@/client/local/context';
-import { openAccountDb, wipeAccount, wipeOtherAccounts } from '@/client/local/db';
-import { createSnapshotSaver, loadMe, loadRoomList, loadRoomSnapshots, saveRoomList, saveRoomSnapshot } from '@/client/local/persist';
+import * as accountDb from '@/client/local/db';
+import { wipeAccount, wipeOtherAccounts } from '@/client/local/db';
+import { DraftStore, loadDrafts } from '@/client/local/drafts';
+import { createSnapshotSaver, loadMe, loadRoomList, loadRoomSnapshots, saveMe, saveRoomList, saveRoomSnapshot } from '@/client/local/persist';
 import { getThumb, putThumb } from '@/client/local/thumbs';
 import { RoomsProvider, useRooms, type Rooms } from '@/client/rooms';
 import { SessionProvider, useSession, type Session } from '@/client/session';
 import { addPending, emptyRoom, loadInitial, markAcked, markFailed, type RoomState } from '@/client/store';
 
-vi.mock('@/client/push/push', () => ({
+const push = vi.hoisted(() => ({
   disablePush: vi.fn(async () => {}),
   resyncPush: vi.fn(async () => {}),
-  setBadge: vi.fn(),
+  setBadge: vi.fn<(n: number) => void>(),
   closeRoomNotifications: vi.fn(async () => {}),
 }));
+vi.mock('@/client/push/push', () => push);
 const apiMock = vi.hoisted(() => ({
   me: vi.fn<() => Promise<{ user: Me }>>(),
   rooms: vi.fn<() => Promise<RoomSummary[]>>(),
@@ -93,12 +97,26 @@ const file = (id: string): Attachment => ({
 const roomWith = (messages: Message[], cursor: number): RoomState => loadInitial(emptyRoom(), { cursor, messages });
 const jpeg = (bytes = 3) => new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' });
 const dbNames = async () => (await indexedDB.databases()).map((d) => d.name).sort();
-const storedDrafts = async (local: LocalAccount) => {
-  const out: Record<string, string> = {};
-  await local.db!.run(async (d) => {
-    for (const k of await d.getAllKeys('drafts')) out[String(k)] = (await d.get('drafts', k))!;
-  });
-  return out;
+const storedDrafts = (local: LocalAccount) => loadDrafts(local.db!);
+
+/** Every account and handle a test opens is closed after it (their pagehide listeners go with them). */
+const live = new Set<{ close(): void }>();
+const track = <T extends { close(): void }>(x: T): T => {
+  live.add(x);
+  return x;
+};
+const openLocalAccount = async (userId: string) => track(await account.openLocalAccount(userId));
+const enterAccount = async (user: Me) => track(await account.enterAccount(user));
+const openAccountDb = async (userId: string) => track(await accountDb.openAccountDb(userId));
+const bootAccount = async (fetchMe: () => Promise<Me>) => {
+  const boot = await account.bootAccount(fetchMe);
+  if (boot.state === 'in') track(boot.local);
+  return boot;
+};
+/** Real ticks (Node's setImmediate is not faked): IndexedDB work and Node's unhandled-rejection check get to run. */
+const nextTick = (globalThis as unknown as { setImmediate(fn: () => void): void }).setImmediate;
+const ticks = async (n = 20) => {
+  for (let i = 0; i < n; i++) await new Promise<void>((r) => nextTick(r));
 };
 
 let host: HTMLDivElement;
@@ -144,12 +162,15 @@ beforeEach(() => {
   apiMock.rooms.mockReset().mockResolvedValue([summary('r1')]);
   apiMock.history.mockReset().mockResolvedValue([]);
   apiMock.logout.mockReset().mockResolvedValue({});
+  push.setBadge.mockReset();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  for (const x of live) x.close();
+  live.clear();
   host.remove();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -442,6 +463,50 @@ describe('wiping', () => {
     saver.dispose();
   });
 
+  it('an aborted transaction (quota, I/O) leaves no unhandled rejection; the failure is told once, by name only', async () => {
+    const db = await openAccountDb('A');
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    const proc = (globalThis as unknown as { process: { on(e: string, f: (r: unknown) => void): void; off(e: string, f: (r: unknown) => void): void } }).process;
+    proc.on('unhandledRejection', onUnhandled);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Every transaction aborts before its requests run, as a full disk or an I/O error would.
+    const proto = IDBDatabase.prototype as unknown as { transaction(this: IDBDatabase, ...a: unknown[]): IDBTransaction };
+    const real = proto.transaction;
+    proto.transaction = function (this: IDBDatabase, ...a: unknown[]) {
+      const tx = real.apply(this, a);
+      queueMicrotask(() => tx.abort());
+      return tx;
+    };
+    try {
+      await saveRoomSnapshot(db, 'r1', roomWith([msg(1, { attachments: [file('f1')] })], 1));
+      await saveRoomList(db, [summary('r1')]);
+      expect(await loadRoomSnapshots(db)).toEqual({});
+      expect(await loadRoomList(db)).toBeNull();
+      await saveMe(db, me('A'));
+      expect(await loadMe(db)).toBeNull();
+      expect(await loadDrafts(db)).toEqual({});
+      await putThumb(db, 'f1', 'r1', jpeg());
+      expect(await getThumb(db, 'f1')).toBeNull();
+      const drafts = new DraftStore(db);
+      drafts.set('r1', 'ร่าง');
+      drafts.flush();
+      drafts.clear('r1');
+      drafts.close();
+      await ticks();
+    } finally {
+      proto.transaction = real;
+      proc.off('unhandledRejection', onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]).toEqual(['[local cache] IndexedDB failed:', 'snapshot.save', 'AbortError']);
+    warn.mockRestore();
+    // The handle still works once the disk does.
+    await saveRoomSnapshot(db, 'r1', roomWith([msg(1)], 1));
+    expect(Object.keys(await loadRoomSnapshots(db))).toEqual(['r1']);
+  });
+
   it("another tab wiping this account closes this tab's handle, which stops writing", async () => {
     const db = await openAccountDb('A');
     const onClosed = vi.fn();
@@ -477,15 +542,20 @@ describe('wiping', () => {
         await act(async () => session.refreshMe());
       },
     ],
-  ])('%s: the account is wiped before the signed-out screen, and nothing reopens it', async (_name, end) => {
+  ])('%s: the account is wiped and the icon badge cleared before the signed-out screen, and nothing reopens it', async (_name, end) => {
     const local = await enterAccount(me('A'));
     await saveRoomSnapshot(local.db!, 'r1', roomWith([msg(1)], 1));
+    apiMock.rooms.mockResolvedValue([summary('r1', { unread: 1 })]);
     const ws = await mount(local, me('A'));
+    // A's unread count is on the app icon.
+    await vi.waitFor(() => expect(push.setBadge).toHaveBeenLastCalledWith(1));
+    push.setBadge.mockClear();
     local.drafts.set('r1', 'ร่างค้าง');
     await end(ws);
     await vi.waitFor(() => expect(onSignedOut).toHaveBeenCalledTimes(1));
     expect(local.db!.closed).toBe(true);
     expect(localStorage.getItem('nc.current')).toBeNull();
+    expect(push.setBadge).toHaveBeenLastCalledWith(0);
     // The signed-out screen replaces the tree: its unmount flushes are no-ops.
     await act(async () => root.render(null));
     await vi.advanceTimersByTimeAsync(2000);
@@ -549,12 +619,15 @@ describe('boot', () => {
 
     // Another account's cookie (signed in elsewhere meanwhile): this one is over here.
     apiMock.me.mockResolvedValue({ user: me('B') });
+    push.setBadge.mockClear();
     await act(async () => session.refreshMe());
     expect(onSignedOut).toHaveBeenCalledTimes(1);
     expect(boot.local.db!.closed).toBe(true);
+    expect(push.setBadge).toHaveBeenLastCalledWith(0);
   });
 
-  it('without IndexedDB, or with its open blocked, the app signs in and runs without the cache', async () => {
+  it('without IndexedDB, or with its open blocked, the app signs in and runs without the cache (and says why once)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // A tab that holds the DB and never lets go blocks a delete, and an open queued behind it.
     const holder = await new Promise<IDBDatabase>((resolve) => {
       const req = indexedDB.open('nullchat:A', 1);
@@ -575,5 +648,12 @@ describe('boot', () => {
     expect(none.state === 'in' && none.local.db === null).toBe(true);
     if (none.state === 'in') expect(none.local.hydrated).toEqual({ states: {}, rooms: null });
     expect(await bootAccount(() => Promise.reject(new TypeError('Failed to fetch')))).toEqual({ state: 'error' });
+    // One line per failed open, with the operation and the error's name only (Web Inspector on an iPhone).
+    expect(warn.mock.calls).toEqual([
+      ['[local cache] IndexedDB failed:', 'open', 'OpenTimeout'],
+      ['[local cache] IndexedDB failed:', 'open', 'IndexedDBMissing'],
+      ['[local cache] IndexedDB failed:', 'open', 'IndexedDBMissing'],
+    ]);
+    warn.mockRestore();
   });
 });
