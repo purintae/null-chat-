@@ -411,7 +411,7 @@ export function Room({ roomId }: { roomId: string }) {
         4. the message menu overlay.
       */}
       {showDown && (
-        <div className="absolute right-[16px] z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
+        <div className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
           <ScrollDownButton count={unseen} onClick={scrollToEnd} />
         </div>
       )}
