@@ -38,7 +38,9 @@ const notFound = (c: Context<AppEnv>) => c.json({ error: 'not_found' }, 404);
 /**
  * `GET /api/files/:id` and `/thumb`. A missing id, a deleted file and a file the caller may not see all
  * answer the same 404. Readable by a current member of the room once the file is attached to a message,
- * and by its uploader while it is still only `ready`. Streams from R2; nothing is buffered.
+ * and by its uploader while it is still only `ready`. A profile photo (purpose `avatar`) is readable by any
+ * signed-in user once `attached` (its id is a random uuid, only handed to people related to its owner) and has
+ * no thumb. Streams from R2; nothing is buffered.
  */
 export async function serveAttachment(c: Context<AppEnv>, thumb: boolean): Promise<Response> {
   const me = c.get('user').id;
@@ -49,7 +51,10 @@ export async function serveAttachment(c: Context<AppEnv>, thumb: boolean): Promi
     .bind(me, c.req.param('id'))
     .first<AttachmentRow & { is_member: number }>();
   if (!row || row.deleted_at !== null) return notFound(c);
-  const allowed = (row.status === 'attached' && row.is_member === 1) || (row.status === 'ready' && row.uploader_id === me);
+  const allowed =
+    row.purpose === 'avatar'
+      ? row.status === 'attached' && !thumb
+      : (row.status === 'attached' && row.is_member === 1) || (row.status === 'ready' && row.uploader_id === me);
   if (!allowed) return notFound(c);
 
   const key = thumb ? row.thumb_key : row.r2_key;

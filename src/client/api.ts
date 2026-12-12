@@ -14,13 +14,15 @@ export class ApiError extends Error {
   }
 }
 
+/** A `Blob` body goes as it is, typed by its own type; anything else is sent as JSON. */
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const sentAt = Date.now();
+  const raw = body instanceof Blob;
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined ? undefined : { 'content-type': raw ? body.type || 'application/octet-stream' : 'application/json' },
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
   if (method === 'GET' && path === '/me') noteDateHeader(res, sentAt);
   let data: unknown = null;
@@ -69,6 +71,7 @@ export interface AdminUser {
   id: string;
   username: string;
   profileName: string;
+  avatarId: string | null;
   disabledAt: number | null;
 }
 export interface HistoryQuery {
@@ -96,6 +99,12 @@ export const api = {
   logout: () => post<{ ok: true }>('/logout'),
   /** 204 No Content: resolves with nothing. */
   setPassword: (password: string, logoutOthers: boolean) => post<null>('/me/password', { password, logoutOthers }),
+  /** My profile photo: the image itself is the body (JPEG, PNG or WebP, at most 1 MB). Replaces the one I had. */
+  setAvatar: (blob: Blob) => call<{ avatarId: string }>('PUT', '/me/avatar', blob),
+  /** No profile photo. 204 No Content, also when there was none. */
+  deleteAvatar: async (): Promise<void> => {
+    await del<unknown>('/me/avatar');
+  },
 
   loginPassword: (username: string, password: string) => post<{ user: Me }>('/login/password', { username, password }),
   requestLogin: (username: string) =>

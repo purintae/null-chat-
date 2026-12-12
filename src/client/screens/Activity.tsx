@@ -229,7 +229,7 @@ function ActivityRow({ item, model, unseen, rooms }: { item: ActivityItem; model
 
   const leading =
     'avatar' in model.leading ? (
-      <Avatar name={model.leading.avatar} size={48} />
+      <Avatar name={model.leading.avatar} avatarId={model.leading.avatarId} size={48} />
     ) : (
       <Glyph icon={'shield' in model.leading ? ShieldCheck : DEVICE_ICON[model.leading.device]} />
     );

@@ -300,7 +300,7 @@ describe('activity log', () => {
     const page = await activity(a);
     expect(page.items).toHaveLength(1);
     expect(page.items[0]).toMatchObject({ kind: 'friend.accepted' });
-    expect(page.items[0]!.actor).toEqual({ userId: b.user.id, username: '', profileName: '', isFriend: false });
+    expect(page.items[0]!.actor).toEqual({ userId: b.user.id, username: '', profileName: '', avatarId: null, isFriend: false });
   });
 
   it('a request pending from before the log shows up once, however often it is loaded', async () => {

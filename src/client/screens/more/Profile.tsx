@@ -75,7 +75,7 @@ export function Profile() {
   return (
     <Screen bar={<NavBar onBack={nav.back} title="โปรไฟล์" />}>
       <div aria-hidden className="flex justify-center px-[16px] pt-[8px]">
-        <Avatar name={current} size={96} />
+        <Avatar name={current} avatarId={me.avatarId} size={96} />
       </div>
 
       <section aria-label="ชื่อโปรไฟล์" className="px-[16px] pt-[16px] pb-[8px]">

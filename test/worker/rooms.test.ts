@@ -85,6 +85,7 @@ describe('GET /api/rooms', () => {
       userId: b.user.id,
       username: '',
       profileName: '',
+      avatarId: null,
       online: false,
       roomId: r,
     });

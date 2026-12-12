@@ -195,7 +195,7 @@ export function FriendPage({ userId }: { userId: string }) {
       <div className="flex flex-col items-center px-[16px] pt-[8px] text-center">
         {/* The avatar's own "ออนไลน์" is hidden: the presence line below says it once. */}
         <div aria-hidden>
-          <Avatar name={deleted ? '' : peer.profileName} size={96} online={online} />
+          <Avatar name={deleted ? '' : peer.profileName} avatarId={deleted ? null : peer.avatarId} size={96} online={online} />
         </div>
         <h1 className="mt-[4px] max-w-full text-title-lg font-bold text-ink [overflow-wrap:anywhere]">{name}</h1>
         {!deleted && (

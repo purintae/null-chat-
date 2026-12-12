@@ -89,7 +89,7 @@ export function More() {
 
   return (
     <Screen tabBar bar={<LargeTitleBar title="เพิ่มเติม" />}>
-      <ProfileCard name={me.profileName} username={me.username} onOpen={() => open('profile')} />
+      <ProfileCard name={me.profileName} avatarId={me.avatarId} username={me.username} onOpen={() => open('profile')} />
 
       {!me.hasPassword && (
         <div className="px-[16px] pt-[8px]">
@@ -159,14 +159,14 @@ function Value({ text }: { text?: string }) {
  * stretches over the whole card (its ::after) and the rest of the card lets presses through to it;
  * the username button sits above.
  */
-function ProfileCard({ name, username, onOpen }: { name: string; username: string; onOpen(): void }) {
+function ProfileCard({ name, avatarId, username, onOpen }: { name: string; avatarId: string | null; username: string; onOpen(): void }) {
   async function copyUsername() {
     toast((await copyText(username)) ? 'คัดลอกแล้ว' : 'ทำไม่สำเร็จ ลองอีกครั้ง');
   }
   return (
     <div className="relative isolate flex items-center gap-[12px] px-[16px] py-[8px]">
       <span className="pointer-events-none">
-        <Avatar name={name} size={56} />
+        <Avatar name={name} avatarId={avatarId} size={56} />
       </span>
       <div className="pointer-events-none flex min-w-0 flex-1 flex-col items-start">
         <button

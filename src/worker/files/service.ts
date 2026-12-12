@@ -409,6 +409,137 @@ export async function storePreviewImage(env: Env, i: PreviewImageInput): Promise
   return id;
 }
 
+// ---- profile photos ------------------------------------------------------------------------------
+
+export const avatarKey = (userId: string, id: string): string => `a/${userId}/${id}`;
+/** The crop screen sends one of these; GIF, HEIC, SVG and the rest are refused. */
+const AVATAR_MIMES: ReadonlySet<string> = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+export type AvatarResult =
+  | { ok: true; avatarId: string }
+  | { ok: false; status: 400 | 413 | 500 | 507; error: 'not_image' | 'too_large' | 'upload_failed' | 'storage_full' };
+
+const avatarFail = (status: 400 | 413 | 500 | 507, error: 'not_image' | 'too_large' | 'upload_failed' | 'storage_full'): AvatarResult => ({
+  ok: false,
+  status,
+  error,
+});
+
+/** The whole body, or `'too_large'` as soon as it passes `cap`: never holds more than `cap` bytes plus the chunk in hand. */
+async function readCapped(req: Request, cap: number): Promise<Uint8Array | 'too_large'> {
+  const declared = declaredLength(req);
+  if (declared !== null && declared > cap) {
+    await req.body?.cancel().catch(() => undefined);
+    return 'too_large';
+  }
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > cap) {
+      await reader.cancel().catch(() => undefined);
+      return 'too_large';
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Deletes every live `attached` avatar row of mine that is not `users.avatar_id` (read in the same query). Being
+ * stale is for good: a row only becomes `attached` in the same batch that makes it `users.avatar_id`, and no later
+ * batch ever points back at it, so the rows read here are still stale when they are deleted. A parallel PUT's
+ * `uploading` row is never among them.
+ */
+async function clearStaleAvatars(env: Env, userId: string): Promise<number> {
+  const { results } = await env.DB.prepare(
+    `SELECT id FROM attachments
+      WHERE uploader_id = ?1 AND purpose = 'avatar' AND status = 'attached' AND deleted_at IS NULL
+        AND id IS NOT (SELECT avatar_id FROM users WHERE id = ?1)`,
+  )
+    .bind(userId)
+    .all<{ id: string }>();
+  await deleteAttachments(env, results.map((r) => r.id));
+  return results.length;
+}
+
+/**
+ * My new profile photo (spec: a 512 px square from the crop screen). The body is read up to `THUMB_MAX_BYTES` and must
+ * sniff as JPEG, PNG or WebP. Then, like `storePreviewImage`: the row reserves the bytes under the block level as
+ * `uploading`, the bytes go to R2, and one batch makes the row `attached` and `users.avatar_id`. Only after that are
+ * the earlier photos deleted. A failed put removes the new row and keeps the old photo.
+ */
+export async function setAvatar(env: Env, userId: string, req: Request): Promise<AvatarResult> {
+  const bytes = await readCapped(req, THUMB_MAX_BYTES);
+  if (bytes === 'too_large') return avatarFail(413, 'too_large');
+  const mime = bytes.byteLength > 0 ? sniffMime(bytes) : null;
+  if (mime === null || !AVATAR_MIMES.has(mime)) return avatarFail(400, 'not_image');
+
+  const id = crypto.randomUUID();
+  const key = avatarKey(userId, id);
+  const res = await env.DB.prepare(
+    `INSERT INTO attachments (id, room_id, uploader_id, purpose, kind, r2_key, mime, size, status, created_at)
+     SELECT ?1, NULL, ?2, 'avatar', 'image', ?3, ?4, ?5, 'uploading', ?6
+      WHERE (${USED_SQL}) + ?5 <= ?7`,
+  )
+    .bind(id, userId, key, mime, bytes.byteLength, Date.now(), storageLimits(env).blockBytes)
+    .run();
+  if (res.meta.changes === 0) return avatarFail(507, 'storage_full');
+
+  try {
+    await env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } });
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'avatar-put-failed', error: String(err).slice(0, 200) }));
+    await deleteAttachments(env, [id]).catch(() => undefined);
+    return avatarFail(500, 'upload_failed');
+  }
+
+  // One transaction: the row is attached only while it is live and I still exist, and it becomes my photo only if it was.
+  const [attached] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE attachments SET status = 'attached'
+        WHERE id = ?1 AND status = 'uploading' AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM users WHERE id = ?2)`,
+    ).bind(id, userId),
+    env.DB.prepare(
+      `UPDATE users SET avatar_id = ?1
+        WHERE id = ?2 AND EXISTS (SELECT 1 FROM attachments WHERE id = ?1 AND status = 'attached' AND deleted_at IS NULL)`,
+    ).bind(id, userId),
+  ]);
+  if (!attached || attached.meta.changes === 0) {
+    // The account was deleted meanwhile: its file purge may have run before our put, so remove what we wrote too.
+    await deleteAttachments(env, [id]).catch(() => undefined);
+    await env.FILES.delete(key).catch(() => undefined);
+    return avatarFail(500, 'upload_failed');
+  }
+
+  // The photo is set; a failed clean-up is retried by the next change, which clears every stale row, not only this one's.
+  try {
+    await clearStaleAvatars(env, userId);
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'avatar-cleanup-failed', error: String(err).slice(0, 200) }));
+  }
+  await growthSideEffects(env);
+  return { ok: true, avatarId: id };
+}
+
+/** No profile photo: `users.avatar_id` is cleared and every stale photo row deleted. True when anything changed. */
+export async function removeAvatar(env: Env, userId: string): Promise<boolean> {
+  const res = await env.DB.prepare('UPDATE users SET avatar_id = NULL WHERE id = ? AND avatar_id IS NOT NULL').bind(userId).run();
+  // A PUT that commits after the line above keeps its photo: it is `users.avatar_id` again, so not stale.
+  const cleared = await clearStaleAvatars(env, userId);
+  return res.meta.changes > 0 || cleared > 0;
+}
+
 // ---- deleting ------------------------------------------------------------------------------------
 
 interface DeletedKeys extends Record<string, unknown> {

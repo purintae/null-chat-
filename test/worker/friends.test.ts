@@ -74,7 +74,7 @@ describe('friends', () => {
 
     const la = await lists(a);
     expect(la.friends).toEqual([
-      { userId: b.user.id, username: b.user.username, profileName: 'Bob', online: false, roomId: room.id },
+      { userId: b.user.id, username: b.user.username, profileName: 'Bob', avatarId: null, online: false, roomId: room.id },
     ]);
     expect(la.outgoing).toEqual([]);
     expect((await lists(b)).incoming).toEqual([]);

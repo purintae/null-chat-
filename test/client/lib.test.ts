@@ -218,7 +218,7 @@ describe('resendFrames', () => {
 
 describe('peerDisplayName', () => {
   it('shows the profile name, or "บัญชีที่ถูกลบ" for a deleted account (no user row)', () => {
-    const peer = { userId: 'u2', username: 'bob-abcdef', profileName: 'Bob', online: false, roomId: 'r1' };
+    const peer = { userId: 'u2', username: 'bob-abcdef', profileName: 'Bob', avatarId: null, online: false, roomId: 'r1' };
     expect(peerDisplayName(peer)).toBe('Bob');
     expect(peerDisplayName({ ...peer, username: '', profileName: '' })).toBe('บัญชีที่ถูกลบ');
   });

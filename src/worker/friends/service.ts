@@ -31,6 +31,20 @@ export async function notify(env: Env, userIds: string[], msg: ServerMsg): Promi
   await Promise.allSettled(userIds.map((id) => hubStub(env, id).deliver(msg)));
 }
 
+/** `notify` to every user I have a relationships row with (any status). Best effort: never throws. */
+export async function notifyRelated(env: Env, userId: string, msg: ServerMsg): Promise<void> {
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS id FROM relationships WHERE user_a = ?1 OR user_b = ?1`,
+    )
+      .bind(userId)
+      .all<{ id: string }>();
+    await notify(env, results.map((r) => r.id), msg);
+  } catch (err) {
+    console.error(JSON.stringify({ event: 'notify-related-failed', error: String(err).slice(0, 200) }));
+  }
+}
+
 /**
  * Each side forgets the other's cached presence: while they are not friends no `online`
  * delivery reaches it, so a kept entry would be stale when they become friends again.
@@ -307,6 +321,7 @@ interface ListRow {
   user_id: string;
   username: string;
   profile_name: string;
+  avatar_id: string | null;
   status: Rel['status'];
   requested_by: string | null;
   blocked_by: string | null;
@@ -316,7 +331,7 @@ interface ListRow {
 
 export async function listFriends(env: Env, me: string): Promise<FriendLists> {
   const { results } = await env.DB.prepare(
-    `SELECT u.id AS user_id, u.username, u.profile_name, r.status, r.requested_by, r.blocked_by,
+    `SELECT u.id AS user_id, u.username, u.profile_name, u.avatar_id, r.status, r.requested_by, r.blocked_by,
             r.declined_at, rm.id AS room_id
        FROM relationships r
        JOIN users u ON u.id = CASE WHEN r.user_a = ?1 THEN r.user_b ELSE r.user_a END
@@ -341,6 +356,7 @@ export async function listFriends(env: Env, me: string): Promise<FriendLists> {
     userId: r.user_id,
     username: r.username,
     profileName: r.profile_name,
+    avatarId: r.avatar_id,
     online: online[r.user_id] ?? false,
     roomId: r.room_id,
   });
@@ -348,7 +364,7 @@ export async function listFriends(env: Env, me: string): Promise<FriendLists> {
   const out: FriendLists = { friends: [], incoming: [], outgoing: [], blocked: [] };
   // The blocked list is each user's own blocks; the relationship row only closes the room.
   const { results: blockedRows } = await env.DB.prepare(
-    `SELECT u.id AS user_id, u.username, u.profile_name, rm.id AS room_id
+    `SELECT u.id AS user_id, u.username, u.profile_name, u.avatar_id, rm.id AS room_id
        FROM user_blocks ub
        JOIN users u ON u.id = ub.blocked_id
        LEFT JOIN rooms rm ON rm.direct_key = CASE WHEN ub.blocker_id < ub.blocked_id
@@ -357,12 +373,13 @@ export async function listFriends(env: Env, me: string): Promise<FriendLists> {
       ORDER BY u.profile_name COLLATE NOCASE, u.id`,
   )
     .bind(me)
-    .all<Pick<ListRow, 'user_id' | 'username' | 'profile_name' | 'room_id'>>();
+    .all<Pick<ListRow, 'user_id' | 'username' | 'profile_name' | 'avatar_id' | 'room_id'>>();
   for (const r of blockedRows) {
     out.blocked.push({
       userId: r.user_id,
       username: r.username,
       profileName: r.profile_name,
+      avatarId: r.avatar_id,
       online: false,
       roomId: r.room_id,
     });

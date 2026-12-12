@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { fileUrl } from '../lib/media';
+
 /** The first letter of a name, upper-case ('?' for an empty one). Profile names start with a letter. */
 export function initialOf(name: string): string {
   const first = Array.from(name.trim())[0];
@@ -19,13 +22,45 @@ const DOT = {
   96: 'size-5 right-1 bottom-1',
 } as const;
 
-/** A circle with the name's initial on `avatar` (real photos come in plan 2). Decorative but for "online". */
-export function Avatar({ name, size, online = false }: { name: string; size: 40 | 48 | 56 | 96; online?: boolean }) {
+/**
+ * A circle with the name's initial on `avatar`, or the profile photo when there is one (`avatarId`). The photo covers
+ * the circle once it has loaded; until then, and for good when it fails to load, the initial shows. Decorative but
+ * for "online".
+ */
+export function Avatar({
+  name,
+  size,
+  online = false,
+  avatarId = null,
+}: {
+  name: string;
+  size: 40 | 48 | 56 | 96;
+  online?: boolean;
+  avatarId?: string | null;
+}) {
+  const [failedId, setFailedId] = useState<string | null>(null);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const photo = avatarId !== null && failedId !== avatarId ? avatarId : null;
+  const covered = photo !== null && loadedId === photo;
   return (
     <span className="relative inline-flex shrink-0">
-      <span aria-hidden className={`flex items-center justify-center rounded-full bg-avatar font-bold text-ink select-none ${CIRCLE[size]}`}>
+      <span
+        aria-hidden
+        className={`flex items-center justify-center rounded-full bg-avatar font-bold text-ink select-none ${CIRCLE[size]} ${covered ? 'invisible' : ''}`}
+      >
         {initialOf(name)}
       </span>
+      {photo !== null && (
+        <img
+          key={photo}
+          src={fileUrl(photo)}
+          alt=""
+          draggable={false}
+          onLoad={() => setLoadedId(photo)}
+          onError={() => setFailedId(photo)}
+          className={`absolute inset-0 size-full rounded-full object-cover select-none ${covered ? 'opacity-100' : 'opacity-0'}`}
+        />
+      )}
       {online && (
         <>
           <span aria-hidden className={`absolute rounded-full bg-online ring-2 ring-bg ${DOT[size]}`} />

@@ -75,6 +75,7 @@ roomRoutes.get('/rooms', async (c) => {
               userId: other.userId,
               username: n?.username ?? '',
               profileName: n?.profileName ?? '',
+              avatarId: n?.avatarId ?? null,
               online: showOnline && (presence[other.userId] ?? false),
               roomId: r.id,
             }

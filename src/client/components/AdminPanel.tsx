@@ -243,7 +243,7 @@ export function AdminPanel() {
       {user && (
         <section aria-label={`บัญชี ${user.username}`} className="px-[16px] pt-[16px]">
           <div className="flex items-center gap-[12px]">
-            <Avatar name={user.profileName} size={48} />
+            <Avatar name={user.profileName} avatarId={user.avatarId} size={48} />
             <p className="flex min-w-0 flex-col">
               <span className="text-body font-bold text-ink [overflow-wrap:anywhere]">{user.profileName}</span>
               <span className="text-secondary text-sub [overflow-wrap:anywhere]">

@@ -67,7 +67,7 @@ export function FriendPicker() {
             return (
               <li key={p.userId}>
                 <ListRow
-                  leading={<Avatar name={p.profileName} size={48} online={online} />}
+                  leading={<Avatar name={p.profileName} avatarId={p.avatarId} size={48} online={online} />}
                   title={p.profileName}
                   subtitle={p.username}
                   label={friendRowLabel(p, online)}

@@ -20,9 +20,9 @@ import type { ActivityActor, ActivityItem, ActivityPage } from '@/shared/activit
 const MIN = 60_000;
 const NOW = new Date(2026, 11, 11, 14, 0).getTime();
 
-const nok: ActivityActor = { userId: 'u-nok', username: 'nok-h4r7tc', profileName: 'Nok Wanida', isFriend: false };
-const ploy: ActivityActor = { userId: 'u-ploy', username: 'ploy-a8d3fz', profileName: 'Ploy Sirin', isFriend: true };
-const deleted: ActivityActor = { userId: 'u-gone', username: '', profileName: '', isFriend: false };
+const nok: ActivityActor = { userId: 'u-nok', username: 'nok-h4r7tc', profileName: 'Nok Wanida', avatarId: 'ph-nok', isFriend: false };
+const ploy: ActivityActor = { userId: 'u-ploy', username: 'ploy-a8d3fz', profileName: 'Ploy Sirin', avatarId: null, isFriend: true };
+const deleted: ActivityActor = { userId: 'u-gone', username: '', profileName: '', avatarId: null, isFriend: false };
 
 const item = (id: string, createdAt: number, over: Partial<ActivityItem> = {}): ActivityItem => ({
   id,
@@ -221,7 +221,7 @@ describe('rowModel', () => {
 
   it('friend.request: name in bold, username and time, buttons while open', () => {
     const m = rowModel(item('a', at), NOW)!;
-    expect(m).toMatchObject({ lead: '', bold: 'Nok Wanida', tail: ' ขอเป็นเพื่อน', detail: 'nok-h4r7tc · 5 นาทีที่แล้ว', actions: 'friend', open: null, leading: { avatar: 'Nok Wanida' } });
+    expect(m).toMatchObject({ lead: '', bold: 'Nok Wanida', tail: ' ขอเป็นเพื่อน', detail: 'nok-h4r7tc · 5 นาทีที่แล้ว', actions: 'friend', open: null, leading: { avatar: 'Nok Wanida', avatarId: 'ph-nok' } });
   });
 
   it('friend.request: an open request stays answerable from someone who is not a friend (the requester never is)', () => {
@@ -236,7 +236,7 @@ describe('rowModel', () => {
 
   it('friend.request from a deleted account: "บัญชีที่ถูกลบ", no username, no buttons', () => {
     const m = rowModel(item('a', at, { actor: deleted, refId: deleted.userId }), NOW)!;
-    expect(m).toMatchObject({ bold: 'บัญชีที่ถูกลบ', detail: '5 นาทีที่แล้ว', actions: null, open: null, leading: { avatar: '' } });
+    expect(m).toMatchObject({ bold: 'บัญชีที่ถูกลบ', detail: '5 นาทีที่แล้ว', actions: null, open: null, leading: { avatar: '', avatarId: null } });
   });
 
   it('friend.accepted: tap to chat while they are a friend', () => {

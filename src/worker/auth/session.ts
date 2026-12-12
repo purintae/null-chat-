@@ -63,6 +63,7 @@ interface SessionRow {
   profile_name: string;
   is_admin: number;
   has_password: number;
+  avatar_id: string | null;
   last_seen_at: number;
 }
 
@@ -72,7 +73,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
   const sessionId = await sha256Hex(token);
   const row = await c.env.DB.prepare(
     `SELECT u.id AS id, u.username, u.profile_name, u.is_admin,
-            (u.password_hash IS NOT NULL) AS has_password, s.last_seen_at
+            (u.password_hash IS NOT NULL) AS has_password, u.avatar_id, s.last_seen_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id = ? AND s.revoked_at IS NULL AND u.disabled_at IS NULL`,
   )
@@ -94,6 +95,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
     profileName: row.profile_name,
     isAdmin: row.is_admin === 1,
     hasPassword: row.has_password === 1,
+    avatarId: row.avatar_id,
   };
   c.set('user', user);
   c.set('sessionId', sessionId);

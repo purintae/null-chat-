@@ -135,7 +135,7 @@ export function AddFriend() {
           <ul className="mt-[4px]">
             {outgoing.map((p) => (
               <li key={p.userId}>
-                <ListRow leading={<Avatar name={p.profileName} size={48} />} title={p.profileName} subtitle={`${p.username} · รอตอบ`} />
+                <ListRow leading={<Avatar name={p.profileName} avatarId={p.avatarId} size={48} />} title={p.profileName} subtitle={`${p.username} · รอตอบ`} />
               </li>
             ))}
           </ul>

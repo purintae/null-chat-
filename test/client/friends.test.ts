@@ -16,7 +16,7 @@ import type { RoomSummary } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 
 const peer = (userId: string, profileName: string, username: string, over: Partial<Peer> = {}): Peer => ({
-  userId, username, profileName, online: false, roomId: null, ...over,
+  userId, username, profileName, avatarId: null, online: false, roomId: null, ...over,
 });
 const room = (id: string, p: Peer | null, over: Partial<RoomSummary> = {}): RoomSummary => ({
   id, kind: 'direct', peer: p, lastCursor: 0, lastMessage: null, unread: 0, canSend: true, notify: 'all', blockedByMe: false, members: [],

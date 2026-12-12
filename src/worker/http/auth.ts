@@ -16,6 +16,8 @@ import {
 } from '../auth/session';
 import { generateUsername } from '../auth/username';
 import type { AppEnv } from '../env';
+import { removeAvatar, setAvatar } from '../files/service';
+import { notifyRelated } from '../friends/service';
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -69,6 +71,7 @@ authRoutes.post('/signup', async (c) => {
     profileName: name.value,
     isAdmin: false,
     hasPassword: false,
+    avatarId: null,
   };
   c.header('Set-Cookie', sessionCookie(token), { append: true });
   return c.json({ user }, 201);
@@ -86,6 +89,25 @@ authRoutes.patch('/me', requireSession, async (c) => {
     .bind(name.value, user.id)
     .run();
   return c.json({ user: { ...user, profileName: name.value } });
+});
+
+/**
+ * My profile photo: the body is the image (JPEG, PNG or WebP, at most `THUMB_MAX_BYTES`). It replaces the one I had.
+ * Everyone I have a relationship with is told, so their lists show it.
+ */
+authRoutes.put('/me/avatar', requireSession, async (c) => {
+  const me = c.get('user').id;
+  const r = await setAvatar(c.env, me, c.req.raw);
+  if (!r.ok) return c.json({ error: r.error }, r.status);
+  await notifyRelated(c.env, me, { t: 'friends.changed' });
+  return c.json({ avatarId: r.avatarId });
+});
+
+/** No profile photo. 204 also when there was none. */
+authRoutes.delete('/me/avatar', requireSession, async (c) => {
+  const me = c.get('user').id;
+  if (await removeAvatar(c.env, me)) await notifyRelated(c.env, me, { t: 'friends.changed' });
+  return c.body(null, 204);
 });
 
 /**

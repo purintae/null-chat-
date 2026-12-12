@@ -86,6 +86,7 @@ export function Chats() {
           <li key={room.id}>
             <ChatRow
               name={name}
+              avatarId={room.peer?.avatarId ?? null}
               online={room.peer ? isOnline(room.peer) : false}
               preview={previewText(lastMessage, me.id)}
               time={lastMessage ? listTime(lastMessage.createdAt, now) : ''}
@@ -166,8 +167,17 @@ function PushPrompt({ active }: { active: boolean }) {
  * two lines of the last message, time over the unread count. The whole row is one button whose
  * label says it all, since a label replaces what is inside.
  */
-function ChatRow(row: { name: string; online: boolean; preview: string; time: string; unread: number; muted: boolean; onOpen(): void }) {
-  const { name, online, preview, time, unread, muted, onOpen } = row;
+function ChatRow(row: {
+  name: string;
+  avatarId: string | null;
+  online: boolean;
+  preview: string;
+  time: string;
+  unread: number;
+  muted: boolean;
+  onOpen(): void;
+}) {
+  const { name, avatarId, online, preview, time, unread, muted, onOpen } = row;
   return (
     <button
       type="button"
@@ -175,7 +185,7 @@ function ChatRow(row: { name: string; online: boolean; preview: string; time: st
       aria-label={chatRowLabel(row)}
       className="flex min-h-20 w-full cursor-pointer items-start gap-[12px] px-[16px] py-[12px] text-left hover:bg-chip/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink active:bg-chip"
     >
-      <Avatar name={name} size={56} online={online} />
+      <Avatar name={name} avatarId={avatarId} size={56} online={online} />
       <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
         <span className="flex min-w-0 items-center gap-[6px]">
           <span className="truncate text-body font-bold text-ink">{name}</span>

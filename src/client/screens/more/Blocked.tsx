@@ -74,7 +74,7 @@ export function Blocked() {
           {blocked.map((p) => (
             <li key={p.userId} data-key={p.userId}>
               <ListRow
-                leading={<Avatar name={p.profileName} size={48} />}
+                leading={<Avatar name={p.profileName} avatarId={p.avatarId} size={48} />}
                 title={<span className="block truncate">{p.profileName}</span>}
                 subtitle={p.username}
                 trailing={<Button kind="secondary" size="sm" label="ยกเลิกการบล็อก" aria-label={`ยกเลิกการบล็อก ${p.profileName}`} onClick={() => unblock(p)} />}

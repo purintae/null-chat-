@@ -98,6 +98,7 @@ describe('admin lookup by username', () => {
       id: target.user.id,
       username: target.user.username,
       profileName: 'Target',
+      avatarId: null,
       disabledAt: null,
     });
     await post(`/api/admin/users/${target.user.id}/disable`, {}, admin.cookie);

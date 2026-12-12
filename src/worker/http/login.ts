@@ -25,6 +25,7 @@ interface UserRow {
   profile_name: string;
   is_admin: number;
   password_hash: string | null;
+  avatar_id: string | null;
 }
 
 loginRoutes.post('/login/password', async (c) => {
@@ -57,7 +58,7 @@ loginRoutes.post('/login/password', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT id, username, profile_name, is_admin, password_hash
+    `SELECT id, username, profile_name, is_admin, password_hash, avatar_id
        FROM users WHERE username = ? AND disabled_at IS NULL`,
   )
     .bind(username)
@@ -87,6 +88,7 @@ loginRoutes.post('/login/password', async (c) => {
     profileName: row.profile_name,
     isAdmin: row.is_admin === 1,
     hasPassword: true,
+    avatarId: row.avatar_id,
   };
   c.header('Set-Cookie', sessionCookie(token), { append: true });
   return c.json({ user });
@@ -247,7 +249,7 @@ loginRoutes.post('/login/code', async (c) => {
   }
 
   const row = await c.env.DB.prepare(
-    `SELECT id, username, profile_name, is_admin, password_hash
+    `SELECT id, username, profile_name, is_admin, password_hash, avatar_id
        FROM users WHERE username = ? AND disabled_at IS NULL`,
   )
     .bind(parsed.username)
@@ -277,6 +279,7 @@ loginRoutes.post('/login/code', async (c) => {
     profileName: row.profile_name,
     isAdmin: row.is_admin === 1,
     hasPassword: row.password_hash !== null,
+    avatarId: row.avatar_id,
   };
   c.header('Set-Cookie', sessionCookie(token), { append: true });
   return c.json({ user });

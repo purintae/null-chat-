@@ -38,7 +38,7 @@ const item = (id: string, createdAt: number): ActivityItem => ({
   id,
   kind: 'friend.request',
   createdAt,
-  actor: { userId: `u-${id}`, username: `${id}-aaaaaa`, profileName: id, isFriend: false },
+  actor: { userId: `u-${id}`, username: `${id}-aaaaaa`, profileName: id, avatarId: null, isFriend: false },
   refId: `u-${id}`,
   data: {},
   resolution: null,

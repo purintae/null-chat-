@@ -198,7 +198,8 @@ export function deviceKind(label: string): DeviceKind {
   return 'computer';
 }
 
-export type RowLeading = { avatar: string } | { device: DeviceKind } | { shield: true };
+/** `avatar` is the name its initial comes from, `avatarId` the photo (both empty for a deleted account). */
+export type RowLeading = { avatar: string; avatarId: string | null } | { device: DeviceKind } | { shield: true };
 export type RowOpen = { to: 'room'; userId: string } | { to: 'devices' };
 
 /**
@@ -242,7 +243,7 @@ export function rowModel(i: ActivityItem, now: number): RowModel | null {
       const name = personName(i);
       const outcome = i.resolution ? FRIEND_OUTCOME[i.resolution] : undefined;
       return {
-        leading: { avatar: gone(i) ? '' : name },
+        leading: { avatar: gone(i) ? '' : name, avatarId: gone(i) ? null : i.actor!.avatarId },
         lead: '',
         bold: name,
         tail: ' ขอเป็นเพื่อน',
@@ -256,7 +257,7 @@ export function rowModel(i: ActivityItem, now: number): RowModel | null {
       const name = personName(i);
       const open = !gone(i) && i.actor!.isFriend;
       return {
-        leading: { avatar: gone(i) ? '' : name },
+        leading: { avatar: gone(i) ? '' : name, avatarId: gone(i) ? null : i.actor!.avatarId },
         lead: '',
         bold: name,
         tail: ' รับคำขอเป็นเพื่อนแล้ว',

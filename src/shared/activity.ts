@@ -1,11 +1,12 @@
 export type ActivityKind = 'friend.request' | 'friend.accepted' | 'login.request' | 'login.new' | 'admin.storage';
 export type ActivityResolution = 'accepted' | 'declined' | 'blocked' | 'approved' | 'denied' | 'expired';
 
-/** `username` is '' for a deleted account. */
+/** `username` is '' and `avatarId` null for a deleted account. */
 export interface ActivityActor {
   userId: string;
   username: string;
   profileName: string;
+  avatarId: string | null;
   isFriend: boolean;
 }
 

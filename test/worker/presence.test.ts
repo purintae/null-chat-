@@ -39,7 +39,7 @@ describe('peersById', () => {
     const spy = countingDb(env.DB);
     const m = await peersById({ ...env, DB: spy } as Env, [a.user.id, b.user.id, c.user.id, 'no-such-user']);
     expect(m.size).toBe(3);
-    expect(m.get(b.user.id)).toEqual({ username: b.user.username, profileName: 'Bob' });
+    expect(m.get(b.user.id)).toEqual({ username: b.user.username, profileName: 'Bob', avatarId: null });
     expect(spy.prepared).toBe(1);
   });
 

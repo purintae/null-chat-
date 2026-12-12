@@ -54,15 +54,16 @@ adminRoutes.post('/admin/login-codes', requireSession, requireAdmin, async (c) =
 
 adminRoutes.get('/admin/users/by-username/:username', requireSession, requireAdmin, async (c) => {
   const row = await c.env.DB.prepare(
-    'SELECT id, username, profile_name, disabled_at FROM users WHERE username = ?',
+    'SELECT id, username, profile_name, avatar_id, disabled_at FROM users WHERE username = ?',
   )
     .bind(normalizeUsername(c.req.param('username')))
-    .first<{ id: string; username: string; profile_name: string; disabled_at: number | null }>();
+    .first<{ id: string; username: string; profile_name: string; avatar_id: string | null; disabled_at: number | null }>();
   if (!row) return c.json({ error: 'not_found' }, 404);
   return c.json({
     id: row.id,
     username: row.username,
     profileName: row.profile_name,
+    avatarId: row.avatar_id,
     disabledAt: row.disabled_at,
   });
 });

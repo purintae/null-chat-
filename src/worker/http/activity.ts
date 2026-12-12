@@ -18,6 +18,7 @@ interface ActorRow {
   id: string;
   username: string;
   profile_name: string;
+  avatar_id: string | null;
   status: string | null;
 }
 
@@ -27,7 +28,7 @@ async function loadActors(env: AppEnv['Bindings'], me: string, ids: string[]): P
   if (ids.length === 0) return out;
   const marks = ids.map((_, i) => `?${i + 2}`).join(', ');
   const { results } = await env.DB.prepare(
-    `SELECT u.id, u.username, u.profile_name, r.status
+    `SELECT u.id, u.username, u.profile_name, u.avatar_id, r.status
        FROM users u
        LEFT JOIN relationships r
          ON r.user_a = CASE WHEN u.id < ?1 THEN u.id ELSE ?1 END
@@ -41,6 +42,7 @@ async function loadActors(env: AppEnv['Bindings'], me: string, ids: string[]): P
       userId: r.id,
       username: r.username,
       profileName: r.profile_name,
+      avatarId: r.avatar_id,
       isFriend: r.status === 'friends',
     });
   }
@@ -116,7 +118,7 @@ activityRoutes.get('/activity', async (c) => {
       kind: r.kind,
       createdAt: r.createdAt,
       actor: r.actorUserId
-        ? (actors.get(r.actorUserId) ?? { userId: r.actorUserId, username: '', profileName: '', isFriend: false })
+        ? (actors.get(r.actorUserId) ?? { userId: r.actorUserId, username: '', profileName: '', avatarId: null, isFriend: false })
         : null,
       refId: r.refId,
       data: r.data,
