@@ -21,8 +21,7 @@ roomRoutes.get('/rooms', async (c) => {
     .all<{ id: string; kind: RoomSummary['kind']; notify: string }>();
   // One query for every peer I blocked; never selects blocks placed by the other side.
   const { results: blocked } = await c.env.DB.prepare(
-    `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS peer
-     FROM relationships WHERE status = 'blocked' AND blocked_by = ?1 AND (user_a = ?1 OR user_b = ?1)`,
+    'SELECT blocked_id AS peer FROM user_blocks WHERE blocker_id = ?1',
   )
     .bind(me)
     .all<{ peer: string }>();

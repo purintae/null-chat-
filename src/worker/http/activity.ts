@@ -54,14 +54,14 @@ interface OpenRequest {
 }
 
 /**
- * Requests to me that D1 still holds as pending, from accounts that exist. Only these may show as
+ * Requests to me that D1 still holds as pending, from accounts that exist and are not disabled. Only these may show as
  * open in the list: a requester who blocked me since (the row became a block) or whose account is
- * gone (the row went with it) leaves no open request behind, so neither can be told apart.
+ * gone (the row went with it) or disabled leaves no open request behind, so neither can be told apart.
  */
 async function openRequests(env: AppEnv['Bindings'], me: string): Promise<OpenRequest[]> {
   const { results } = await env.DB.prepare(
     `SELECT r.requested_by, r.created_at, r.declined_at FROM relationships r
-       JOIN users u ON u.id = r.requested_by
+       JOIN users u ON u.id = r.requested_by AND u.disabled_at IS NULL
       WHERE (r.user_a = ?1 OR r.user_b = ?1) AND r.status = 'pending' AND r.requested_by != ?1`,
   )
     .bind(me)

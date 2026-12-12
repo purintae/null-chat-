@@ -145,16 +145,28 @@ export class UserHub extends DurableObject<Env> {
 
   /**
    * Adds an activity row and tells every socket. Returns null, adding nothing, when an
-   * unresolved row of the same (kind, refId) exists — except `friend.accepted` and
+   * unresolved row of the same (kind, refId) exists — a repeated `friend.request` instead moves that
+   * row's date forward and broadcasts, returning its id — except `friend.accepted` and
    * `login.new`, which are never resolved and so would otherwise block every later one.
    */
   async activityAdd(i: ActivityAddInput): Promise<string | null> {
     const sql = this.ctx.storage.sql;
     if (i.refId !== null && DEDUPED_KINDS.has(i.kind)) {
       const dup = sql
-        .exec('SELECT 1 AS x FROM activity WHERE kind = ? AND ref_id = ? AND resolution IS NULL LIMIT 1', i.kind, i.refId)
+        .exec<{ id: string }>(
+          'SELECT id FROM activity WHERE kind = ? AND ref_id = ? AND resolution IS NULL LIMIT 1',
+          i.kind,
+          i.refId,
+        )
         .toArray();
-      if (dup.length > 0) return null;
+      if (dup.length > 0) {
+        if (i.kind !== 'friend.request') return null;
+        // The same person asks again (e.g. after a block they lifted): the open row is new again.
+        // Keep the row, move its date forward, and tell the sockets once.
+        sql.exec('UPDATE activity SET created_at = MAX(created_at, ?) WHERE id = ?', i.createdAt ?? Date.now(), dup[0]!.id);
+        await this.deliver({ t: 'activity.changed' });
+        return dup[0]!.id;
+      }
     }
     const id = this.insertActivity(i);
     // A row the prune dropped at once (older than the 200 newest) was never kept.
@@ -176,8 +188,9 @@ export class UserHub extends DurableObject<Env> {
       JSON.stringify(i.data ?? {}),
       i.createdAt ?? Date.now(),
     );
+    // An unresolved friend.request is never pruned, however old: it is still waiting for an answer.
     sql.exec(
-      `DELETE FROM activity WHERE id NOT IN
+      `DELETE FROM activity WHERE NOT (kind = 'friend.request' AND resolution IS NULL) AND id NOT IN
          (SELECT id FROM activity ORDER BY created_at DESC, id DESC LIMIT ${ACTIVITY_KEEP})`,
     );
     return sql.exec('SELECT 1 AS x FROM activity WHERE id = ?', id).toArray().length > 0 ? id : null;

@@ -220,22 +220,31 @@ export async function declineRequest(env: Env, me: string, other: string): Promi
   return true;
 }
 
+/** Records my own block of `other`; a repeat keeps the first date. */
+async function addUserBlock(env: Env, me: string, other: string, now: number): Promise<void> {
+  await env.DB.prepare('INSERT OR IGNORE INTO user_blocks (blocker_id, blocked_id, created_at) VALUES (?, ?, ?)')
+    .bind(me, other, now)
+    .run();
+}
+
 export async function blockUser(env: Env, me: string, other: string): Promise<boolean> {
   if (me === other) return false;
   const exists = await env.DB.prepare('SELECT 1 AS x FROM users WHERE id = ?').bind(other).first();
   if (!exists) return false;
   const [a, b] = orderedPair(me, other);
   const rel = await getRel(env, me, other);
-  // Already blocked by the other side: never take over their block, and say nothing. Their old
-  // request still reads as blocked, as after any block, so my list does not tell the two apart.
+  const now = Date.now();
+  // Already blocked by the other side: never take over their block, and say nothing. My own block
+  // is still stored, so it outlives theirs; the relationship (and the closed room) stays as it is.
   if (rel?.status === 'blocked' && rel.blocked_by !== me) {
+    await addUserBlock(env, me, other, now);
+    await notify(env, [me], { t: 'friends.changed' });
     await resolveActivity(env, me, 'friend.request', other, 'blocked');
     return true;
   }
   // Close the room first: if this throws, D1 is untouched and a retry works.
   const roomId = await findRoomId(env, a, b);
   if (roomId) await setRoomCanSend(env, roomId, [a, b], false);
-  const now = Date.now();
   await env.DB.prepare(
     `INSERT INTO relationships (user_a, user_b, status, requested_by, blocked_by, created_at, updated_at)
      VALUES (?1, ?2, 'blocked', NULL, ?3, ?4, ?4)
@@ -245,6 +254,7 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
   )
     .bind(a, b, me, now)
     .run();
+  await addUserBlock(env, me, other, now);
   await forgetPresence(env, a, b);
   // The blocked user is not told; they see the room closed on their next refresh.
   await notify(env, [me], { t: 'friends.changed' });
@@ -252,15 +262,25 @@ export async function blockUser(env: Env, me: string, other: string): Promise<bo
   return true;
 }
 
-/** Only the blocker can lift a block. */
+/**
+ * Lifts my own block. If the other side blocked me too, the relationship stays blocked, now
+ * attributed to them, so the room stays closed; otherwise it is removed. One batch, so it is
+ * all or nothing.
+ */
 export async function unblockUser(env: Env, me: string, other: string): Promise<boolean> {
   const [a, b] = orderedPair(me, other);
-  const res = await env.DB.prepare(
-    "DELETE FROM relationships WHERE user_a = ? AND user_b = ? AND status = 'blocked' AND blocked_by = ?",
-  )
-    .bind(a, b, me)
-    .run();
-  if (res.meta.changes === 0) return false;
+  const [mine] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?').bind(me, other),
+    env.DB.prepare(
+      `UPDATE relationships SET blocked_by = ?3, updated_at = ?4
+        WHERE user_a = ?1 AND user_b = ?2 AND status = 'blocked' AND blocked_by = ?5
+          AND EXISTS (SELECT 1 FROM user_blocks WHERE blocker_id = ?3 AND blocked_id = ?5)`,
+    ).bind(a, b, other, Date.now(), me),
+    env.DB.prepare(
+      "DELETE FROM relationships WHERE user_a = ? AND user_b = ? AND status = 'blocked' AND blocked_by = ?",
+    ).bind(a, b, me),
+  ]);
+  if (mine!.meta.changes === 0) return false;
   await notify(env, [a, b], { t: 'friends.changed' });
   return true;
 }
@@ -326,12 +346,33 @@ export async function listFriends(env: Env, me: string): Promise<FriendLists> {
   });
 
   const out: FriendLists = { friends: [], incoming: [], outgoing: [], blocked: [] };
+  // The blocked list is each user's own blocks; the relationship row only closes the room.
+  const { results: blockedRows } = await env.DB.prepare(
+    `SELECT u.id AS user_id, u.username, u.profile_name, rm.id AS room_id
+       FROM user_blocks ub
+       JOIN users u ON u.id = ub.blocked_id
+       LEFT JOIN rooms rm ON rm.direct_key = CASE WHEN ub.blocker_id < ub.blocked_id
+         THEN ub.blocker_id || ':' || ub.blocked_id ELSE ub.blocked_id || ':' || ub.blocker_id END
+      WHERE ub.blocker_id = ?1
+      ORDER BY u.profile_name COLLATE NOCASE, u.id`,
+  )
+    .bind(me)
+    .all<Pick<ListRow, 'user_id' | 'username' | 'profile_name' | 'room_id'>>();
+  for (const r of blockedRows) {
+    out.blocked.push({
+      userId: r.user_id,
+      username: r.username,
+      profileName: r.profile_name,
+      online: false,
+      roomId: r.room_id,
+    });
+  }
   for (const r of results) {
     if (r.status === 'friends') out.friends.push(peer(r));
     else if (r.status === 'pending') {
       if (r.requested_by === me) out.outgoing.push(peer(r));
       else if (r.declined_at === null) out.incoming.push(peer(r));
-    } else if (r.blocked_by === me) out.blocked.push(peer(r));
+    }
   }
   return out;
 }

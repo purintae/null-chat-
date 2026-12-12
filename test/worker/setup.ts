@@ -5,6 +5,7 @@ const TABLES = [
   'room_members',
   'rooms',
   'relationships',
+  'user_blocks',
   'login_codes',
   'login_requests',
   'sessions',

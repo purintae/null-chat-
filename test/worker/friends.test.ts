@@ -321,8 +321,8 @@ describe('friends hardening', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({});
     expect((await lists(a)).blocked.map((p) => p.userId)).toEqual([b.user.id]);
-    expect((await lists(b)).blocked).toEqual([]);
-    expect((await del(`/api/friends/${a.user.id}/block`, b.cookie)).status).toBe(404);
+    // Bob's own block is stored (so it survives Alice lifting hers) but the relationship is Alice's.
+    expect((await lists(b)).blocked.map((p) => p.userId)).toEqual([a.user.id]);
     expect((await request(b, a)).status).toBe(202);
     expect((await env.DB.prepare('SELECT * FROM relationships').all()).results).toEqual(before.results);
   });

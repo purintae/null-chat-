@@ -108,6 +108,7 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM relationships WHERE user_a = ?1 OR user_b = ?1').bind(id),
+    c.env.DB.prepare('DELETE FROM user_blocks WHERE blocker_id = ?1 OR blocked_id = ?1').bind(id),
     c.env.DB.prepare('DELETE FROM room_members WHERE user_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM login_codes WHERE user_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM login_requests WHERE user_id = ?').bind(id),

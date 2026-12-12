@@ -131,6 +131,54 @@ describe('activity log', () => {
     expect(items[0]).toMatchObject({ kind: 'friend.request', resolution: 'declined', actor: { userId: b.user.id } });
   });
 
+  it('pruning to 200 rows never drops an unresolved friend.request', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(b, a);
+    for (let i = 0; i < 205; i++) {
+      await hub(a).activityAdd({ kind: 'login.new', actorUserId: null, refId: `p${i}`, createdAt: Date.now() + 1000 + i });
+    }
+    const rows = (await hub(a).activityPage(null, 1000)).rows;
+    expect(rows.filter((r) => r.kind === 'friend.request' && r.resolution === null)).toHaveLength(1);
+    expect(await hub(a).activityResolve('friend.request', b.user.id, 'declined')).toBe(true);
+  });
+
+  it('a request sent again after block → unblock is new again: unseen +1 and one activity.changed', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(b, a);
+    const first = (await activity(a)).items[0]!;
+    await hub(a).activityMarkSeen(Date.now());
+    expect((await activity(a)).unseen).toBe(0);
+
+    expect((await post(`/api/friends/${a.user.id}/block`, {}, b.cookie)).status).toBe(200);
+    expect((await del(`/api/friends/${a.user.id}/block`, b.cookie)).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 5));
+    const sock = await openSocket(a.cookie);
+    expect((await requestFriend(b, a)).status).toBe(202);
+    await nextOf(sock, 'activity.changed');
+
+    const page = await activity(a);
+    const reqs = page.items.filter((i) => i.kind === 'friend.request');
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0]!.createdAt).toBeGreaterThan(first.createdAt);
+    expect(page.unseen).toBe(1);
+    // Exactly one change was broadcast for the re-request.
+    await hub(a).activityMarkSeen(1);
+    expect((await sock.next()).t).toBe('activity.seen');
+  });
+
+  it('an open request from a disabled account is hidden like one from a deleted account', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    await requestFriend(b, a);
+    expect((await activity(a)).items).toHaveLength(1);
+    await env.DB.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').bind(Date.now(), b.user.id).run();
+    const page = await activity(a);
+    expect(page.items).toHaveLength(0);
+    expect(page.unseen).toBe(0);
+  });
+
   it('pages full and exactly once when hidden requests sit between the rows', async () => {
     const a = await signup('Alice');
     // Open requests from nobody who still asks (no pending relationship): never shown.
