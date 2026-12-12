@@ -54,7 +54,39 @@ describe('web push encryption (RFC 8291)', () => {
   });
 });
 
+describe('input validation', () => {
+  const enc = (sub: Partial<PushSubscriptionKeys>) => encryptPayload(utf8('x'), { ...RFC_SUB, ...sub });
+  it('rejects a bad p256dh by name', async () => {
+    await expect(enc({ p256dh: b64url(new Uint8Array(33).fill(2)) })).rejects.toThrow('invalid p256dh');
+    await expect(enc({ p256dh: b64url(new Uint8Array(65).fill(5)) })).rejects.toThrow('invalid p256dh');
+    await expect(enc({ p256dh: '!!not base64!!' })).rejects.toThrow('invalid p256dh');
+  });
+  it('rejects a bad auth secret by name', async () => {
+    await expect(enc({ auth: '' })).rejects.toThrow('invalid auth secret');
+    await expect(enc({ auth: b64url(new Uint8Array(15)) })).rejects.toThrow('invalid auth secret');
+    await expect(enc({ auth: '***' })).rejects.toThrow('invalid auth secret');
+  });
+  it('caps the plaintext at the RFC 8291 section 4 limit of 3993 octets', async () => {
+    await expect(encryptPayload(new Uint8Array(3993), RFC_SUB)).resolves.toBeInstanceOf(Uint8Array);
+    await expect(encryptPayload(new Uint8Array(3994), RFC_SUB)).rejects.toThrow('3993');
+  });
+});
+
 describe('VAPID (RFC 8292)', () => {
+  it('does not leak key material in errors', async () => {
+    const secret = 'SUPERSECRETD';
+    for (const bad of [`{"d":"${secret}"`, JSON.stringify({ kty: 'EC', crv: 'P-256', d: secret, x: secret, y: secret })]) {
+      const err = await vapidAuthHeader('https://push.example.net/x', { ...env, VAPID_PRIVATE_JWK: bad }, NOW).then(
+        () => null,
+        (e: Error) => e,
+      );
+      expect(err).toBeInstanceOf(Error);
+      expect(err!.message).not.toContain(secret);
+      expect(err!.message).toMatch(/^VAPID_PRIVATE_JWK is not /);
+      expect(err!.cause).toBeUndefined();
+    }
+  });
+
   it('JWT verifies with the public key and has aud, exp <= 24h and sub', async () => {
     const header = await vapidAuthHeader('https://push.example.net/push/abc?x=1', env, NOW);
     const m = /^vapid t=([\w-]+)\.([\w-]+)\.([\w-]+), k=([\w-]+)$/.exec(header);

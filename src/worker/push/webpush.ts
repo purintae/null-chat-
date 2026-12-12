@@ -11,6 +11,9 @@ export interface PushSubscriptionKeys {
 }
 
 const RECORD_SIZE = 4096;
+// RFC 8291 section 4: a 4096 octet record minus the 86 octet header, the 1 octet delimiter and the
+// 16 octet GCM tag leaves 3993 octets of plaintext.
+const MAX_PLAINTEXT = 4096 - 86 - 1 - 16;
 const VAPID_LIFETIME_S = 12 * 60 * 60;
 const enc = new TextEncoder();
 // WebCrypto and Request bodies want ArrayBuffer-backed views, not Uint8Array<ArrayBufferLike>.
@@ -25,6 +28,14 @@ export function toBase64Url(bytes: Uint8Array): string {
 export function fromBase64Url(s: string): Bytes {
   const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+function decodeField(value: string, message: string): Bytes {
+  try {
+    return fromBase64Url(value);
+  } catch {
+    throw new Error(message);
+  }
 }
 
 function concat(...parts: Uint8Array[]): Bytes {
@@ -48,15 +59,22 @@ export async function encryptPayload(
   sub: PushSubscriptionKeys,
   fixed?: { salt: Uint8Array; serverKeys: CryptoKeyPair },
 ): Promise<Bytes> {
-  if (plaintext.length > RECORD_SIZE - 17 - 1) throw new Error('push payload too large for one record');
+  if (plaintext.length > MAX_PLAINTEXT) throw new Error(`push payload exceeds ${MAX_PLAINTEXT} bytes`);
   const ecdh = { name: 'ECDH', namedCurve: 'P-256' } as const;
   const salt: Bytes = fixed ? new Uint8Array(fixed.salt) : crypto.getRandomValues(new Uint8Array(16));
   const serverKeys = fixed?.serverKeys ?? ((await crypto.subtle.generateKey(ecdh, true, ['deriveBits'])) as CryptoKeyPair);
 
-  const uaPublic = fromBase64Url(sub.p256dh);
-  const authSecret = fromBase64Url(sub.auth);
+  const uaPublic = decodeField(sub.p256dh, 'invalid p256dh');
+  const authSecret = decodeField(sub.auth, 'invalid auth secret');
+  if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) throw new Error('invalid p256dh');
+  if (authSecret.length !== 16) throw new Error('invalid auth secret');
   const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', serverKeys.publicKey));
-  const uaKey = await crypto.subtle.importKey('raw', uaPublic, ecdh, false, []);
+  let uaKey: CryptoKey;
+  try {
+    uaKey = await crypto.subtle.importKey('raw', uaPublic, ecdh, false, []);
+  } catch {
+    throw new Error('invalid p256dh');
+  }
   const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, serverKeys.privateKey, 256));
 
   const ikm = await hkdf(authSecret, ecdhSecret, concat(enc.encode('WebPush: info\0'), uaPublic, asPublic), 32);
@@ -77,7 +95,7 @@ export async function encryptPayload(
 
 type VapidEnv = Pick<Env, 'VAPID_PUBLIC_KEY' | 'VAPID_PRIVATE_JWK' | 'VAPID_SUBJECT'>;
 
-/** `Authorization` value for the push service: `vapid t=<ES256 JWT>, k=<public key>` (RFC 8292). */
+/** `Authorization` value for the push service: `vapid t=<ES256 JWT>, k=<public key>` (RFC 8292). `now` is epoch milliseconds (`Date.now()`). */
 export async function vapidAuthHeader(endpoint: string, env: VapidEnv, now: number): Promise<string> {
   const json = (o: object) => toBase64Url(enc.encode(JSON.stringify(o)));
   const signingInput = `${json({ typ: 'JWT', alg: 'ES256' })}.${json({
@@ -85,18 +103,25 @@ export async function vapidAuthHeader(endpoint: string, env: VapidEnv, now: numb
     exp: Math.floor(now / 1000) + VAPID_LIFETIME_S,
     sub: env.VAPID_SUBJECT,
   })}`;
-  const key = await crypto.subtle.importKey(
-    'jwk',
-    JSON.parse(env.VAPID_PRIVATE_JWK) as JsonWebKey,
-    { name: 'ECDSA', namedCurve: 'P-256' },
-    false,
-    ['sign'],
-  );
+  // Errors here must never carry key material, so they are replaced by fixed messages.
+  let jwk: JsonWebKey;
+  try {
+    jwk = JSON.parse(env.VAPID_PRIVATE_JWK) as JsonWebKey;
+  } catch {
+    throw new Error('VAPID_PRIVATE_JWK is not valid JSON');
+  }
+  let key: CryptoKey;
+  try {
+    key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  } catch {
+    throw new Error('VAPID_PRIVATE_JWK is not a usable P-256 key');
+  }
   // WebCrypto returns the IEEE P1363 form (r || s, 64 bytes), which is what JWS ES256 wants.
   const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(signingInput)));
   return `vapid t=${signingInput}.${toBase64Url(sig)}, k=${env.VAPID_PUBLIC_KEY}`;
 }
 
+/** A ready to send push request. `now` is epoch milliseconds (`Date.now()`). */
 export async function buildPushRequest(
   sub: PushSubscriptionKeys,
   payload: object,
