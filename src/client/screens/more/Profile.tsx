@@ -1,9 +1,12 @@
-import { Check } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
+import { Camera, Check, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { validateProfileName } from '@/shared/names';
 import { api } from '../../api';
+import { CropScreen } from '../../components/CropScreen';
 import { MyLink } from '../../components/MyLink';
-import { apiErrorText, nameErrorText } from '../../copy';
+import { apiErrorText, avatarErrorText, nameErrorText } from '../../copy';
+import { squareCrop } from '../../files/resize';
+import type { SourceSquare } from '../../lib/crop';
 import { useNav } from '../../nav/NavProvider';
 import { useSession } from '../../session';
 import { Avatar } from '../../ui/Avatar';
@@ -12,6 +15,34 @@ import { Screen } from '../../ui/Screen';
 import { TextField } from '../../ui/TextField';
 import { toast } from '../../ui/toast';
 import { NavBar } from '../../ui/TopBar';
+
+/** A picked photo, decoded: `natural` is its size as the browser draws it (orientation applied). */
+interface Picked {
+  file: File;
+  url: string;
+  natural: { w: number; h: number };
+}
+
+/** Loads the picked file in an `<img>` (which honours EXIF) to learn its drawn size; null when it cannot be opened. */
+function openPicked(file: File): Promise<Picked | null> {
+  const url = URL.createObjectURL(file);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const natural = { w: img.naturalWidth, h: img.naturalHeight };
+      if (natural.w > 0 && natural.h > 0) resolve({ file, url, natural });
+      else {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
 
 /**
  * My profile, `/more/profile` (spec 6.5), from the more tab's card: the name, with the sign-up
@@ -28,6 +59,27 @@ export function Profile() {
   // What the server holds now, while `me` may still be the old account (refreshMe failed).
   const [savedName, setSavedName] = useState<string | null>(null);
   const busy = useRef(false);
+  // The photo: what the server holds now (`me` may still be the old account when refreshMe failed), and the picked file being cropped.
+  const [savedAvatar, setSavedAvatar] = useState<{ id: string | null } | null>(null);
+  const avatarId = savedAvatar ? savedAvatar.id : me.avatarId;
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const pickedUrl = picked?.url;
+  // Every object URL made here is revoked: when the screen closes, and when the page goes.
+  useEffect(() => {
+    if (!pickedUrl) return;
+    return () => URL.revokeObjectURL(pickedUrl);
+  }, [pickedUrl]);
+  // The button that opened the crop screen takes focus back when it closes.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (picked) wasOpen.current = true;
+    else if (wasOpen.current) {
+      wasOpen.current = false;
+      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+    }
+  }, [picked]);
 
   const check = validateProfileName(name);
   const shapeError = name.length > 0 && !check.ok ? nameErrorText[check.error] : null;
@@ -41,6 +93,64 @@ export function Profile() {
     } catch {
       toast('บันทึกแล้ว แต่ยังโหลดชื่อใหม่ไม่ได้', { action: { label: 'ลองใหม่', onAction: () => void readBack() } });
     }
+  }
+
+  async function readBackAvatar() {
+    try {
+      await refreshMe();
+      setSavedAvatar(null);
+    } catch {
+      toast('บันทึกแล้ว แต่ยังโหลดรูปใหม่ไม่ได้', { action: { label: 'ลองใหม่', onAction: () => void readBackAvatar() } });
+    }
+  }
+
+  function openPicker(event: { currentTarget: HTMLElement }) {
+    opener.current = event.currentTarget;
+    fileInput.current?.click();
+  }
+
+  async function onPick(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = ''; // so the same file can be picked again
+    if (!file) return;
+    const next = await openPicked(file);
+    if (!next) {
+      toast('เปิดรูปนี้ไม่ได้');
+      return;
+    }
+    setPicked(next);
+  }
+
+  async function usePhoto(square: SourceSquare) {
+    if (!picked) return;
+    const blob = await squareCrop(picked.file, square);
+    if (!blob) {
+      toast('เปิดรูปนี้ไม่ได้');
+      return;
+    }
+    let id: string;
+    try {
+      id = (await api.setAvatar(blob)).avatarId;
+    } catch (err) {
+      toast(apiErrorText(err, avatarErrorText));
+      return;
+    }
+    setPicked(null);
+    setSavedAvatar({ id });
+    toast('เปลี่ยนรูปโปรไฟล์แล้ว');
+    await readBackAvatar();
+  }
+
+  async function removePhoto() {
+    try {
+      await api.deleteAvatar();
+    } catch (err) {
+      toast(apiErrorText(err, avatarErrorText));
+      return;
+    }
+    setSavedAvatar({ id: null });
+    toast('ลบรูปโปรไฟล์แล้ว');
+    await readBackAvatar();
   }
 
   async function save() {
@@ -74,11 +184,18 @@ export function Profile() {
 
   return (
     <Screen bar={<NavBar onBack={nav.back} title="โปรไฟล์" />}>
-      <div aria-hidden className="flex justify-center px-[16px] pt-[8px]">
-        <Avatar name={current} avatarId={me.avatarId} size={96} />
+      <div className="flex flex-col items-center gap-[12px] px-[16px] pt-[8px] pb-[16px]">
+        <div aria-hidden>
+          <Avatar name={current} avatarId={avatarId} size={96} />
+        </div>
+        <div className="flex gap-[8px]">
+          <Button kind="secondary" size="sm" icon={Camera} label={avatarId ? 'เปลี่ยนรูป' : 'เพิ่มรูป'} onClick={openPicker} />
+          {avatarId && <Button kind="secondary" size="sm" icon={Trash2} label="ลบรูป" onClick={removePhoto} className="text-danger!" />}
+        </div>
+        <input ref={fileInput} type="file" accept="image/*" hidden tabIndex={-1} aria-hidden onChange={(e) => void onPick(e)} />
       </div>
 
-      <section aria-label="ชื่อโปรไฟล์" className="px-[16px] pt-[16px] pb-[8px]">
+      <section aria-label="ชื่อโปรไฟล์" className="px-[16px] pt-[8px] pb-[8px]">
         <form onSubmit={onSubmit} noValidate>
           <TextField
             id="profile-name"
@@ -122,6 +239,7 @@ export function Profile() {
       <hr className="mx-[16px] mt-[12px] border-line" />
 
       <MyLink />
+      {picked && <CropScreen url={picked.url} natural={picked.natural} onCancel={() => setPicked(null)} onConfirm={usePhoto} />}
     </Screen>
   );
 }

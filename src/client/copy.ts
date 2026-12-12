@@ -19,6 +19,14 @@ export function apiErrorText(e: unknown, byError: Record<string, string> = {}): 
   return 'เชื่อมต่อไม่ได้ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง';
 }
 
+/** What the server says to a profile photo it did not take (`PUT /api/me/avatar`). */
+export const avatarErrorText: Record<string, string> = {
+  not_image: 'ไฟล์นี้ไม่ใช่รูป เลือกรูปอื่น',
+  too_large: 'รูปใหญ่เกินไป เลือกรูปอื่น',
+  storage_full: 'พื้นที่เก็บไฟล์ของแอปเต็ม',
+  upload_failed: 'อัปโหลดรูปไม่สำเร็จ ลองอีกครั้ง',
+};
+
 /** `/add/:username` → username, otherwise null. */
 export function parseAddPath(pathname: string): string | null {
   const m = /^\/add\/([^/]+)\/?$/.exec(pathname);

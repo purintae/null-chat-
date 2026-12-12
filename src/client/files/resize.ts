@@ -1,4 +1,4 @@
-import { IMAGE_LONG_EDGE, PLACEHOLDER_EDGE, PLACEHOLDER_MAX_CHARS, THUMB_LONG_EDGE, THUMB_MAX_BYTES } from '@/shared/limits';
+import { AVATAR_EDGE, IMAGE_LONG_EDGE, PLACEHOLDER_EDGE, PLACEHOLDER_MAX_CHARS, THUMB_LONG_EDGE, THUMB_MAX_BYTES } from '@/shared/limits';
 import type { AttachmentKind } from '@/shared/files';
 
 /** A file ready to upload: the bytes to send, an optional thumbnail, and what a bubble needs before the real file loads. */
@@ -14,7 +14,9 @@ export interface PreparedFile {
   mime: string;
 }
 
-const JPEG_QUALITY = 0.85;
+export const JPEG_QUALITY = 0.85;
+/** The one retry of a profile photo that came out over the cap. */
+const AVATAR_RETRY_QUALITY = 0.6;
 const PLACEHOLDER_QUALITY = 0.5;
 
 /** Fit inside a square of `edge` px, keeping the aspect. Never upscales and never returns 0. */
@@ -142,5 +144,41 @@ export async function prepareImage(file: File): Promise<PreparedFile | null> {
     return null;
   } finally {
     bitmap?.close();
+  }
+}
+
+/**
+ * A profile photo: `crop`, a square in the picture's own oriented pixels (as the screen showed it),
+ * drawn onto an `edge` x `edge` JPEG. Over `THUMB_MAX_BYTES` it is encoded once more at a lower
+ * quality. Null when the browser cannot decode the file or it is still too big.
+ */
+export async function squareCrop(file: Blob, crop: { x: number; y: number; size: number }, edge = AVATAR_EDGE): Promise<Blob | null> {
+  if (typeof createImageBitmap !== 'function' || !(crop.size > 0)) return null;
+  let bitmap: ImageBitmap | null = null;
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    // Never read outside the picture: a transparent edge would turn black in a JPEG.
+    const size = Math.min(crop.size, bitmap.width, bitmap.height);
+    const x = Math.max(0, Math.min(bitmap.width - size, crop.x));
+    const y = Math.max(0, Math.min(bitmap.height - size, crop.y));
+    canvas = document.createElement('canvas');
+    canvas.width = edge;
+    canvas.height = edge;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#fff'; // JPEG has no alpha: a transparent PNG would turn black
+    ctx.fillRect(0, 0, edge, edge);
+    ctx.drawImage(bitmap, x, y, size, size, 0, 0, edge, edge);
+    for (const quality of [JPEG_QUALITY, AVATAR_RETRY_QUALITY]) {
+      const out = await toBlob(canvas, 'image/jpeg', quality);
+      if (out && out.size > 0 && out.size <= THUMB_MAX_BYTES) return out;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+    if (canvas) release(canvas);
   }
 }

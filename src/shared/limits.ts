@@ -66,6 +66,8 @@ export const THUMB_MAX_BYTES = 1_000_000;
 /** Pictures are shrunk on the sender's device to this long edge (unless sent as a file). */
 export const IMAGE_LONG_EDGE = 2048;
 export const THUMB_LONG_EDGE = 640;
+/** A profile photo is cropped square and shrunk to this many px on the sender's device. */
+export const AVATAR_EDGE = 512;
 /** The blurred placeholder's long edge, and the longest data URL kept for it. */
 export const PLACEHOLDER_EDGE = 24;
 export const PLACEHOLDER_MAX_CHARS = 2048;

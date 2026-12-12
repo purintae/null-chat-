@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitWithin, isHeic, prepareFile, prepareImage } from '@/client/files/resize';
+import { fitWithin, isHeic, prepareFile, prepareImage, squareCrop } from '@/client/files/resize';
 
 describe('fitWithin', () => {
   it('keeps aspect and never upscales', () => {
@@ -35,5 +35,14 @@ describe('prepareImage', () => {
   });
   it('returns null when the browser cannot decode (no createImageBitmap)', async () => {
     expect(await prepareImage(new File(['not an image'], 'a.png', { type: 'image/png' }))).toBeNull();
+  });
+});
+
+describe('squareCrop', () => {
+  it('is null for a blob the browser cannot decode', async () => {
+    expect(await squareCrop(new Blob(['not a picture']), { x: 0, y: 0, size: 10 })).toBeNull();
+  });
+  it('is null for an empty square', async () => {
+    expect(await squareCrop(new Blob(['x']), { x: 0, y: 0, size: 0 })).toBeNull();
   });
 });
