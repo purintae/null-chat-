@@ -362,12 +362,6 @@ export function Room({ roomId }: { roomId: string }) {
         {body}
       </div>
 
-      {showDown && (
-        <div className="absolute right-[16px] z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
-          <ScrollDownButton count={unseen} onClick={scrollToEnd} />
-        </div>
-      )}
-
       <div
         ref={bottomBar}
         style={{ bottom: 'var(--kb, 0px)' }}
@@ -408,6 +402,19 @@ export function Room({ roomId }: { roomId: string }) {
           )}
         </div>
       </div>
+
+      {/*
+        Layer order in the room, bottom to top:
+        1. messages;
+        2. the bars (top chrome, composer), with their scroll edges;
+        3. floating controls such as the scroll-down button, which come after the bars so no edge blurs them;
+        4. the message menu overlay.
+      */}
+      {showDown && (
+        <div className="absolute right-[16px] z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
+          <ScrollDownButton count={unseen} onClick={scrollToEnd} />
+        </div>
+      )}
 
       {menu.overlay}
     </div>
