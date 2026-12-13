@@ -64,6 +64,85 @@ What prod needs besides the code (all set up 2026-12-12):
 To make a user admin: `scripts/make-admin.sh <username>` (dev) or
 `scripts/make-admin.sh <username> --env production`.
 
+**Migrations go first, always.** Since 0005, `requireSession` reads `users.avatar_id`, so new code on
+an old schema fails every signed-in request. Record a D1 bookmark first
+(`npx wrangler d1 time-travel info null-chat --env production`), then migrate, then build and deploy
+straight after.
+
+After a deploy, installed apps pick up the new code on their next open: `/sw.js` is `no-cache`, and the new
+worker precaches the new build before it takes over (about 15 s on a slow line; the old worker keeps
+serving meanwhile). A tab left open from before the deploy should be closed and reopened once.
+
+Prod deploys so far (the plan-2 ledger has every command and bookmark):
+
+| Date | Version | What | Migrations |
+|---|---|---|---|
+| 2026-12-12 | `04f14317` | plan 2 round 1: push, files, viewer, restore routes | 0003, 0004 |
+| 2026-12-12 | `92585313` | read receipts only for what has scrolled into view | none |
+| 2026-12-13 | `d2e10038` | plan 2 round 2: link previews, profile photos, offline cache and drafts, offline app shell, smaller start JS | 0005 |
+
+Rollback target for round 2 is `92585313` (`npx wrangler rollback 92585313 --env production`). D1 only ever
+gains columns and tables, so the older Worker runs on the newer schema. With the old code, profile photos
+show as initials, and unsending no longer removes link-preview cards or their pictures.
+
+## Files
+
+- **R2 holds every file:** message files, thumbs, link-preview pictures, and profile photos. Prod uses
+  `null-chat-files` and dev uses `null-chat-dev-files`.
+  - **D1 `attachments`:** one row per object, with `purpose` set to message, preview or avatar. It is
+    also the storage counter for the caps.
+  - **Uploads:** they stream through the Worker, which enforces `FILE_MAX_BYTES` itself. The server
+    sniffs the real type from the bytes.
+- **Serving:** `/api/files/:id` answers signed-in users only, with `Cache-Control: private,
+  max-age=31536000, immutable`, so every new object gets a new id.
+  - Message files and thumbs go only to members of the room.
+  - Profile photos go to any signed-in user.
+- **Unsend:** unsending a message deletes its files and its link-preview picture from R2. It also clears
+  the preview from the room's old events.
+- **Link previews:** the room's ChatRoom DO fetches and parses the page, so this CPU never runs in the
+  Worker.
+  - **Limits:** 5 s, at most 3 redirects, 128 KB of HTML and a 1 MB picture.
+  - **Blocked hosts:** loopback, private, link-local and other internal addresses. DNS is not resolved,
+    and Workers cannot reach a private network.
+  - **The picture:** it is copied to R2 and never hotlinked. YouTube shows only its hostname, because it
+    serves a bot wall.
+- **Profile photos:** the crop screen makes a 512 px square. `PUT /api/me/avatar` takes JPEG, PNG or WebP
+  up to `THUMB_MAX_BYTES`. A new photo or a delete removes the previous object.
+
+## Push and the service worker
+
+- **Push:** Web Push messages are encrypted in the UserHub DO (VAPID + aes128gcm). Subscriptions are kept
+  per session, and the hub skips a device that has the room open on screen (heartbeat every 25 s).
+  - **App badge:** the unread count of rooms that have notifications on.
+  - **Keys:** a new VAPID pair invalidates every subscription.
+- **`/sw.js`:** built separately (`vite.sw.config.ts`) and served `no-cache`. It handles `push` and
+  `notificationclick`, and since round 2 it is also the offline app shell.
+  - **Precache:** `/` and `/assets` of this build, plus the fonts, icons and manifest, in one cache per
+    build (`nullchat-shell-<sha>`).
+  - **Navigations:** network first, falling back to the cached `/` after 3 s or when offline.
+  - **Not cached:** `/api/*`, `/sw.js`, other origins and non-GET requests are never handled. So the SW
+    never holds anyone's messages or files.
+- **Offline data:** it lives in IndexedDB, one database per account (`nullchat:<userId>`).
+  - **Contents:** me, the rooms list, each room's last 200 messages, drafts and thumbs.
+  - **Wipe:** the database is deleted on sign-out, on a remote sign-out (close 4001) and on a 401.
+  - **Cold start:** a room opened from the cache waits for its catch-up from the socket (or 3 s) before it
+    places the "ข้อความใหม่" line and marks anything read.
+
+## Restore
+
+The runbook is `docs/runbooks/restore.md` (Thai): D1 Time Travel, plus Durable Object PITR through
+`/api/restore/*`.
+
+- **`RESTORE_TOKEN`:** set only for the length of a restore or drill, then deleted. Without it the routes
+  answer 404.
+- **Drills:** the full drill ran on dev and on prod on 2026-12-12.
+- **After a room restore:** every device holding a cursor ahead of the restored room gets `reset` and
+  reloads the room once. The device's IndexedDB copy is replaced by the reloaded one.
+- **R2 cannot be restored.** Files, preview pictures and profile photos deleted after the restore point
+  stay gone.
+  - A restored profile-photo id then shows as initials, and a restored message's file answers 404.
+  - The runbook's rule 3 covers the storage count.
+
 ## UI
 
 The design is `docs/superpowers/specs/2026-12-11-null-chat-ui-design.md` (Thai). Everything the user
