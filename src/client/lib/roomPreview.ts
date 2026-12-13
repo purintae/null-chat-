@@ -8,13 +8,16 @@ export type PreviewMessage = Pick<LocalMessage, 'text' | 'senderId' | 'deletedAt
   localAttachments?: Pick<LocalAttachment, 'kind' | 'name'>[];
 };
 
-/** Last message and unread count for the list; a loaded room is live, otherwise the server summary. */
+/**
+ * Last message and unread count for the list; a loaded room is live, otherwise the server summary. So is
+ * a loaded room the summary is newer than (a room read from the cache, before the socket caught it up).
+ */
 export function roomPreview(
   summary: RoomSummary,
   state: RoomState | undefined,
   meId: string,
 ): { lastMessage: PreviewMessage | null; unread: number } {
-  if (!state || state.cursor === 0) return { lastMessage: summary.lastMessage, unread: summary.unread };
+  if (!state || state.cursor === 0 || summary.lastCursor > state.cursor) return { lastMessage: summary.lastMessage, unread: summary.unread };
   const lastId = state.order[state.order.length - 1];
   const last = lastId ? state.messages.get(lastId) : undefined;
   const readSeq = state.members[meId]?.lastReadSeq ?? 0;

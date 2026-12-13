@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { downSince } from '@/client/lib/connection';
-import { chatRowLabel, previewText, totalUnread, withNotify } from '@/client/lib/roomPreview';
+import { badgeCount, chatRowLabel, previewText, roomPreview, totalUnread, withNotify } from '@/client/lib/roomPreview';
 import { applyEvents, emptyRoom } from '@/client/store';
 import type { Message, RoomSummary } from '@/shared/protocol';
 
@@ -37,6 +37,34 @@ describe('totalUnread', () => {
       { cursor: 3, kind: 'member.read', userId: 'me', seq: 1 },
     ]);
     expect(totalUnread([summary('a', 9), summary('b', 3)], { a: live }, 'me')).toBe(1 + 3);
+  });
+});
+
+describe('roomPreview', () => {
+  // A room as the device's cache held it at start: 1..3, all read.
+  const cachedRoom = () =>
+    applyEvents(emptyRoom(), [
+      { cursor: 1, kind: 'message.created', message: msg({ id: 'x', seq: 1 }) },
+      { cursor: 2, kind: 'message.created', message: msg({ id: 'y', seq: 2 }) },
+      { cursor: 3, kind: 'message.created', message: msg({ id: 'z', seq: 3, text: 'เก่า' }) },
+      { cursor: 4, kind: 'member.read', userId: 'me', seq: 3 },
+    ]);
+  const fresher = msg({ id: 'w', seq: 6, text: 'ใหม่กว่า' });
+
+  it('a list fresher than the loaded room (before its catch-up) wins: its last message and its unread count', () => {
+    const list = [summary('a', 2, { lastCursor: 6, lastMessage: fresher })];
+    expect(roomPreview(list[0]!, cachedRoom(), 'me')).toEqual({ lastMessage: fresher, unread: 2 });
+    expect(totalUnread(list, { a: cachedRoom() }, 'me')).toBe(2);
+    expect(badgeCount(list, { a: cachedRoom() }, 'me')).toBe(2);
+  });
+
+  it('the loaded room wins once it has caught up with the list (or gone past it)', () => {
+    const state = cachedRoom();
+    for (const lastCursor of [4, 3]) {
+      const preview = roomPreview(summary('a', 2, { lastCursor, lastMessage: fresher }), state, 'me');
+      expect(preview.unread).toBe(0);
+      expect(preview.lastMessage?.text).toBe('เก่า');
+    }
   });
 });
 
