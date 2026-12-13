@@ -5,10 +5,14 @@
 //  2. The stale-chunk guard (src/client/lib/staleChunk.ts), before the entry module script.
 //  3. dist/client/sw.js and its no-cache header (below).
 //  4. The offline shell list embedded in sw.js equals the build (scripts/shell-manifest.mjs).
-import { existsSync, readFileSync } from 'node:fs';
+//  5. The start JS when signed in, measured from Vite's manifest (printed; no budget asserted yet), and
+//     the manifest itself kept out of the deployed assets.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { gzipSync } from 'node:zlib';
 import { buildShellManifest } from './shell-manifest.mjs';
+import { startFiles } from './start-size.mjs';
 
 const html = readFileSync(new URL('../dist/client/index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
@@ -97,6 +101,45 @@ function checkShell(sw) {
   return got;
 }
 
+/**
+ * 5. The JS a signed-in start loads before anything shows: the entry chunk (the one index.html runs) and
+ *    every chunk it imports statically, recursively (scripts/start-size.mjs; not its dynamic imports:
+ *    those load on demand).
+ *    Sizes are each file gzipped as served, by Node's zlib at its default level; kB = 1000 bytes. Also the
+ *    five largest JS chunks of the build. The manifest (dist/client/.vite/, vite.config.ts) is for this
+ *    check only: it must not be uploaded as an asset, so the built .assetsignore must ignore /.vite/
+ *    (public/.assetsignore; wrangler reads it). The shell list (4) holds only /, /assets, /fonts, /icons
+ *    and the web manifest, so it never names it.
+ */
+function measureStart() {
+  const manifestUrl = new URL('../dist/client/.vite/manifest.json', import.meta.url);
+  if (!existsSync(manifestUrl)) {
+    failures.push('dist/client/.vite/manifest.json is missing (build.manifest for the client build, vite.config.ts)');
+    return null;
+  }
+  const ignores = readFileSync(new URL('../dist/client/.assetsignore', import.meta.url), 'utf8').split(/\r?\n/).map((l) => l.trim());
+  if (!ignores.includes('/.vite/') && !ignores.includes('.vite')) failures.push('dist/client/.assetsignore does not keep /.vite/ (the build manifest) out of the deployed assets');
+
+  const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'));
+  const entry = manifest['index.html'];
+  if (!entry?.isEntry) {
+    failures.push('dist/client/.vite/manifest.json: no index.html entry');
+    return null;
+  }
+  if (!html.includes(`/${entry.file}"`)) failures.push(`the manifest's entry ${entry.file} is not the script index.html loads`);
+  const gz = (file) => gzipSync(readFileSync(new URL(`../dist/client/${file}`, import.meta.url))).length;
+  const { files, missing } = startFiles(manifest);
+  for (const key of missing) failures.push(`dist/client/.vite/manifest.json: ${key} is imported but not listed`);
+  const start = files.reduce((sum, file) => sum + gz(file), 0);
+  const largest = readdirSync(new URL('../dist/client/assets/', import.meta.url))
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => ({ name, bytes: gz(`assets/${name}`) }))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 5);
+  return { start, statics: files.length - 1, largest };
+}
+const start = measureStart();
+
 if (failures.length > 0) {
   console.error(`dist/client/index.html check failed:\n- ${failures.join('\n- ')}`);
   process.exit(1);
@@ -104,3 +147,7 @@ if (failures.length > 0) {
 console.log(`dist/client/index.html: first-paint bg ${light} / ${dark} inline, stale-chunk guard before the entry ✓`);
 console.log('dist/client/sw.js: one classic script, no import/export; /sw.js is no-cache ✓');
 console.log(`dist/client/sw.js: shell ${shell.version}, ${shell.required.length} required + ${shell.optional.length} best-effort files = the build, nothing under /api ✓`);
+const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
+console.log(`start JS (signed in): ${kB(start.start)} gzip = entry + ${start.statics} static chunk${start.statics === 1 ? '' : 's'}`);
+console.log(`largest JS chunks (gzip): ${start.largest.map((c) => `${c.name} ${kB(c.bytes)}`).join(' · ')}`);
+console.log('dist/client/.vite/manifest.json: not deployed (.assetsignore /.vite/), not in the shell list ✓');

@@ -20,4 +20,7 @@ function staleChunkGuard(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), cloudflare(), staleChunkGuard()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  // The app's manifest (dist/client/.vite/manifest.json), for scripts/check-dist.mjs to measure the start
+  // JS from. Not deployed: public/.assetsignore keeps /.vite/ out of the uploaded assets.
+  environments: { client: { build: { manifest: true } } },
 });

@@ -32,6 +32,8 @@ const FIXTURE: Record<string, string> = {
   '_headers': '/sw.js\n  Cache-Control: no-cache\n',
   '.assetsignore': '_headers\n',
   'robots.txt': 'User-agent: *\n',
+  // Vite's manifest, for check-dist only: never in the list.
+  '.vite/manifest.json': '{"index.html":{"file":"assets/index-A.js","isEntry":true}}',
 };
 
 let dir: string;
