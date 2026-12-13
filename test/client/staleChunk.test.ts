@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BOOT_SETTLE_MS, injectStaleGuard, settleBoot, STALE_GUARD_BODY, STALE_GUARD_SCRIPT, STALE_RELOAD_KEY } from '@/client/lib/staleChunk';
+import {
+  BOOT_SETTLE_MS,
+  injectStaleGuard,
+  noteChunkFailure,
+  settleBoot,
+  SPECULATIVE_CHUNK_HOOK,
+  STALE_GUARD_BODY,
+  STALE_GUARD_SCRIPT,
+  STALE_RELOAD_KEY,
+} from '@/client/lib/staleChunk';
 import type { SafeStorage } from '@/client/lib/storage';
 
 function memoryStorage(): SafeStorage & { data: Map<string, string> } {
@@ -28,6 +37,11 @@ function install(storage: SafeStorage | (() => never)) {
       added.push([type, fn, capture]);
       window.addEventListener(type, fn, capture);
     },
+    setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+    // The app's hook lives on the page window.
+    get [SPECULATIVE_CHUNK_HOOK]() {
+      return (window as unknown as Record<string, unknown>)[SPECULATIVE_CHUNK_HOOK];
+    },
   };
   new Function('w', STALE_GUARD_BODY)(w);
   return { reload, remove: () => added.forEach(([t, fn, c]) => window.removeEventListener(t, fn, c)) };
@@ -46,11 +60,14 @@ function failScript(src: string) {
   s.remove();
 }
 
-const preloadError = () => {
-  const e = new Event('vite:preloadError', { cancelable: true });
+/** Vite's event for a lazy chunk that failed, carrying the import's error. */
+const preloadError = (payload: unknown = new TypeError('Failed to fetch dynamically imported module')) => {
+  const e = Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload });
   window.dispatchEvent(e);
   return e;
 };
+/** The guard decides on a lazy chunk a task after its event. */
+const decided = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe('stale chunk guard (inline in index.html)', () => {
   let cleanup: (() => void) | undefined;
@@ -68,13 +85,44 @@ describe('stale chunk guard (inline in index.html)', () => {
     expect(g.reload).toHaveBeenCalledTimes(1);
   });
 
-  it('a lazy chunk (vite:preloadError) reloads once, and is prevented only when it does', () => {
+  it('a lazy chunk (vite:preloadError) reloads once, a moment later; the error always goes on to the page', async () => {
     const g = install(memoryStorage());
     cleanup = g.remove;
-    expect(preloadError().defaultPrevented).toBe(true);
-    expect(g.reload).toHaveBeenCalledTimes(1);
-    // Already reloaded: the error goes on to the page (the admin page's "โหลดไม่สำเร็จ").
+    // Not prevented: the import still fails for whoever waits for it (the admin page's "โหลดไม่สำเร็จ").
     expect(preloadError().defaultPrevented).toBe(false);
+    expect(g.reload).not.toHaveBeenCalled();
+    await decided();
+    expect(g.reload).toHaveBeenCalledTimes(1);
+    // Already reloaded: never twice in a row.
+    preloadError();
+    await decided();
+    expect(g.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a chunk only fetched ahead of need (the idle prefetch) that no page waits for: no reload, and the one reload stays', async () => {
+    const storage = memoryStorage();
+    const g = install(storage);
+    cleanup = g.remove;
+    const ahead = new TypeError('Failed to fetch dynamically imported module');
+    preloadError(ahead);
+    noteChunkFailure(ahead, false); // lazyPage, as the failed import reaches it
+    await decided();
+    expect(g.reload).not.toHaveBeenCalled();
+    expect(storage.data.has(STALE_RELOAD_KEY)).toBe(false);
+    // A page waits for it (alone, or with pages only prefetched from the same chunk): a stale chunk, so reload.
+    const needed = new TypeError('Failed to fetch dynamically imported module');
+    preloadError(needed);
+    noteChunkFailure(needed, false);
+    noteChunkFailure(needed, true);
+    await decided();
+    expect(g.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a lazy chunk the app says nothing about (the viewer, the admin panel) reloads as before', async () => {
+    const g = install(memoryStorage());
+    cleanup = g.remove;
+    preloadError(new TypeError('Failed to fetch dynamically imported module'));
+    await decided();
     expect(g.reload).toHaveBeenCalledTimes(1);
   });
 
@@ -99,13 +147,14 @@ describe('stale chunk guard (inline in index.html)', () => {
     expect(g.reload).toHaveBeenCalledTimes(1);
   });
 
-  it('never reloads without storage to remember it by (it could not stop a loop)', () => {
+  it('never reloads without storage to remember it by (it could not stop a loop)', async () => {
     const g = install(() => {
       throw new DOMException('blocked', 'SecurityError');
     });
     cleanup = g.remove;
     failScript('https://chat.test/assets/index-OLD.js');
     expect(preloadError().defaultPrevented).toBe(false);
+    await decided();
     expect(g.reload).not.toHaveBeenCalled();
   });
 

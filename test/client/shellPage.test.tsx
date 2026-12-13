@@ -153,6 +153,24 @@ it('once the shell is up, every page is fetched at idle: opened afterwards, it r
   expect(focusedTitle()).toBe('อุปกรณ์');
 });
 
+it('a page whose idle prefetch failed (a network blip) is fetched again when it opens', async () => {
+  failing.add('devices');
+  await act(async () => idle[0]!());
+  failing.delete('devices');
+  await act(async () => nav.push({ name: 'more', page: 'devices' }));
+  await vi.waitFor(() => expect(focusedTitle()).toBe('อุปกรณ์'));
+});
+
+it('the install guide whose chunk failed at idle is fetched again when it opens', async () => {
+  chunk.fail = true;
+  await act(async () => idle[0]!());
+  await act(async () => chunk.open());
+  await chunk.loading?.catch(() => {});
+  chunk.fail = false;
+  await act(async () => nav.push({ name: 'install' }));
+  await vi.waitFor(() => expect(focusedTitle()).toContain('ติดตั้ง Null[Chat]'));
+});
+
 it('a page opened before its code is in: the fallback, then the page, whose title takes the focus', async () => {
   act(() => nav.push({ name: 'more', page: 'devices' }));
   expect(page()?.querySelector('h1')).toBeNull();
