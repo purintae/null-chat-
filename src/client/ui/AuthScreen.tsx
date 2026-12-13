@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Suspense, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Button } from './Button';
+import { LoadFailed } from './LoadError';
 
 /**
  * A screen of the way in (sign-up, the install guide, "มีบัญชีอยู่แล้ว"…): its only scroll container
@@ -34,8 +36,25 @@ export function AuthScreen({ bar, children, footer }: { bar?: ReactNode; childre
  * keyboard and screen reader users start there, as on the shell's pages. The first screen takes it
  * only with `focusFirst` (the screen after signing up replaces the one that had focus; a page load
  * moves nothing).
+ *
+ * A way-in screen may still be loading (client/wayIn.ts: the way in is its own chunk): until it is in,
+ * the app's "กำลังโหลด…", never a blank screen. That boundary sits outside the frame's focus rule, so
+ * the frame mounts (or changes screen) together with the loaded screen, and the focus lands on that
+ * screen's title, never on the fallback. Code that cannot load (offline, or an old page after a deploy
+ * once lib/staleChunk.ts has reloaded it): "เชื่อมต่อไม่ได้", whose ลองใหม่ reloads the page (a failed
+ * import() is not fetched again).
  */
-export function AuthFrame({ screenKey, focusFirst = false, children }: { screenKey: string; focusFirst?: boolean; children: ReactNode }) {
+export function AuthFrame(props: { screenKey: string; focusFirst?: boolean; children: ReactNode }) {
+  return (
+    <LoadFailed failed={bootFailed(() => location.reload())}>
+      <Suspense fallback={bootLoading()}>
+        <Frame {...props} />
+      </Suspense>
+    </LoadFailed>
+  );
+}
+
+function Frame({ screenKey, focusFirst = false, children }: { screenKey: string; focusFirst?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useFocusTitle(ref, screenKey, focusFirst);
   return (
@@ -57,4 +76,36 @@ function useFocusTitle(ref: RefObject<HTMLElement | null>, key: string, focusFir
     if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
     target.focus({ preventScroll: true });
   }, [ref, key]);
+}
+
+/**
+ * The app's start: "กำลังโหลด…" in the way-in frame (also while a way-in screen's code is on its way).
+ * An element, not a component: App's start and its "เชื่อมต่อไม่ได้" are one frame ("boot"), so the
+ * failure's title takes focus as a new screen would.
+ */
+export function bootLoading(): ReactElement {
+  return (
+    <AuthFrame key="boot" screenKey="loading">
+      <AuthScreen>
+        <p role="status" className="text-secondary text-sub">
+          กำลังโหลด…
+        </p>
+      </AuthScreen>
+    </AuthFrame>
+  );
+}
+
+/** "เชื่อมต่อไม่ได้" with its retry, in bootLoading's frame. */
+export function bootFailed(onRetry: () => void): ReactElement {
+  return (
+    <AuthFrame key="boot" screenKey="error">
+      <AuthScreen>
+        <h1 className="text-title font-bold text-ink">เชื่อมต่อไม่ได้</h1>
+        <p className="mt-[8px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
+        <div className="mt-[16px]">
+          <Button label="ลองใหม่" onClick={onRetry} />
+        </div>
+      </AuthScreen>
+    </AuthFrame>
+  );
 }

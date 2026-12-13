@@ -9,19 +9,14 @@ import { clearSignin } from './lib/signin';
 import { safeStorage } from './lib/storage';
 import { accountWithoutCache, bootAccount, enterAccount, type LocalAccount } from './local/account';
 import { LocalContext } from './local/context';
+import { currentAccount } from './local/db';
 import { useNav } from './nav/NavProvider';
 import type { Route } from './nav/routes';
-import { AddLanding } from './screens/AddLanding';
-import { Created } from './screens/Created';
-import { HaveAccount } from './screens/HaveAccount';
-import { Install } from './screens/Install';
 import { Password } from './screens/more/Password';
-import { Start } from './screens/Start';
-import { Waiting } from './screens/Waiting';
 import { SessionProvider, type PendingAdd } from './session';
-import { AuthFrame, AuthScreen } from './ui/AuthScreen';
-import { Button } from './ui/Button';
+import { AuthFrame, bootFailed, bootLoading } from './ui/AuthScreen';
 import { AppToaster, toast } from './ui/toast';
+import { AddLanding, Created, HaveAccount, Install, preloadWayIn, Start, Waiting } from './wayIn';
 
 /** Signed in: Me, the account's cache on this device, and whether it started offline from that cache. */
 type Auth = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me; local: LocalAccount; offline: boolean } | { state: 'error' };
@@ -35,6 +30,9 @@ const session = () => safeStorage('session');
  * Signing in, going in after signing up and signing out each start the navigator over (`reset`), so
  * back never returns to a screen of the other side. Each account has its own cache on this device
  * (local/): read before the signed-in tree mounts, and wiped when it signs out (spec 7.1, 7.3).
+ * The way-in screens are their own chunk (wayIn.ts), fetched as soon as they are likely next: at
+ * once on a device with no account on record (a new visitor does not wait for `/api/me` and then for
+ * the chunk), else once the start says signed out or cannot connect.
  */
 export function App() {
   const nav = useNav();
@@ -61,12 +59,16 @@ export function App() {
   // the cached Me of the account signed in here (local/account bootAccount).
   useEffect(() => {
     let cancelled = false;
+    // No account on record here (most likely a new visitor): the way in loads alongside /api/me.
+    if (currentAccount() === null) preloadWayIn();
     void bootAccount(async () => (await api.me()).user).then(
       (boot) => {
         if (cancelled) {
           if (boot.state === 'in') boot.local.close();
           return;
         }
+        // Signed out, or offline with nothing cached ("เชื่อมต่อไม่ได้", whose retry may well end signed out).
+        if (boot.state !== 'in') preloadWayIn();
         // Signed in (a sign-in that finished as the page reloaded included): no request to wait on.
         if (boot.state === 'in' && !boot.offline) clearSignin(session());
         if (boot.state === 'out' && loadCreated(session())) {
@@ -79,7 +81,9 @@ export function App() {
       },
       // Never an endless "กำลังโหลด…": anything unexpected is "เชื่อมต่อไม่ได้" with its retry.
       () => {
-        if (!cancelled) setAuth({ state: 'error' });
+        if (cancelled) return;
+        preloadWayIn();
+        setAuth({ state: 'error' });
       },
     );
     return () => {
@@ -144,35 +148,13 @@ export function App() {
   }, []);
 
   // Each side has its own frame (`key`), so its first screen does not count as a new one (no focus move).
-  if (auth.state === 'loading') {
-    return (
-      <AuthFrame key="boot" screenKey="loading">
-        <AuthScreen>
-          <p role="status" className="text-secondary text-sub">
-            กำลังโหลด…
-          </p>
-        </AuthScreen>
-      </AuthFrame>
-    );
-  }
+  // A way-in screen may still be loading: the frame shows the start's "กำลังโหลด…" meanwhile.
+  if (auth.state === 'loading') return bootLoading();
   if (auth.state === 'error') {
-    return (
-      <AuthFrame key="boot" screenKey="error">
-        <AuthScreen>
-          <h1 className="text-title font-bold text-ink">เชื่อมต่อไม่ได้</h1>
-          <p className="mt-[8px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-          <div className="mt-[16px]">
-            <Button
-              label="ลองใหม่"
-              onClick={() => {
-                setAuth({ state: 'loading' });
-                setAttempt((n) => n + 1);
-              }}
-            />
-          </div>
-        </AuthScreen>
-      </AuthFrame>
-    );
+    return bootFailed(() => {
+      setAuth({ state: 'loading' });
+      setAttempt((n) => n + 1);
+    });
   }
 
   if (auth.state === 'in') {

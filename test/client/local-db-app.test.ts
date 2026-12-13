@@ -78,6 +78,8 @@ it('a sign-up whose cache cannot be opened goes in without the cache', async () 
   mocks.enter.mockRejectedValue(new Error('unexpected'));
   mocks.signup.mockResolvedValue({ user: jean });
   await show();
+  // The way in is its own chunk: sign-up shows once it is in.
+  await vi.waitFor(() => expect(host.querySelector('#profile-name')).not.toBeNull());
   const field = host.querySelector<HTMLInputElement>('#profile-name')!;
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
   await act(async () => {

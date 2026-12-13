@@ -15,7 +15,6 @@ import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
 import { FriendPage } from './screens/FriendPage';
 import { Friends } from './screens/Friends';
-import { Install } from './screens/Install';
 import { More } from './screens/More';
 import { Admin } from './screens/more/Admin';
 import { Blocked } from './screens/more/Blocked';
@@ -26,8 +25,12 @@ import { Profile } from './screens/more/Profile';
 import { Room } from './screens/Room';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
+import { LoadError, LoadFailed, Loading } from './ui/LoadError';
+import { Screen } from './ui/Screen';
 import { TabBar } from './ui/TabBar';
 import { AppToaster, failedToast, toast } from './ui/toast';
+import { NavBar } from './ui/TopBar';
+import { Install } from './wayIn';
 
 /** The viewer is its own chunk: it is only needed once a picture or video is opened. */
 const Viewer = lazy(() => import('./components/Viewer').then((m) => ({ default: m.Viewer })));
@@ -75,19 +78,13 @@ function Shell() {
   const pageRoute = viewer ? nav.below : nav.route;
   const page = nav.depth > 0 && pageRoute ? <Page route={pageRoute} /> : null;
   const pageKey = nav.depth > 0 && pageRoute ? toPath(pageRoute) : null;
-  const pageRef = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<Partial<Record<Tab, HTMLElement>>>({});
   const covered = useRef(false);
 
   useEffect(() => {
-    if (pageKey !== null) {
-      // A new page: focus its title (or the page), so keyboard and screen reader users start there.
-      covered.current = true;
-      const el = pageRef.current;
-      const target = el?.querySelector<HTMLElement>('h1') ?? el;
-      if (target && !target.hasAttribute('tabindex')) target.tabIndex = -1;
-      target?.focus({ preventScroll: true });
-    } else if (covered.current) {
+    // A new page takes the focus itself (PageFrame).
+    if (pageKey !== null) covered.current = true;
+    else if (covered.current) {
       // Back on the root: focus goes back to what had it there (the row that opened the page).
       covered.current = false;
       const el = lastFocus.current[nav.tab];
@@ -112,10 +109,14 @@ function Shell() {
         </div>
       ))}
       {page && pageKey !== null && (
-        // inert under the viewer: nothing of the room takes focus or is read while it is covered.
-        <div key={pageKey} ref={pageRef} inert={viewer !== null} className="nav-page absolute inset-0 z-30 bg-bg outline-none">
-          {page}
-        </div>
+        // One boundary per page (keyed): a lazy page (the install guide) shows its bar and "กำลังโหลด…"
+        // until its code is in, or "โหลดไม่สำเร็จ" if it cannot load.
+        <LoadFailed key={pageKey} failed={<PageState><LoadError title="โหลดไม่สำเร็จ" onRetry={() => location.reload()} /></PageState>}>
+          <Suspense fallback={<PageState><Loading /></PageState>}>
+            {/* inert under the viewer: nothing of the room takes focus or is read while it is covered. */}
+            <PageFrame inert={viewer !== null}>{page}</PageFrame>
+          </Suspense>
+        </LoadFailed>
       )}
       {viewer && (
         <Suspense fallback={<div aria-hidden className="absolute inset-0 z-40 bg-media-bg" />}>
@@ -130,6 +131,38 @@ function Shell() {
         </div>
       )}
       <LoginApprovalDialog />
+    </div>
+  );
+}
+
+const PAGE = 'nav-page absolute inset-0 z-30 bg-bg outline-none';
+
+/**
+ * A page over the tab root. It mounts together with the page's content (the Suspense boundary is
+ * outside it), and then focuses the page's title (or the page), so keyboard and screen reader users
+ * start there: for a lazy page that is its own title, never the "กำลังโหลด…" shown before it.
+ */
+function PageFrame({ inert, children }: { inert: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const target = el?.querySelector<HTMLElement>('h1') ?? el;
+    if (target && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+    target?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={ref} inert={inert} className={PAGE}>
+      {children}
+    </div>
+  );
+}
+
+/** In place of a page whose code is still loading, or could not load: a bar to go back with, and what happened. */
+function PageState({ children }: { children: ReactNode }) {
+  const nav = useNav();
+  return (
+    <div className={PAGE}>
+      <Screen bar={<NavBar onBack={nav.back} />}>{children}</Screen>
     </div>
   );
 }
@@ -183,6 +216,7 @@ function Page({ route }: { route: Route }) {
   }
 }
 
+/** The install guide is in the way-in chunk (wayIn.ts): the shell's page boundary shows "กำลังโหลด…" until it is in. */
 function InstallPage() {
   const nav = useNav();
   return <Install reader="signedIn" onBack={nav.back} />;

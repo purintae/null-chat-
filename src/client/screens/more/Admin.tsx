@@ -1,7 +1,7 @@
-import { Component, lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense } from 'react';
 import { useNav } from '../../nav/NavProvider';
 import { useSession } from '../../session';
-import { LoadError, Loading } from '../../ui/LoadError';
+import { LoadError, LoadFailed, Loading } from '../../ui/LoadError';
 import { Phrases } from '../../ui/Phrases';
 import { Screen } from '../../ui/Screen';
 import { NavBar } from '../../ui/TopBar';
@@ -24,10 +24,8 @@ export function Admin() {
   return (
     <Screen bar={<NavBar onBack={nav.back} title="เครื่องมือ admin" />}>
       {me.isAdmin ? (
-        <LoadFailed onRetry={() => location.reload()}>
-          <Suspense
-            fallback={<Loading />}
-          >
+        <LoadFailed failed={<LoadError title="โหลดไม่สำเร็จ" onRetry={() => location.reload()} />}>
+          <Suspense fallback={<Loading />}>
             <Panel />
           </Suspense>
         </LoadFailed>
@@ -38,16 +36,4 @@ export function Admin() {
       )}
     </Screen>
   );
-}
-
-/** Catches the panel's chunk failing to load (React needs a class for this). */
-class LoadFailed extends Component<{ onRetry(): void; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  render() {
-    if (!this.state.failed) return this.props.children;
-    return <LoadError title="โหลดไม่สำเร็จ" onRetry={this.props.onRetry} />;
-  }
 }

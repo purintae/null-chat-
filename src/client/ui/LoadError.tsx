@@ -1,4 +1,5 @@
 import { RefreshCw } from 'lucide-react';
+import { Component, type ReactNode } from 'react';
 import { Button } from './Button';
 
 /**
@@ -24,4 +25,20 @@ export function Loading() {
       กำลังโหลด…
     </p>
   );
+}
+
+/**
+ * Shows `failed` in place of a part that threw while rendering: a lazy part whose chunk did not load
+ * (offline, or an old page after a deploy once lib/staleChunk.ts has reloaded it). React needs a class
+ * for this. A retry there reloads the page: a failed import() is not fetched again, and after a deploy
+ * only a new page names the new chunk.
+ */
+export class LoadFailed extends Component<{ failed: ReactNode; children: ReactNode }, { error: boolean }> {
+  state = { error: false };
+  static getDerivedStateFromError() {
+    return { error: true };
+  }
+  render() {
+    return this.state.error ? this.props.failed : this.props.children;
+  }
 }
