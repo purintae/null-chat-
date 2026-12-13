@@ -214,7 +214,9 @@ export function Room({ roomId }: { roomId: string }) {
   const fetchOlder = useCallback(
     (byHand: boolean) => {
       const el = scroller.current;
-      if (!el || loadingOlder.current || !roomMeta?.hasMore || (olderFailed.current && !byHand)) return;
+      // Not before the first scroll (a cached room catching up): the page's place could not be kept, and
+      // the first scroll moves the list anyway.
+      if (!el || !didInitialScroll.current || loadingOlder.current || !roomMeta?.hasMore || (olderFailed.current && !byHand)) return;
       loadingOlder.current = true;
       olderFailed.current = false;
       prependSnap.current = { h: el.scrollHeight, top: el.scrollTop };

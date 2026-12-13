@@ -242,6 +242,32 @@ it('a live message that reaches the socket before the hello reply (a gap) leaves
   expect(Math.max(...reads(ws))).toBe(seen);
 });
 
+it('scrolled up to the older messages while the room catches up: once it has caught up, a reader at the bottom still follows a new message', async () => {
+  // Kept 11..30 (older pages exist), all read.
+  const kept: RoomState = { ...loadInitial(emptyRoom(), { cursor: 30, messages: range(11, 30).map((s) => msg(s)) }), members: cached(30, 30).members };
+  const ws = await coldStart('r1', { r1: kept }, [summary('r1', 30, 30)]);
+  apiMock.history.mockResolvedValue(range(1, 10).map((s) => msg(s)));
+  await act(async () => ws.open());
+  // The reader goes up to the top, and asks for the older messages, before the hello reply.
+  await act(async () => {
+    scroller()!.scrollTop = 0;
+    scroller()!.dispatchEvent(new Event('scroll'));
+  });
+  const more = [...document.querySelectorAll('button')].find((b) => b.textContent === 'โหลดข้อความเก่า');
+  await act(async () => more?.click());
+  await settle();
+  // Nothing new: the room settles at its end.
+  await act(async () => ws.receive({ t: 'events', roomId: 'r1', events: [] }));
+  await settle();
+  const bottom = () => scroller()!.scrollHeight - scroller()!.clientHeight;
+  expect(scrollTop).toBe(bottom());
+  // A new message comes in: the reader at the bottom follows it.
+  await act(async () => ws.receive({ t: 'events', roomId: 'r1', events: created([31]) }));
+  await settle();
+  expect(scrollTop).toBe(bottom());
+  expect(apiMock.history).not.toHaveBeenCalled();
+});
+
 it('a cached room whose catch-up is a reset opens at the line of the room loaded again', async () => {
   const N = 10;
   const ws = await coldStart('r1', { r1: cached(N, N) }, [summary('r1', N, N)]);
