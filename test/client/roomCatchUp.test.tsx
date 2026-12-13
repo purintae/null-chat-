@@ -224,6 +224,24 @@ it("a cached room read up to N, with N+1..N+30 in the hello's reply: the line si
   expect(Math.max(...reads(ws))).toBe(seen);
 });
 
+it('a live message that reaches the socket before the hello reply (a gap) leaves the room catching up; the reply fills it and the room opens at its line', async () => {
+  const N = 10;
+  const ws = await coldStart('r1', { r1: cached(N, N) }, [summary('r1', N, N)]);
+  await act(async () => ws.open());
+  // The peer sends while the server is still answering the hello: the live event comes first, past a gap.
+  await act(async () => ws.receive({ t: 'events', roomId: 'r1', events: created([N + 30]) }));
+  await settle();
+  expect(divider()).toBeNull();
+  expect(reads(ws)).toEqual([]);
+  await act(async () => ws.receive({ t: 'events', roomId: 'r1', events: created(range(N + 1, N + 30)) }));
+  await settle();
+  expect(divider()!.nextElementSibling?.querySelector(`#msg-r1-m${N + 1}`)).not.toBeNull();
+  expect(divider()!.getBoundingClientRect().top).toBe(padTop());
+  const seen = lastAboveComposer(range(N + 1, N + 30));
+  expect(seen).toBeLessThan(N + 30);
+  expect(Math.max(...reads(ws))).toBe(seen);
+});
+
 it('a cached room whose catch-up is a reset opens at the line of the room loaded again', async () => {
   const N = 10;
   const ws = await coldStart('r1', { r1: cached(N, N) }, [summary('r1', N, N)]);

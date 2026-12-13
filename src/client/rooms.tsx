@@ -51,11 +51,11 @@ export interface RoomMeta {
   hasMore: boolean;
   /**
    * Read from this device's cache at start and not caught up yet: the socket's first reply for the room
-   * (its events since the cached cursor, or a reset) has not come. Its messages show, but the room places
-   * the unread line, makes its first scroll and marks read only once this is over, so what arrived while
-   * the app was closed is not taken for messages that came in while the reader watched. It is over on that
-   * reply, or (no reply: offline, or the server left the room out) when the socket fails before opening or
-   * after CATCH_UP_WAIT_MS. Only a cached room has it.
+   * (its events since the cached cursor, leaving no gap, or a reset) has not come. Its messages show, but
+   * the room places the unread line, makes its first scroll and marks read only once this is over, so what
+   * arrived while the app was closed is not taken for messages that came in while the reader watched. It
+   * is over on that reply, or (no reply: offline, or the server left the room out) when the socket fails
+   * before opening or after CATCH_UP_WAIT_MS. Only a cached room has it.
    */
   catchingUp?: boolean;
 }
@@ -639,7 +639,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       switch (m.t) {
         case 'events':
           handleEvents(m.roomId, m.events);
-          caughtUp(m.roomId);
+          // A frame past a gap (a live event before the room's hello reply) does not end its catch-up:
+          // the reply fills the gap, or the resync's does, or the wait runs out.
+          if (!statesRef.current[m.roomId]?.stale) caughtUp(m.roomId);
           break;
         case 'reset':
           if (statesRef.current[m.roomId]) {
