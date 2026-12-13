@@ -40,6 +40,8 @@ const { LocalContext } = await import('@/client/local/context');
 const { DraftStore } = await import('@/client/local/drafts');
 const { SessionProvider } = await import('@/client/session');
 const { emptyRoom, loadInitial } = await import('@/client/store');
+// The room's code is in before each start, so no test's clock runs while it loads.
+await (await import('@/client/pages')).Room.preload();
 
 /** A WebSocket the test drives. */
 class FakeWS {
