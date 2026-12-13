@@ -1,15 +1,39 @@
 import type { Me } from '@/shared/types';
 import { ApiError } from '../api';
 import type { LocalAccount } from './context';
-import { currentAccount, openAccountDb, setCurrentAccount, wipeAccount, wipeAllAccounts, wipeOtherAccounts, type AccountDb } from './db';
+import { currentAccount, failure, openAccountDb, setCurrentAccount, warnFailed, wipeAccount, wipeAllAccounts, wipeOtherAccounts, type AccountDb } from './db';
 import { DraftStore, loadDrafts } from './drafts';
 import { loadMe, loadRoomList, loadRoomSnapshots, saveMe } from './persist';
 
 export type { LocalAccount } from './context';
 
 /**
+ * How long the start waits for the cache's reads (every room's kept messages, the rooms list, the drafts;
+ * longer than an open, which is one request). WebKit's IndexedDB can hang after a resume: an open that
+ * succeeded whose reads never settle would keep the app on "กำลังโหลด…" for good.
+ */
+export const HYDRATE_TIMEOUT_MS = 5000;
+
+const LATE = Symbol('late');
+
+/** What `read` gives, or LATE when it has not settled within HYDRATE_TIMEOUT_MS (told as `op`, by name). */
+async function inTime<T>(op: string, read: Promise<T>): Promise<T | typeof LATE> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => resolve(LATE), HYDRATE_TIMEOUT_MS);
+  });
+  try {
+    const out = await Promise.race([read, timeout]);
+    if (out === LATE) warnFailed(op, failure('ReadTimeout'));
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Opens the account's cache and reads what it holds (rooms, the rooms list, drafts). IndexedDB missing,
- * failing or blocked never stops sign-in or chat: the account then runs without a cache (`db` null).
+ * failing, blocked or hanging never stops sign-in or chat: the account then runs without a cache (`db` null).
  */
 export async function openLocalAccount(userId: string): Promise<LocalAccount> {
   let db: AccountDb;
@@ -18,7 +42,13 @@ export async function openLocalAccount(userId: string): Promise<LocalAccount> {
   } catch {
     return accountWithoutCache(userId);
   }
-  const [states, rooms, drafts] = await Promise.all([loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db)]);
+  const read = await inTime('hydrate', Promise.all([loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db)]));
+  if (read === LATE) {
+    // Nothing more goes through this handle (a late read, a write): the next start tries the cache again.
+    db.close();
+    return accountWithoutCache(userId);
+  }
+  const [states, rooms, drafts] = read;
   return account(userId, db, new DraftStore(db, drafts), { states, rooms });
 }
 
@@ -87,7 +117,8 @@ async function openCached(): Promise<{ me: Me; local: LocalAccount } | null> {
   const userId = currentAccount();
   if (!userId) return null;
   const local = await openLocalAccount(userId);
-  const me = local.db ? await loadMe(local.db) : null;
+  const read = local.db ? await inTime('me.load', loadMe(local.db)) : null;
+  const me = read === LATE ? null : read;
   if (!me || me.id !== userId) {
     local.close();
     return null;

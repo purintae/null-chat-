@@ -47,13 +47,13 @@ export const roomRange = (roomId: string): IDBKeyRange => IDBKeyRange.bound([roo
  * Says why the cache failed, for Web Inspector on an iPhone: the operation and the error's name only
  * (never a message's text, a draft or a user id). The app goes on without the cache either way.
  */
-function warnFailed(op: string, err: unknown): void {
+export function warnFailed(op: string, err: unknown): void {
   const name = typeof (err as { name?: unknown } | null)?.name === 'string' ? (err as { name: string }).name : typeof err;
   console.warn('[local cache] IndexedDB failed:', op, name);
 }
 
 /** An error of our own, told by its name. */
-const failure = (name: string): Error => Object.assign(new Error(name), { name });
+export const failure = (name: string): Error => Object.assign(new Error(name), { name });
 
 /**
  * A transaction's requests, settled together with `tx.done` (idb's pattern): a transaction that aborts

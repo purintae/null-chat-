@@ -16,6 +16,7 @@ import { LocalContext } from '@/client/local/context';
 import * as accountDb from '@/client/local/db';
 import { wipeAccount, wipeOtherAccounts } from '@/client/local/db';
 import { DraftStore, loadDrafts } from '@/client/local/drafts';
+import * as persist from '@/client/local/persist';
 import { createSnapshotSaver, loadMe, loadRoomList, loadRoomSnapshots, saveMe, saveRoomList, saveRoomSnapshot } from '@/client/local/persist';
 import { getThumb, putThumb } from '@/client/local/thumbs';
 import { RoomsProvider, useRoomActions, useRoomsData, useRoomsList, type RoomActions, type RoomsData, type RoomsList } from '@/client/rooms';
@@ -662,6 +663,50 @@ describe('boot', () => {
     expect(onSignedOut).toHaveBeenCalledTimes(1);
     expect(boot.local.db!.closed).toBe(true);
     expect(push.setBadge).toHaveBeenLastCalledWith(0);
+  });
+
+  it('a cache read that never settles (WebKit after a resume) does not hold the start: the handle closes and the app runs without the cache', async () => {
+    const seed = await enterAccount(me('A'));
+    await saveRoomSnapshot(seed.db!, 'r1', roomWith([msg(1)], 1));
+    seed.close();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const closed = vi.spyOn(accountDb.AccountDb.prototype, 'close');
+    /** Real ticks until `spy` has been called `n` times: the open is done and the read is waiting. */
+    const until = async (spy: { mock: { calls: unknown[] } }, n: number) => {
+      for (let i = 0; i < 500 && spy.mock.calls.length < n; i++) await ticks(1);
+      expect(spy.mock.calls.length).toBe(n);
+    };
+    const hang = vi.spyOn(persist, 'loadRoomSnapshots').mockReturnValue(new Promise(() => {}));
+    try {
+      let boot: Awaited<ReturnType<typeof bootAccount>> | undefined;
+      void bootAccount(async () => me('A')).then((b) => (boot = b));
+      await until(hang, 1);
+      await vi.advanceTimersByTimeAsync(account.HYDRATE_TIMEOUT_MS - 1);
+      expect(boot).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(boot?.state).toBe('in'));
+      if (boot?.state !== 'in') return;
+      expect(boot.local.db).toBeNull();
+      expect(boot.local.hydrated).toEqual({ states: {}, rooms: null });
+      expect(closed).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls).toEqual([['[local cache] IndexedDB failed:', 'hydrate', 'ReadTimeout']]);
+      hang.mockRestore();
+
+      // Offline, the cached Me is one more read: hanging, the start says "เชื่อมต่อไม่ได้" rather than wait for good.
+      const meHangs = vi.spyOn(persist, 'loadMe').mockReturnValue(new Promise(() => {}));
+      let offline: Awaited<ReturnType<typeof bootAccount>> | undefined;
+      void bootAccount(() => Promise.reject(new TypeError('Failed to fetch'))).then((b) => (offline = b));
+      await until(meHangs, 1);
+      await vi.advanceTimersByTimeAsync(account.HYDRATE_TIMEOUT_MS);
+      await vi.waitFor(() => expect(offline).toEqual({ state: 'error' }));
+      expect(closed).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenLastCalledWith('[local cache] IndexedDB failed:', 'me.load', 'ReadTimeout');
+      meHangs.mockRestore();
+    } finally {
+      hang.mockRestore();
+      closed.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('without IndexedDB, or with its open blocked, the app signs in and runs without the cache (and says why once)', async () => {
