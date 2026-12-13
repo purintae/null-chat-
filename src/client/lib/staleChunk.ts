@@ -15,8 +15,9 @@ export const BOOT_SETTLE_MS = 10_000;
 /**
  * The guard, as the body of a function of `w` (the window). It runs inline in index.html, before the
  * entry module, so it also hears the entry script fail: a capture listener for `error` on a build
- * `<script>` (a 404, or HTML served as a script), and Vite's `vite:preloadError` for a lazy chunk,
- * prevented only when it reloads, so a failure it does not reload for still reaches the page (the
+ * `<script>` of this site (same origin as the page, under /assets/: a 404, or HTML served as a
+ * script; a reload cannot bring back another origin's script), and Vite's `vite:preloadError` for a
+ * lazy chunk, prevented only when it reloads, so a failure it does not reload for still reaches the page (the
  * admin page's "โหลดไม่สำเร็จ"). Without storage it never reloads: it could not stop a loop.
  * Plain ES5 on purpose: it is not bundled.
  */
@@ -36,7 +37,8 @@ export const STALE_GUARD_BODY = `
     var t = e.target;
     if (!t || t.tagName !== "SCRIPT" || !t.src) return;
     try {
-      if (new URL(t.src, w.location.href).pathname.indexOf("/assets/") !== 0) return;
+      var u = new URL(t.src, w.location.href);
+      if (u.origin !== new URL(w.location.href).origin || u.pathname.indexOf("/assets/") !== 0) return;
     } catch (e2) {
       return;
     }

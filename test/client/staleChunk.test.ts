@@ -85,6 +85,20 @@ describe('stale chunk guard (inline in index.html)', () => {
     expect(g.reload).not.toHaveBeenCalled();
   });
 
+  it('ignores a script of another origin, even one under /assets/ (a reload cannot bring it back)', () => {
+    const storage = memoryStorage();
+    const g = install(storage);
+    cleanup = g.remove;
+    failScript('https://cdn.example/assets/index-OLD.js');
+    failScript('http://chat.test/assets/index-OLD.js');
+    failScript('https://chat.test:8443/assets/index-OLD.js');
+    expect(g.reload).not.toHaveBeenCalled();
+    // Its one reload is still there for a build file of this page's own origin.
+    expect(storage.data.has(STALE_RELOAD_KEY)).toBe(false);
+    failScript('https://chat.test/assets/index-OLD.js');
+    expect(g.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('never reloads without storage to remember it by (it could not stop a loop)', () => {
     const g = install(() => {
       throw new DOMException('blocked', 'SecurityError');
