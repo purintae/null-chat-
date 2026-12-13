@@ -251,10 +251,10 @@ describe('snapshots', () => {
     const local = await openLocalAccount('A');
     apiMock.rooms.mockResolvedValue([summary('r1', { lastCursor: 7 }), summary('r2', { lastCursor: 50 })]);
     const ws = await mount(local, me('A'));
-    // Hydrated before the socket's first hello: both rooms are loaded and their cursors go in it.
+    // Hydrated before the socket's first hello: both rooms are loaded (and catching up) and their cursors go in it.
     expect(rooms.states.r1!.order).toEqual(['m1', 'm2', 'm3']);
-    expect(rooms.meta.r1).toEqual({ status: 'ready', hasMore: false });
-    expect(rooms.meta.r2).toEqual({ status: 'ready', hasMore: true });
+    expect(rooms.meta.r1).toEqual({ status: 'ready', hasMore: false, catchingUp: true });
+    expect(rooms.meta.r2).toEqual({ status: 'ready', hasMore: true, catchingUp: true });
     await act(async () => ws.open());
     expect(ws.frames()[0]).toEqual({ t: 'hello', cursors: { r1: 5, r2: 50 } });
 
@@ -277,10 +277,15 @@ describe('snapshots', () => {
     );
     expect(rooms.states.r1!.order).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
     expect(rooms.states.r1!.cursor).toBe(7);
+    // Its reply ends r1's catch-up; r2, which got none, starts from its cache 3 s after the socket opened.
+    expect(rooms.meta.r1!.catchingUp).toBe(false);
+    expect(rooms.meta.r2!.catchingUp).toBe(true);
 
     // ...and the change is saved after the debounce.
     await vi.advanceTimersByTimeAsync(500);
     await vi.waitFor(async () => expect((await loadRoomSnapshots(local.db!)).r1!.cursor).toBe(7));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2_500)));
+    expect(rooms.meta.r2!.catchingUp).toBe(false);
 
     // A reset reloads the room as before.
     apiMock.history.mockResolvedValue([msg(1), msg(2)]);

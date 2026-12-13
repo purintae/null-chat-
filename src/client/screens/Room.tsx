@@ -59,6 +59,9 @@ export function Room({ roomId }: { roomId: string }) {
   const peer = summary?.peer ?? null;
   const peerName = peer ? peerDisplayName(peer) : '';
   const ready = roomMeta?.status === 'ready' && state !== undefined;
+  // A room read from the cache shows its messages at once, but where the unread line goes, the first
+  // scroll and "read" wait until it has caught up with the server (rooms.tsx, RoomMeta `catchingUp`).
+  const settled = ready && roomMeta.catchingUp !== true;
   const loadFailed = roomMeta?.status === 'error';
   // Blocked or unfriended (spec 7.2, D12): no composer, no presence in the header.
   const closed = summary !== undefined && !summary.canSend;
@@ -172,11 +175,11 @@ export function Room({ roomId }: { roomId: string }) {
     return () => ro.disconnect();
   }, [listShown]);
 
-  // Snapshot the unread position once, when the room first shows messages.
+  // Snapshot the unread position once, when the room first shows messages it is sure of (settled).
   useEffect(() => {
-    if (!ready || anchor !== undefined || !state) return;
+    if (!settled || anchor !== undefined || !state) return;
     setAnchor(firstUnreadSeq(messages, me.id, state.members[me.id]?.lastReadSeq ?? 0));
-  }, [ready, anchor, state, messages, me.id]);
+  }, [settled, anchor, state, messages, me.id]);
 
   // First scroll: the "new messages" line just under the header, else the bottom.
   useLayoutEffect(() => {

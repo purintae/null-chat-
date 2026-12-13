@@ -37,6 +37,11 @@ const PAGE = 50;
 const TYPING_SHOW_MS = 5000;
 const TYPING_SEND_MS = 3000;
 const READ_BATCH_MS = 1000;
+/**
+ * How long a room read from the cache waits for the socket's catch-up (its first hello reply) before it
+ * starts from what it has: after the start while the socket connects, and again once it is open.
+ */
+const CATCH_UP_WAIT_MS = 3000;
 /** Pages fetched at most while looking for a replied-to message that is not in memory. */
 const JUMP_MAX_PAGES = 20;
 
@@ -44,6 +49,15 @@ export type LoadStatus = 'loading' | 'ready' | 'error';
 export interface RoomMeta {
   status: LoadStatus;
   hasMore: boolean;
+  /**
+   * Read from this device's cache at start and not caught up yet: the socket's first reply for the room
+   * (its events since the cached cursor, or a reset) has not come. Its messages show, but the room places
+   * the unread line, makes its first scroll and marks read only once this is over, so what arrived while
+   * the app was closed is not taken for messages that came in while the reader watched. It is over on that
+   * reply, or (no reply: offline, or the server left the room out) when the socket fails before opening or
+   * after CATCH_UP_WAIT_MS. Only a cached room has it.
+   */
+  catchingUp?: boolean;
 }
 
 /**
@@ -136,12 +150,15 @@ function oldestSeq(state: RoomState): number {
   return min;
 }
 
-/** A room read from the device is loaded: older pages exist when its oldest kept message is not the first. */
+/**
+ * A room read from the device is loaded (and catching up, RoomMeta): older pages exist when its oldest
+ * kept message is not the first.
+ */
 function hydratedMeta(states: Record<string, RoomState>): Record<string, RoomMeta> {
   const out: Record<string, RoomMeta> = {};
   for (const [roomId, s] of Object.entries(states)) {
     const oldest = oldestSeq(s);
-    out[roomId] = { status: 'ready', hasMore: Number.isFinite(oldest) && oldest > 1 };
+    out[roomId] = { status: 'ready', hasMore: Number.isFinite(oldest) && oldest > 1, catchingUp: true };
   }
   return out;
 }
@@ -191,6 +208,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const statesRef = useRef<Record<string, RoomState>>(hydrated.states);
   const [hydratedIds] = useState(() => new Set(Object.keys(hydrated.states)));
   const loadedRef = useRef(hydratedIds);
+  /** The cached rooms still waiting for their catch-up (RoomMeta `catchingUp`). */
+  const [catchingUp] = useState(() => new Set(hydratedIds));
   const loadToken = useRef<Record<string, number>>({});
   const viewingRef = useRef<string | null>(null);
   const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -242,6 +261,14 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const setMeta = useCallback((roomId: string, patch: Partial<RoomMeta>) => {
     setMetaState((m) => ({ ...m, [roomId]: { ...({ status: 'loading', hasMore: false } satisfies RoomMeta), ...m[roomId], ...patch } }));
   }, []);
+
+  /** A cached room's catch-up is over (RoomMeta `catchingUp`); nothing for any other room. */
+  const caughtUp = useCallback(
+    (roomId: string) => {
+      if (catchingUp.delete(roomId)) setMeta(roomId, { catchingUp: false });
+    },
+    [catchingUp, setMeta],
+  );
 
   // ---- rooms list -----------------------------------------------------------
 
@@ -612,12 +639,14 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       switch (m.t) {
         case 'events':
           handleEvents(m.roomId, m.events);
+          caughtUp(m.roomId);
           break;
         case 'reset':
           if (statesRef.current[m.roomId]) {
             update(m.roomId, resetRoom);
             void load(m.roomId);
           }
+          caughtUp(m.roomId);
           break;
         case 'typing':
           if (m.userId !== meId) showTyping(m.roomId, m.userId);
@@ -651,7 +680,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       }
     };
     return subscribe(handler);
-  }, [handleEvents, load, meId, outbox, refreshRooms, settleChange, showTyping, subscribe, update]);
+  }, [caughtUp, handleEvents, load, meId, outbox, refreshRooms, settleChange, showTyping, subscribe, update]);
 
   useEffect(
     () =>
@@ -680,6 +709,21 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshRooms();
   }, [refreshRooms]);
+
+  // Cached rooms the socket does not catch up start from what they have: at once when the socket fails
+  // (an offline start), else CATCH_UP_WAIT_MS after the start, and again after it opened.
+  useEffect(() => {
+    if (catchingUp.size === 0) return;
+    const giveUp = () => {
+      for (const roomId of [...catchingUp]) caughtUp(roomId);
+    };
+    if (status === 'closed') {
+      giveUp();
+      return;
+    }
+    const timer = setTimeout(giveUp, CATCH_UP_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [status, catchingUp, caughtUp]);
 
   // After a reconnect: re-send the latest delivered/read and catch up the lists. Also on the first open
   // when the list could not be fetched before it (an offline start shows the cached one).
