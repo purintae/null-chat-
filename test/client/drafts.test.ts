@@ -15,7 +15,9 @@ import { Chats } from '@/client/screens/Chats';
 const NOW = new Date(2026, 11, 12, 13, 26).getTime();
 const view = vi.hoisted(() => ({ rooms: [] as RoomSummary[] }));
 vi.mock('@/client/rooms', () => ({
-  useRooms: () => ({ rooms: view.rooms, roomsError: false, refreshRooms: async () => {}, states: {}, isOnline: () => false }),
+  useRoomsList: () => ({ rooms: view.rooms, roomsError: false, isOnline: () => false }),
+  useRoomsData: () => ({ states: {} }),
+  useRoomActions: () => ({ refreshRooms: async () => {} }),
 }));
 vi.mock('@/client/session', () => ({
   useSession: () => ({ me: { id: 'me', username: 'jean-aaaaaa', profileName: 'Jean' }, status: 'open', connectionFailed: false, reconnect: () => {} }),

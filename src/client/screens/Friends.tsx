@@ -1,8 +1,8 @@
 import { Plus, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { filterPeople, friendRowLabel, roomsByPeer, sortPeople } from '../lib/friends';
+import { filterPeople, friendRowLabel, sortPeople } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
-import { useRooms } from '../rooms';
+import { usePeerOnline } from '../rooms';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
@@ -20,15 +20,12 @@ import { BarButton, LargeTitleBar } from '../ui/TopBar';
  */
 export function Friends() {
   const nav = useNav();
-  const { rooms, isOnline } = useRooms();
+  const peerOnline = usePeerOnline();
   const { lists, failed, reload } = useFriendLists();
   const [query, setQuery] = useState('');
 
   const friends = useMemo(() => sortPeople(lists?.friends ?? []), [lists]);
   const shown = filterPeople(friends, query);
-  // Presence comes from the rooms list, refreshed together with the live map that isOnline reads,
-  // so a dot never flips back to what an older friends list said (`p` only when there is no room).
-  const byPeer = useMemo(() => roomsByPeer(rooms), [rooms]);
 
   let body;
   if (lists === null) {
@@ -55,7 +52,9 @@ export function Friends() {
         ) : (
           <ul>
             {shown.map((p) => {
-              const online = isOnline(byPeer.get(p.userId)?.peer ?? p);
+              // Presence comes from the rooms list, refreshed together with the live frames, so a dot
+              // never flips back to what an older friends list said (`p` only when there is no room).
+              const online = peerOnline(p);
               return (
                 <li key={p.userId}>
                   <ListRow

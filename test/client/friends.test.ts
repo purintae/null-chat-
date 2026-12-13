@@ -6,8 +6,10 @@ import {
   firstName,
   friendActions,
   friendRowLabel,
+  presenceByUser,
   requestLooksSent,
   roomsByPeer,
+  sameEntries,
   sendAddLinkRequest,
   sortPeople,
   standingOf,
@@ -74,6 +76,22 @@ describe('roomsByPeer / findPerson', () => {
     expect(findPerson('u3', null, lists({ outgoing: [pim] }))?.peer).toBe(pim);
     expect(findPerson('u3', rooms, null)).toBeNull();
     expect(findPerson('nobody', rooms, lists({ friends: [ploy] }))).toBeNull();
+  });
+});
+
+describe('presenceByUser / sameEntries (the friends list\'s dots)', () => {
+  it('the direct room\'s peer, under the live frames since the list; nobody else is invented', () => {
+    const rooms = [room('r1', { ...mint, online: true }), room('g', null, { kind: 'group' }), room('r2', ploy)];
+    expect(presenceByUser(rooms, {})).toEqual({ u1: true, u2: false });
+    expect(presenceByUser(rooms, { u1: false, u3: true })).toEqual({ u1: false, u2: false, u3: true });
+    expect(presenceByUser(null, {})).toEqual({});
+  });
+  it('compares entries, not objects', () => {
+    expect(sameEntries({ u1: true, u2: false }, { u2: false, u1: true })).toBe(true);
+    expect(sameEntries({ u1: true }, { u1: false })).toBe(false);
+    expect(sameEntries({ u1: true }, { u1: true, u2: false })).toBe(false);
+    expect(sameEntries({ u1: false }, { u2: false })).toBe(false);
+    expect(sameEntries({}, {})).toBe(true);
   });
 });
 

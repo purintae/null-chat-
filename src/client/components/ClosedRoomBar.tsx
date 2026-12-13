@@ -3,7 +3,7 @@ import type { Peer } from '@/shared/types';
 import { api } from '../api';
 import { apiErrorText } from '../copy';
 import { requestLooksSent } from '../lib/friends';
-import { useRooms } from '../rooms';
+import { useRoomActions } from '../rooms';
 import { Button } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
 import { toast } from '../ui/toast';
@@ -15,7 +15,7 @@ import { toast } from '../ui/toast';
  * tells me I was blocked; a request to someone who blocked me vanishes and still says "ส่งคำขอแล้ว".
  */
 export function ClosedRoomBar({ peer, peerName, blockedByMe }: { peer: Peer | null; peerName: string; blockedByMe: boolean }) {
-  const { refreshRooms } = useRooms();
+  const { refreshRooms } = useRoomActions();
   // A deleted account has no username: nobody to unblock or ask.
   const gone = !peer || peer.username === '';
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityProvider, useActivity } from './activity';
 import { api } from './api';
 import { FriendPicker } from './components/FriendPicker';
@@ -9,7 +9,7 @@ import { otherRoomToast } from './lib/otherRoomToast';
 import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
 import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
-import { RoomsProvider, useRooms } from './rooms';
+import { RoomsProvider, useRoomActions, useTotalUnread } from './rooms';
 import { Activity } from './screens/Activity';
 import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
@@ -59,7 +59,7 @@ const TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
  */
 function Shell() {
   const nav = useNav();
-  const { totalUnread } = useRooms();
+  const totalUnread = useTotalUnread();
   const { unseen } = useActivity();
   usePendingAdd();
   useLogoutFailedToast();
@@ -134,7 +134,12 @@ function Shell() {
   );
 }
 
-function TabRoot({ tab }: { tab: Tab }) {
+/**
+ * A tab root. Memoized: the shell re-renders with the chats tab's count and every navigation, and a
+ * root that is not on screen (or one that is) has nothing to draw again for those; each reads what it
+ * shows from its own contexts.
+ */
+const TabRoot = memo(function TabRoot({ tab }: { tab: Tab }) {
   switch (tab) {
     case 'chats':
       return <Chats />;
@@ -145,7 +150,7 @@ function TabRoot({ tab }: { tab: Tab }) {
     case 'more':
       return <More />;
   }
-}
+});
 
 const MORE_PAGE: Record<MorePage, () => ReactNode> = {
   profile: () => <Profile />,
@@ -237,10 +242,11 @@ function usePendingAdd() {
 function useOtherRoomToast() {
   const nav = useNav();
   const { me, subscribe } = useSession();
-  const { rooms } = useRooms();
-  const latest = useRef({ nav, rooms });
+  // The rooms list is read as each frame arrives: the shell does not re-render with the list.
+  const { currentRooms } = useRoomActions();
+  const latest = useRef({ nav });
   useEffect(() => {
-    latest.current = { nav, rooms };
+    latest.current = { nav };
   });
 
   const meId = me.id;
@@ -248,8 +254,8 @@ function useOtherRoomToast() {
     () =>
       subscribe((m) => {
         if (m.t !== 'events') return;
-        const { nav, rooms } = latest.current;
-        const room = rooms?.find((r) => r.id === m.roomId);
+        const { nav } = latest.current;
+        const room = currentRooms()?.find((r) => r.id === m.roomId);
         const message = otherRoomToast({
           events: m.events,
           roomId: m.roomId,
@@ -268,7 +274,7 @@ function useOtherRoomToast() {
           action: { label: 'เปิด', onAction: () => latest.current.nav.push({ name: 'room', roomId }) },
         });
       }),
-    [subscribe, meId],
+    [subscribe, meId, currentRooms],
   );
 }
 

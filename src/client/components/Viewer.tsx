@@ -21,7 +21,7 @@ import {
   type Transform,
 } from '../lib/zoom';
 import { useNav } from '../nav/NavProvider';
-import { useRooms } from '../rooms';
+import { useRoomsData, useRoomsList } from '../rooms';
 import { useSession } from '../session';
 
 /** The focus ring on the viewer's always-dark ground (the app's ink ring would vanish on it). */
@@ -270,7 +270,8 @@ function VideoStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
 export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId: string }) {
   const nav = useNav();
   const { me } = useSession();
-  const { states, rooms } = useRooms();
+  const { states } = useRoomsData();
+  const { rooms } = useRoomsList();
   const closeButton = useRef<HTMLButtonElement>(null);
   const [curId, setCurId] = useState(attachmentId);
   const lastIndex = useRef(0);

@@ -1,8 +1,8 @@
 import { Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { filterPeople, friendRowLabel, roomsByPeer, sortPeople } from '../lib/friends';
+import { filterPeople, friendRowLabel, sortPeople } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
-import { useRooms } from '../rooms';
+import { usePeerOnline } from '../rooms';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
@@ -20,15 +20,13 @@ import { NavBar } from '../ui/TopBar';
  */
 export function FriendPicker() {
   const nav = useNav();
-  const { rooms, isOnline } = useRooms();
+  const peerOnline = usePeerOnline();
   const { lists, failed, reload } = useFriendLists();
   const [query, setQuery] = useState('');
 
   const friends = lists?.friends ?? null;
   const sorted = useMemo(() => sortPeople(friends ?? []), [friends]);
   const shown = filterPeople(sorted, query);
-  // Presence from the rooms list, as on the friends tab (one source for every dot).
-  const byPeer = useMemo(() => roomsByPeer(rooms), [rooms]);
 
   let body;
   if (friends === null) {
@@ -52,7 +50,8 @@ export function FriendPicker() {
         <h2 className="px-[16px] pt-[12px] pb-[4px] text-caption font-bold text-sub">เพื่อน {friends.length} คน</h2>
         <ul>
           {shown.map((p) => {
-            const online = isOnline(byPeer.get(p.userId)?.peer ?? p);
+            // Presence from the rooms list, as on the friends tab (one source for every dot).
+            const online = peerOnline(p);
             return (
               <li key={p.userId}>
                 <ListRow

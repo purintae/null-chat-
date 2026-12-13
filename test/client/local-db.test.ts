@@ -18,7 +18,7 @@ import { wipeAccount, wipeOtherAccounts } from '@/client/local/db';
 import { DraftStore, loadDrafts } from '@/client/local/drafts';
 import { createSnapshotSaver, loadMe, loadRoomList, loadRoomSnapshots, saveMe, saveRoomList, saveRoomSnapshot } from '@/client/local/persist';
 import { getThumb, putThumb } from '@/client/local/thumbs';
-import { RoomsProvider, useRooms, type Rooms } from '@/client/rooms';
+import { RoomsProvider, useRoomActions, useRoomsData, useRoomsList, type RoomActions, type RoomsData, type RoomsList } from '@/client/rooms';
 import { SessionProvider, useSession, type Session } from '@/client/session';
 import { addPending, emptyRoom, loadInitial, markAcked, markFailed, type RoomState } from '@/client/store';
 
@@ -121,11 +121,11 @@ const ticks = async (n = 20) => {
 
 let host: HTMLDivElement;
 let root: Root;
-let rooms: Rooms;
+let rooms: RoomActions & RoomsList & RoomsData;
 let session: Session;
 const onSignedOut = vi.fn();
 function Probe() {
-  rooms = useRooms();
+  rooms = { ...useRoomActions(), ...useRoomsList(), ...useRoomsData() };
   session = useSession();
   return null;
 }

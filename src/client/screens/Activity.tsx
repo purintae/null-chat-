@@ -1,5 +1,5 @@
 import { Ban, Bell, ChevronRight, Ellipsis, Laptop, RefreshCw, ShieldCheck, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
@@ -11,7 +11,7 @@ import { countdown } from '../lib/format';
 import { isLiveLogin, personName, rowModel, splitSections, type DeviceKind, type RowModel, type RowOpen } from '../lib/activity';
 import { roomsByPeer } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
-import { useRooms, type Rooms } from '../rooms';
+import { useRoomActions } from '../rooms';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
@@ -87,8 +87,6 @@ export function Activity() {
     return () => watch.disconnect();
   }, [hasMore, more, showing, loadMore, count]);
 
-  // The rooms list, read when a row is pressed: the list does not re-render with every message.
-  const rooms = useRef<RoomsNow | null>(null);
   const freshId = useId();
   const earlierId = useId();
   const seenLine = openSeenAt ?? seenAt;
@@ -114,7 +112,7 @@ export function Activity() {
               const model = rowModel(item, now);
               return model && (
                 <li key={item.id}>
-                  <ActivityRow item={item} model={model} unseen={item.createdAt > seenLine} rooms={rooms} />
+                  <ActivityRow item={item} model={model} unseen={item.createdAt > seenLine} />
                 </li>
               );
             })}
@@ -145,28 +143,12 @@ export function Activity() {
 
   return (
     <Screen tabBar bar={<LargeTitleBar title="การแจ้งเตือน" />}>
-      <RoomsInto target={rooms} />
       {body}
     </Screen>
   );
 }
 
 const DEVICE_ICON: Record<DeviceKind, LucideIcon> = { phone: Smartphone, tablet: Tablet, computer: Laptop };
-
-type RoomsNow = Pick<Rooms, 'rooms' | 'refreshRooms'>;
-
-/**
- * Keeps `target` on the latest rooms list. The rooms context changes with every message in any room;
- * only this empty component re-renders then, not the activity list (which stays mounted, hidden,
- * once the tab has been opened).
- */
-function RoomsInto({ target }: { target: RefObject<RoomsNow | null> }) {
-  const { rooms, refreshRooms } = useRooms();
-  useLayoutEffect(() => {
-    target.current = { rooms, refreshRooms };
-  });
-  return null;
-}
 
 /**
  * One item (spec 9.1): the person's avatar, or the device's (or a sign-in's shield) bare line icon,
@@ -176,12 +158,12 @@ function RoomsInto({ target }: { target: RefObject<RoomsNow | null> }) {
  * Once answered, its buttons give way to the outcome in the line under the sentence, and focus
  * (if it was on the buttons) goes to that line.
  */
-function ActivityRow({ item, model, unseen, rooms }: { item: ActivityItem; model: RowModel; unseen: boolean; rooms: RefObject<RoomsNow | null> }) {
+function ActivityRow({ item, model, unseen }: { item: ActivityItem; model: RowModel; unseen: boolean }) {
   const titleId = useId();
   const row = useRef<HTMLDivElement>(null);
   const detail = useRef<HTMLSpanElement>(null);
   const focusOutcome = useRef(false);
-  const openRow = useOpenRow(rooms);
+  const openRow = useOpenRow();
 
   // Focus follows the answer to its outcome, if it was on the row (or lost with the buttons). An
   // answer given in the block's confirm is focused once that dialog has closed (it hands focus
@@ -261,7 +243,7 @@ function ActivityRow({ item, model, unseen, rooms }: { item: ActivityItem; model
       {leading}
       <div className="flex min-w-0 flex-1 flex-col">
         {text}
-        {model.actions === 'friend' && <FriendActions item={item} describedBy={titleId} onAnswered={answered} rooms={rooms} />}
+        {model.actions === 'friend' && <FriendActions item={item} describedBy={titleId} onAnswered={answered} />}
         {model.actions === 'login' && <LoginActions item={item} describedBy={titleId} onAnswered={answered} />}
       </div>
       {dot && <span className="flex shrink-0 pt-[7px]">{dot}</span>}
@@ -284,20 +266,25 @@ function Glyph({ icon: Icon }: { icon: LucideIcon }) {
   );
 }
 
-/** Where a pressable row goes: an accepted request to the chat with them (their page if the list has no room yet), a sign-in to the devices page. */
-function useOpenRow(rooms: RefObject<RoomsNow | null>) {
+/**
+ * Where a pressable row goes: an accepted request to the chat with them (their page if the list has no
+ * room yet), a sign-in to the devices page. The rooms list is read at the press, so the activity list
+ * (mounted, hidden, once its tab has been opened) does not re-render with every message.
+ */
+function useOpenRow() {
   const nav = useNav();
+  const rooms = useRoomActions();
   return (open: RowOpen) => {
     if (open.to === 'devices') {
       nav.push({ name: 'more', page: 'devices' });
       return;
     }
-    const room = roomsByPeer(rooms.current?.rooms ?? null).get(open.userId);
+    const room = roomsByPeer(rooms.currentRooms()).get(open.userId);
     if (room) {
       nav.push({ name: 'room', roomId: room.id });
       return;
     }
-    void rooms.current?.refreshRooms();
+    void rooms.refreshRooms();
     nav.push({ name: 'friend', userId: open.userId });
   };
 }
@@ -316,8 +303,9 @@ function answerFailed(err: unknown, retry: () => void, refresh: () => Promise<vo
 type FriendStep = 'accept' | 'decline' | 'block';
 
 /** [รับ] [ปฏิเสธ] [… → บล็อก], each calling the friends endpoint it always did. */
-function FriendActions({ item, describedBy, onAnswered, rooms }: { item: ActivityItem; describedBy: string; onAnswered(): void; rooms: RefObject<RoomsNow | null> }) {
+function FriendActions({ item, describedBy, onAnswered }: { item: ActivityItem; describedBy: string; onAnswered(): void }) {
   const { settle, refresh } = useActivity();
+  const { currentRooms } = useRoomActions();
   const confirm = useConfirm();
   const [busy, setBusy] = useState<FriendStep | null>(null);
   // A second press before the first call returns sends nothing (state would only stop it a render later).
@@ -358,7 +346,7 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
     // focus has somewhere to go back to when it is dismissed.
     box.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true });
     // Not a friend yet, so this page is not where it is undone (spec 6.5's list is).
-    const hadRoom = roomsByPeer(rooms.current?.rooms ?? null).has(userId);
+    const hadRoom = roomsByPeer(currentRooms()).has(userId);
     const answer = await confirm({
       title: `บล็อก ${name}?`,
       body: (

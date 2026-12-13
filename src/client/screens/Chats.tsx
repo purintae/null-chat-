@@ -11,7 +11,7 @@ import { useDrafts } from '../local/drafts';
 import { enablePush } from '../push/push';
 import { ENABLE_FAILED, usePushState } from '../push/usePushState';
 import { useNav } from '../nav/NavProvider';
-import { useRooms } from '../rooms';
+import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import { useSession } from '../session';
 import { Avatar } from '../ui/Avatar';
 import { Button, FOCUS_RING } from '../ui/Button';
@@ -26,7 +26,9 @@ import { BarButton, LargeTitleBar } from '../ui/TopBar';
 export function Chats() {
   const nav = useNav();
   const { me } = useSession();
-  const { rooms, roomsError, refreshRooms, states, isOnline } = useRooms();
+  const { rooms, roomsError, isOnline } = useRoomsList();
+  const { states } = useRoomsData();
+  const { refreshRooms } = useRoomActions();
   const drafts = useDrafts();
   const [query, setQuery] = useState('');
 

@@ -6,7 +6,7 @@ import { apiErrorText, peerDisplayName, UNBLOCK_NOTE } from '../copy';
 import { copyText } from '../lib/clipboard';
 import { findPerson, firstName, friendActions, requestLooksSent, standingOf, type FriendAction, type Standing } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
-import { useRooms } from '../rooms';
+import { useRoomActions, useRoomsList } from '../rooms';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Button, FOCUS_RING } from '../ui/Button';
@@ -50,7 +50,8 @@ function explanation(standing: Standing, peer: Peer): string | null {
  */
 export function FriendPage({ userId }: { userId: string }) {
   const nav = useNav();
-  const { rooms, roomsError, refreshRooms, isOnline, setNotify } = useRooms();
+  const { rooms, roomsError, isOnline } = useRoomsList();
+  const { refreshRooms, setNotify } = useRoomActions();
   const { lists, failed, reload } = useFriendLists();
   const confirm = useConfirm();
   const busy = useRef(false);

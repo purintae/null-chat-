@@ -15,7 +15,7 @@ import { lastStatusId, peerCursors } from '../lib/messageStatus';
 import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
-import { useRooms } from '../rooms';
+import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import type { LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
@@ -47,8 +47,9 @@ const LIST_SPACE: CSSProperties = {
 export function Room({ roomId }: { roomId: string }) {
   const nav = useNav();
   const { me } = useSession();
-  const { rooms, roomsError, refreshRooms, states, meta, openRoom, loadOlder, ensureMessage, send, sendFiles, outboxStatus, cancelSend, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures } =
-    useRooms();
+  const { rooms, roomsError, isOnline } = useRoomsList();
+  const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
+  const { refreshRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
   const bottomChrome = useBarChrome('bottom');
 

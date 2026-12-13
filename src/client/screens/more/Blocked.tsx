@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { apiErrorText, UNBLOCK_NOTE } from '../../copy';
 import { sortPeople } from '../../lib/friends';
 import { useNav } from '../../nav/NavProvider';
-import { useRooms } from '../../rooms';
+import { useRoomActions } from '../../rooms';
 import { useFriendLists } from '../../useFriendLists';
 import { Avatar } from '../../ui/Avatar';
 import { Button } from '../../ui/Button';
@@ -25,7 +25,7 @@ import { NavBar } from '../../ui/TopBar';
  */
 export function Blocked() {
   const nav = useNav();
-  const { refreshRooms } = useRooms();
+  const { refreshRooms } = useRoomActions();
   const { lists, failed, reload } = useFriendLists();
   const list = useRef<HTMLUListElement>(null);
   const refocus = useRemovalFocus(list);

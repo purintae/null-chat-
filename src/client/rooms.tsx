@@ -8,6 +8,7 @@ import { toLocalAttachments } from './files/local';
 import { Outbox, type OutboxStatus, type Refusal } from './files/outbox';
 import type { PreparedFile } from './files/resize';
 import { uploadOne } from './files/upload';
+import { presenceByUser, sameEntries } from './lib/friends';
 import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { badgeCount, totalUnread as sumUnread, withNotify } from './lib/roomPreview';
@@ -45,14 +46,14 @@ export interface RoomMeta {
   hasMore: boolean;
 }
 
-export interface Rooms {
-  rooms: RoomSummary[] | null;
-  roomsError: boolean;
+/**
+ * What acts on the rooms. The same functions for the whole session: a screen that only acts (or reads
+ * the list when a press happens, `currentRooms`) never re-renders with the rooms.
+ */
+export interface RoomActions {
   refreshRooms(): Promise<void>;
-  /** Bumps on every `friends.changed` frame (and after a reconnect). */
-  friendsVersion: number;
-  states: Record<string, RoomState>;
-  meta: Record<string, RoomMeta>;
+  /** The rooms list as it is now, for a handler to read when it runs (it re-renders nothing). */
+  currentRooms(): RoomSummary[] | null;
   openRoom(roomId: string): Promise<void>;
   /** Older page; resolves true when there may be more. */
   loadOlder(roomId: string): Promise<boolean>;
@@ -64,35 +65,64 @@ export interface Rooms {
    * than 10 files become several messages. Returns the files that were not attached (too big / empty).
    */
   sendFiles(roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] };
-  /** Where each message with files is (by message id); gone once the server acked it. */
-  outboxStatus: Record<string, OutboxStatus>;
   /** Stop a message with files that is not confirmed yet and drop it. */
   cancelSend(roomId: string, id: string): void;
   retry(roomId: string, id: string): void;
   edit(roomId: string, id: string, text: string): boolean;
   unsend(roomId: string, id: string): boolean;
   typing(roomId: string): void;
-  /** Peers currently typing in the room. */
-  typingUsers(roomId: string): string[];
   /** The room on screen (or null); drives presence and read receipts. */
   setViewing(roomId: string | null): void;
   markRead(roomId: string, seq: number): void;
-  isOnline(peer: Peer): boolean;
-  /** Per room, how many edits/unsends got a nack or no ack in time; grows by one per failure. */
-  changeFailures: Record<string, number>;
   /** My notifications for a room: shown at once, put back with a toast if the server says no. */
   setNotify(roomId: string, notify: RoomSummary['notify']): Promise<void>;
-  /** Unread messages across all rooms (the chats tab's count). */
-  totalUnread: number;
 }
 
-const RoomsContext = createContext<Rooms | null>(null);
-
-export function useRooms(): Rooms {
-  const r = useContext(RoomsContext);
-  if (!r) throw new Error('useRooms must be used inside <RoomsProvider>');
-  return r;
+/** The rooms list and who is online: new when the list is fetched again or an `online` frame arrives. */
+export interface RoomsList {
+  rooms: RoomSummary[] | null;
+  roomsError: boolean;
+  isOnline(peer: Peer): boolean;
 }
+
+/** The loaded rooms and what moves with their messages (any message in any loaded room changes it). */
+export interface RoomsData {
+  states: Record<string, RoomState>;
+  meta: Record<string, RoomMeta>;
+  /** Where each message with files is (by message id); gone once the server acked it. */
+  outboxStatus: Record<string, OutboxStatus>;
+  /** Peers currently typing in the room. */
+  typingUsers(roomId: string): string[];
+  /** Per room, how many edits/unsends got a nack or no ack in time; grows by one per failure. */
+  changeFailures: Record<string, number>;
+}
+
+/**
+ * The rooms in separate contexts, so each screen re-renders only with what it shows (a new message in
+ * one room re-renders the chats list and the room, not the friends, activity or more tabs).
+ */
+const ActionsContext = createContext<RoomActions | null>(null);
+const ListContext = createContext<RoomsList | null>(null);
+const DataContext = createContext<RoomsData | null>(null);
+/** Unread messages across all rooms (the chats tab's count): a number, so only a new count re-renders. */
+const UnreadContext = createContext<number | null>(null);
+/** Bumps on every `friends.changed` frame (and after a reconnect). */
+const FriendsVersionContext = createContext<number | null>(null);
+/** A friend list row's dot (lib/friends presenceByUser): changes only when someone's presence does. */
+const PresenceContext = createContext<((peer: Peer) => boolean) | null>(null);
+
+function need<T>(value: T | null, hook: string): T {
+  if (value === null) throw new Error(`${hook} must be used inside <RoomsProvider>`);
+  return value;
+}
+
+export const useRoomActions = (): RoomActions => need(useContext(ActionsContext), 'useRoomActions');
+export const useRoomsList = (): RoomsList => need(useContext(ListContext), 'useRoomsList');
+export const useRoomsData = (): RoomsData => need(useContext(DataContext), 'useRoomsData');
+export const useTotalUnread = (): number => need(useContext(UnreadContext), 'useTotalUnread');
+export const useFriendsVersion = (): number => need(useContext(FriendsVersionContext), 'useFriendsVersion');
+/** Whether a friend shows online: their direct room's presence, else the friend list's own `online`. */
+export const usePeerOnline = (): ((peer: Peer) => boolean) => need(useContext(PresenceContext), 'usePeerOnline');
 
 function highestSeq(state: RoomState): number {
   let max = 0;
@@ -140,6 +170,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const local = useLocal();
   const localRef = useRef(local);
   localRef.current = local;
+  // Read when an edit or unsend is asked for, so those functions stay the same as the socket comes and goes.
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const [hydrated] = useState(() => local?.hydrated ?? { states: {}, rooms: null });
 
   const [rooms, setRooms] = useState<RoomSummary[] | null>(hydrated.rooms);
@@ -478,22 +511,22 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const edit = useCallback(
     (roomId: string, id: string, text: string): boolean => {
       const t = text.trim();
-      if (!t || t.length > MESSAGE_MAX || status !== 'open') return false;
+      if (!t || t.length > MESSAGE_MAX || statusRef.current !== 'open') return false;
       awaitChange(roomId, id);
       socket.send({ t: 'edit', roomId, id, text: t });
       return true;
     },
-    [awaitChange, socket, status],
+    [awaitChange, socket],
   );
 
   const unsend = useCallback(
     (roomId: string, id: string): boolean => {
-      if (status !== 'open') return false;
+      if (statusRef.current !== 'open') return false;
       awaitChange(roomId, id);
       socket.send({ t: 'unsend', roomId, id });
       return true;
     },
-    [awaitChange, socket, status],
+    [awaitChange, socket],
   );
 
   const typing = useCallback(
@@ -683,35 +716,39 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (badge !== null) setBadge(badge);
   }, [badge]);
+  // A list fetched again (after any message in a room that is not loaded) keeps the same presence object
+  // when nobody's presence changed, so the friends tab does not re-render for it.
+  const presence = useSameEntries(useMemo(() => presenceByUser(rooms, online), [rooms, online]));
+  const peerOnline = useCallback((peer: Peer) => presence[peer.userId] ?? peer.online, [presence]);
+  const currentRooms = useCallback(() => roomsRef.current, []);
 
-  const value = useMemo<Rooms>(
-    () => ({
-      rooms,
-      roomsError,
-      refreshRooms,
-      friendsVersion,
-      states,
-      meta,
-      openRoom,
-      loadOlder,
-      ensureMessage,
-      send,
-      sendFiles,
-      outboxStatus,
-      cancelSend,
-      retry,
-      edit,
-      unsend,
-      typing,
-      typingUsers,
-      setViewing,
-      markRead,
-      isOnline,
-      changeFailures,
-      setNotify,
-      totalUnread,
-    }),
-    [rooms, roomsError, refreshRooms, friendsVersion, states, meta, openRoom, loadOlder, ensureMessage, send, sendFiles, outboxStatus, cancelSend, retry, edit, unsend, typing, typingUsers, setViewing, markRead, isOnline, changeFailures, setNotify, totalUnread],
+  const actions = useMemo<RoomActions>(
+    () => ({ refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify }),
+    [refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify],
   );
-  return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;
+  const list = useMemo<RoomsList>(() => ({ rooms, roomsError, isOnline }), [rooms, roomsError, isOnline]);
+  const data = useMemo<RoomsData>(
+    () => ({ states, meta, outboxStatus, typingUsers, changeFailures }),
+    [states, meta, outboxStatus, typingUsers, changeFailures],
+  );
+  return (
+    <ActionsContext.Provider value={actions}>
+      <ListContext.Provider value={list}>
+        <DataContext.Provider value={data}>
+          <UnreadContext.Provider value={totalUnread}>
+            <FriendsVersionContext.Provider value={friendsVersion}>
+              <PresenceContext.Provider value={peerOnline}>{children}</PresenceContext.Provider>
+            </FriendsVersionContext.Provider>
+          </UnreadContext.Provider>
+        </DataContext.Provider>
+      </ListContext.Provider>
+    </ActionsContext.Provider>
+  );
+}
+
+/** `next`, or the object it equals entry for entry (from an earlier render), so a context made from it changes only with its entries. */
+function useSameEntries<T>(next: Record<string, T>): Record<string, T> {
+  const kept = useRef(next);
+  if (kept.current !== next && !sameEntries(kept.current, next)) kept.current = next;
+  return kept.current;
 }

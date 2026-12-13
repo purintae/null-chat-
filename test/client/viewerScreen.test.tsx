@@ -9,7 +9,8 @@ let roomState: { order: string[]; messages: Map<string, LocalMessage> };
 vi.mock('@/client/nav/NavProvider', () => ({ useNav: () => ({ back }) }));
 vi.mock('@/client/session', () => ({ useSession: () => ({ me: { id: 'me' } }) }));
 vi.mock('@/client/rooms', () => ({
-  useRooms: () => ({ states: { r: roomState }, rooms: [{ id: 'r', peer: { username: 'mint-abc123', profileName: 'Mint' } }] }),
+  useRoomsData: () => ({ states: { r: roomState } }),
+  useRoomsList: () => ({ rooms: [{ id: 'r', peer: { username: 'mint-abc123', profileName: 'Mint' } }] }),
 }));
 
 const { Viewer } = await import('@/client/components/Viewer');

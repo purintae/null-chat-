@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type FriendLists } from './api';
-import { useRooms } from './rooms';
+import { useFriendsVersion } from './rooms';
 
 /**
  * My friend lists (`GET /friends`), loaded on mount and again on every `friends.changed` frame and
@@ -9,7 +9,7 @@ import { useRooms } from './rooms';
  * once the new lists are in.
  */
 export function useFriendLists(): { lists: FriendLists | null; failed: boolean; reload(): Promise<void> } {
-  const { friendsVersion } = useRooms();
+  const friendsVersion = useFriendsVersion();
   const [lists, setLists] = useState<FriendLists | null>(null);
   const [failed, setFailed] = useState(false);
   // Only the newest load may land: an older one that answers late would put back old lists.

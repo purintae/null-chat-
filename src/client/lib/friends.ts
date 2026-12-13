@@ -26,6 +26,23 @@ export function roomsByPeer(rooms: readonly RoomSummary[] | null): Map<string, R
 }
 
 /**
+ * Who is online, by user id, as a friends list shows it (one source for every dot): the peer of
+ * their direct room (the rooms list is refreshed with presence), under the live `online` frames that
+ * came since that list. Someone in neither falls back to what the friend list says.
+ */
+export function presenceByUser(rooms: readonly RoomSummary[] | null, live: Readonly<Record<string, boolean>>): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  for (const [userId, room] of roomsByPeer(rooms)) out[userId] = room.peer!.online;
+  return { ...out, ...live };
+}
+
+/** The same entries (keys and values) in both. */
+export function sameEntries<T>(a: Readonly<Record<string, T>>, b: Readonly<Record<string, T>>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.hasOwn(b, k) && Object.is(a[k], b[k]));
+}
+
+/**
  * The person a friend page (`/u/:userId`) shows, from what this device already has: the direct
  * room first (the rooms list is refreshed with presence, and is how a closed room's peer is known),
  * then the friend lists. Never asks the server about a user id, so the page can't probe accounts.
