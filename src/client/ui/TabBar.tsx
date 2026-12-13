@@ -14,6 +14,9 @@ const TABS: readonly { tab: Tab; label: string; Icon: LucideIcon }[] = [
   { tab: 'more', label: 'เพิ่มเติม', Icon: Ellipsis },
 ];
 
+/** Each tab's name, which is also its root's large title. */
+export const TAB_LABEL = Object.fromEntries(TABS.map((t) => [t.tab, t.label])) as Record<Tab, string>;
+
 /**
  * The selected tab is told apart by more than the lens's colour (spec 13, WCAG 1.4.11): its icon is
  * heavier and `ink`, the others `sub` at lucide's usual weight (each at least 3:1 on the lens, the bar

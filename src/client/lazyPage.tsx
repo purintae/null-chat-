@@ -17,8 +17,11 @@ export function lazyPage<P extends object>(load: () => Promise<ComponentType<P>>
     return loading;
   };
   const Lazy = lazy(() => fetchCode().then((component) => ({ default: component })));
-  // A page that mounted through the lazy wrapper is not mounted again once `loaded` is set: React
-  // reconciles a resolved lazy type with the component it resolved to.
+  // The lazy wrapper is only ever rendered while the code is pending (`loaded` is set before the wrapper's
+  // own promise resolves), so it suspends and never commits: React's retry renders Page again, which then
+  // mounts the component itself, and later renders keep that type. Nothing relies on React reconciling a
+  // committed lazy fiber with the component it resolved to (its rule goes the other way: a new lazy element
+  // against an old fiber of the resolved type).
   function Page(props: P) {
     return createElement(loaded ?? (Lazy as ComponentType<P>), props);
   }

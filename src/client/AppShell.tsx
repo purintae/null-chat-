@@ -17,9 +17,9 @@ import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
 import { LoadError, LoadFailed, Loading } from './ui/LoadError';
 import { Screen } from './ui/Screen';
-import { TabBar } from './ui/TabBar';
+import { TAB_LABEL, TabBar } from './ui/TabBar';
 import { AppToaster, failedToast, toast } from './ui/toast';
-import { NavBar } from './ui/TopBar';
+import { LargeTitleBar, NavBar } from './ui/TopBar';
 import { Install } from './wayIn';
 
 /** The viewer is its own chunk: it is only needed once a picture or video is opened. */
@@ -97,10 +97,13 @@ function Shell() {
           className="absolute inset-0"
         >
           {opened.has(t) && (
-            // A root in its own chunk (the activity tab) is the page's background until its code is in.
-            <Suspense fallback={<div className="h-full bg-bg" />}>
-              <TabRoot tab={t} />
-            </Suspense>
+            // A root in its own chunk (the activity tab) is the page's background until its code is in,
+            // and "โหลดไม่สำเร็จ" under its title if it cannot load; the tab bar and the other roots stay.
+            <LoadFailed failed={<TabRootFailed tab={t} />}>
+              <Suspense fallback={<div className="h-full bg-bg" />}>
+                <TabRoot tab={t} />
+              </Suspense>
+            </LoadFailed>
           )}
         </div>
       ))}
@@ -150,6 +153,15 @@ function PageFrame({ inert, children }: { inert: boolean; children: ReactNode })
     <div ref={ref} inert={inert} className={PAGE}>
       {children}
     </div>
+  );
+}
+
+/** In place of a tab root whose code could not load: its large title, and "โหลดไม่สำเร็จ" with ลองใหม่ (a reload). */
+function TabRootFailed({ tab }: { tab: Tab }) {
+  return (
+    <Screen tabBar bar={<LargeTitleBar title={TAB_LABEL[tab]} />}>
+      <LoadError title="โหลดไม่สำเร็จ" onRetry={() => location.reload()} />
+    </Screen>
   );
 }
 

@@ -41,7 +41,24 @@ const apiMock = vi.hoisted(() => ({
   rooms: vi.fn<() => Promise<RoomSummary[]>>(),
   history: vi.fn<() => Promise<Message[]>>(async () => []),
   friends: vi.fn<() => Promise<FriendLists>>(),
-  activity: vi.fn<() => Promise<ActivityPage>>(async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false })),
+  // One open friend request: its row (รับ / ปฏิเสธ / …) reads the rooms' actions, so they are in the measure too.
+  activity: vi.fn<() => Promise<ActivityPage>>(async () => ({
+    items: [
+      {
+        id: 'a1',
+        kind: 'friend.request',
+        createdAt: 500,
+        actor: { userId: 'u4', username: 'ploy-aaaaaa', profileName: 'Ploy', avatarId: null, isFriend: false },
+        refId: 'u4',
+        data: {},
+        resolution: null,
+        resolvedAt: null,
+      },
+    ],
+    seenAt: 1_000,
+    unseen: 0,
+    hasMore: false,
+  })),
   activitySeen: vi.fn(async () => null),
   sessions: vi.fn<() => Promise<SessionInfo[]>>(async () => []),
 }));
@@ -126,8 +143,8 @@ beforeEach(async () => {
   for (const tab of ['friends', 'activity', 'more'] as const) {
     await act(async () => nav.switchTab(tab));
   }
-  // The activity root is in its own chunk.
-  await vi.waitFor(() => expect(fake.renders.activity).toBeGreaterThan(0));
+  // The activity root is in its own chunk; its friend request shows with its buttons.
+  await vi.waitFor(() => expect(host.querySelector('button[aria-label="ตัวเลือกเพิ่มเติม Ploy"]')).not.toBeNull());
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000);
   });

@@ -123,8 +123,10 @@ function measureStart() {
     failures.push('dist/client/.vite/manifest.json is missing (build.manifest for the client build, vite.config.ts)');
     return null;
   }
-  const ignores = readFileSync(new URL('../dist/client/.assetsignore', import.meta.url), 'utf8').split(/\r?\n/).map((l) => l.trim());
-  if (!ignores.includes('/.vite/') && !ignores.includes('.vite')) failures.push('dist/client/.assetsignore does not keep /.vite/ (the build manifest) out of the deployed assets');
+  const ignoreUrl = new URL('../dist/client/.assetsignore', import.meta.url);
+  const ignores = existsSync(ignoreUrl) ? readFileSync(ignoreUrl, 'utf8').split(/\r?\n/).map((l) => l.trim()) : null;
+  if (ignores === null) failures.push('dist/client/.assetsignore is missing: wrangler would upload /.vite/ (the build manifest) as an asset');
+  else if (!ignores.includes('/.vite/') && !ignores.includes('.vite')) failures.push('dist/client/.assetsignore does not keep /.vite/ (the build manifest) out of the deployed assets');
 
   const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'));
   const entry = manifest['index.html'];

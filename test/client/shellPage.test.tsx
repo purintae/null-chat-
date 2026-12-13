@@ -60,6 +60,8 @@ function mockChunk() {
 /** Page modules whose fetch the tests watch. */
 const WATCHED = { room: '@/client/screens/Room', devices: '@/client/screens/more/Devices', activity: '@/client/screens/Activity' };
 const requested = new Set<string>();
+/** Watched page modules whose import fails (as a chunk that cannot load). */
+const failing = new Set<string>();
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 beforeAll(() => {
@@ -85,9 +87,11 @@ beforeEach(async () => {
   vi.resetModules();
   mockChunk();
   requested.clear();
+  failing.clear();
   for (const [name, path] of Object.entries(WATCHED)) {
     vi.doMock(path, async (importOriginal) => {
       requested.add(name);
+      if (failing.has(name)) throw new TypeError('Failed to fetch dynamically imported module');
       return importOriginal();
     });
   }
@@ -178,6 +182,27 @@ it('a page whose code cannot load: "โหลดไม่สำเร็จ" wit
     // The more tab's root is still there under the page.
     expect(host.querySelector('[role="tablist"]')).toBeNull();
     expect([...host.querySelectorAll('h1')].some((h) => h.textContent === 'เพิ่มเติม')).toBe(true);
+  } finally {
+    quiet.mockRestore();
+  }
+});
+
+it('a tab root whose code cannot load: "โหลดไม่สำเร็จ" with ลองใหม่ under its title, and the tab bar and the other roots stay', async () => {
+  failing.add('activity');
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await act(async () => nav.switchTab('activity'));
+    await vi.waitFor(() => expect(host.querySelector('h2')?.textContent).toBe('โหลดไม่สำเร็จ'));
+    const shown = () => [...host.querySelectorAll<HTMLElement>('.absolute.inset-0')].find((root) => !root.hidden && root.contains(host.querySelector('h2')));
+    expect(shown()?.querySelector('h1')?.textContent).toBe('การแจ้งเตือน');
+    expect([...shown()!.querySelectorAll('button')].some((b) => b.textContent === 'ลองใหม่')).toBe(true);
+    // The tab bar is still there and still works: back to the more tab's root, which stayed mounted.
+    const moreTab = host.querySelector<HTMLElement>('[role="tab"][aria-label="เพิ่มเติม"]');
+    expect(moreTab).not.toBeNull();
+    await act(async () => moreTab!.click());
+    expect(nav.tab).toBe('more');
+    const visibleTitles = [...host.querySelectorAll<HTMLElement>('h1')].filter((h) => !h.closest('[hidden]')).map((h) => h.textContent);
+    expect(visibleTitles).toEqual(['เพิ่มเติม']);
   } finally {
     quiet.mockRestore();
   }
