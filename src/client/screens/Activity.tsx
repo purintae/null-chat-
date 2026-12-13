@@ -17,6 +17,7 @@ import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
 import { EmptyState } from '../ui/EmptyState';
 import { ROW_PRESSABLE } from '../ui/ListRow';
+import { LoadError, Loading } from '../ui/LoadError';
 import { MENU_ROW, MENU_SURFACE } from '../ui/menu';
 import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
@@ -94,19 +95,7 @@ export function Activity() {
 
   let body: ReactNode;
   if (items === null) {
-    body = failed ? (
-      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
-        <h2 className="text-title font-bold text-ink">โหลดการแจ้งเตือนไม่สำเร็จ</h2>
-        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-[24px]">
-          <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={() => refresh()} />
-        </div>
-      </div>
-    ) : (
-      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
-        กำลังโหลด…
-      </p>
-    );
+    body = failed ? <LoadError title="โหลดการแจ้งเตือนไม่สำเร็จ" onRetry={refresh} /> : <Loading />;
   } else if (fresh.length === 0 && earlier.length === 0 && !hasMore) {
     body = (
       <div className="pt-[12dvh]">

@@ -8,6 +8,7 @@ import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { ListRow } from '../ui/ListRow';
+import { LoadError, Loading } from '../ui/LoadError';
 import { Screen } from '../ui/Screen';
 import { SearchField } from '../ui/SearchField';
 import { NavBar } from '../ui/TopBar';
@@ -31,19 +32,7 @@ export function FriendPicker() {
 
   let body;
   if (friends === null) {
-    body = failed ? (
-      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
-        <h2 className="text-title font-bold text-ink">โหลดรายชื่อเพื่อนไม่สำเร็จ</h2>
-        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-[24px]">
-          <Button kind="secondary" size="md" label="ลองใหม่" onClick={reload} />
-        </div>
-      </div>
-    ) : (
-      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
-        กำลังโหลด…
-      </p>
-    );
+    body = failed ? <LoadError title="โหลดรายชื่อเพื่อนไม่สำเร็จ" onRetry={reload} /> : <Loading />;
   } else if (friends.length === 0) {
     body = (
       <div className="pt-[12dvh]">

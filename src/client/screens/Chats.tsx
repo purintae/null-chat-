@@ -1,4 +1,4 @@
-import { Bell, BellOff, MessageCircle, Plus, RefreshCw, Share, X } from 'lucide-react';
+import { Bell, BellOff, MessageCircle, Plus, Share, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
@@ -16,6 +16,7 @@ import { useSession } from '../session';
 import { Avatar } from '../ui/Avatar';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
+import { LoadError, Loading } from '../ui/LoadError';
 import { Screen } from '../ui/Screen';
 import { SearchField } from '../ui/SearchField';
 import { toast } from '../ui/toast';
@@ -43,19 +44,7 @@ export function Chats() {
 
   let body;
   if (rooms === null) {
-    body = roomsError ? (
-      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
-        <h2 className="text-title font-bold text-ink">โหลดรายการแชทไม่สำเร็จ</h2>
-        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-[24px]">
-          <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={() => refreshRooms()} />
-        </div>
-      </div>
-    ) : (
-      <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
-        กำลังโหลด…
-      </p>
-    );
+    body = roomsError ? <LoadError title="โหลดรายการแชทไม่สำเร็จ" onRetry={refreshRooms} /> : <Loading />;
   } else if (rows.length === 0) {
     body = (
       <div className="pt-[12dvh]">

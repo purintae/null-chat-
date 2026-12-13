@@ -1,4 +1,4 @@
-import { Laptop, RefreshCw, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
+import { Laptop, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type SessionInfo } from '../../api';
 import { apiErrorText } from '../../copy';
@@ -10,6 +10,7 @@ import { Button } from '../../ui/Button';
 import { useConfirm } from '../../ui/confirm';
 import { ListGroup } from '../../ui/ListGroup';
 import { ListRow } from '../../ui/ListRow';
+import { LoadError, Loading } from '../../ui/LoadError';
 import { Phrases } from '../../ui/Phrases';
 import { useRemovalFocus } from '../../ui/removalFocus';
 import { Screen } from '../../ui/Screen';
@@ -81,19 +82,7 @@ export function Devices() {
   if (sessions === null) {
     return (
       <Screen bar={bar}>
-        {failed ? (
-          <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
-            <h2 className="text-title font-bold text-ink">โหลดรายการอุปกรณ์ไม่สำเร็จ</h2>
-            <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-            <div className="mt-[24px]">
-              <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={load} />
-            </div>
-          </div>
-        ) : (
-          <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
-            กำลังโหลด…
-          </p>
-        )}
+        {failed ? <LoadError title="โหลดรายการอุปกรณ์ไม่สำเร็จ" onRetry={load} /> : <Loading />}
       </Screen>
     );
   }

@@ -1,8 +1,7 @@
-import { RefreshCw } from 'lucide-react';
 import { Component, lazy, Suspense, type ReactNode } from 'react';
 import { useNav } from '../../nav/NavProvider';
 import { useSession } from '../../session';
-import { Button } from '../../ui/Button';
+import { LoadError, Loading } from '../../ui/LoadError';
 import { Phrases } from '../../ui/Phrases';
 import { Screen } from '../../ui/Screen';
 import { NavBar } from '../../ui/TopBar';
@@ -27,11 +26,7 @@ export function Admin() {
       {me.isAdmin ? (
         <LoadFailed onRetry={() => location.reload()}>
           <Suspense
-            fallback={
-              <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
-                กำลังโหลด…
-              </p>
-            }
+            fallback={<Loading />}
           >
             <Panel />
           </Suspense>
@@ -53,14 +48,6 @@ class LoadFailed extends Component<{ onRetry(): void; children: ReactNode }, { f
   }
   render() {
     if (!this.state.failed) return this.props.children;
-    return (
-      <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
-        <h2 className="text-title font-bold text-ink">โหลดไม่สำเร็จ</h2>
-        <p className="mt-[4px] text-secondary text-sub">ตรวจอินเทอร์เน็ตแล้วลองอีกครั้ง</p>
-        <div className="mt-[24px]">
-          <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={this.props.onRetry} />
-        </div>
-      </div>
-    );
+    return <LoadError title="โหลดไม่สำเร็จ" onRetry={this.props.onRetry} />;
   }
 }

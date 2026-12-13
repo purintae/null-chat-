@@ -12,6 +12,7 @@ import { Avatar } from '../ui/Avatar';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
 import { ListRow } from '../ui/ListRow';
+import { Loading } from '../ui/LoadError';
 import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
 import { SwitchRow } from '../ui/Switch';
@@ -75,11 +76,7 @@ export function FriendPage({ userId }: { userId: string }) {
     const loading = (rooms === null && !roomsError) || (lists === null && !failed);
     let body;
     if (loading) {
-      body = (
-        <p role="status" className="px-[16px] py-[48px] text-center text-secondary text-sub">
-          กำลังโหลด…
-        </p>
-      );
+      body = <Loading />;
     } else if ((rooms === null && roomsError) || (lists === null && failed)) {
       body = (
         <div className="flex flex-col items-center px-[32px] py-[48px] text-center">
