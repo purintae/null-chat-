@@ -175,7 +175,7 @@
   | `PREVIEW_TIMEOUT_MS` | `5_000` |
   | `PREVIEW_MAX_REDIRECTS` | `3` |
   | `PREVIEW_IMAGE_MAX_BYTES` | `1_000_000` |
-  | `PREVIEW_MAX_HTML_BYTES` | จาก Task 1 (ค่าเริ่มต้น `524_288`) |
+  | `PREVIEW_MAX_HTML_BYTES` | จาก Task 1 (`131_072` ตาม R67) |
   | `AVATAR_EDGE` | `512` |
   | `SESSION_IDLE_REVOKE_MS` | `400 วัน` |
   | `OTHER_DEVICE_RECENT_MS` | `14 วัน` |
@@ -1068,7 +1068,7 @@ it('a preview that finishes after unsend is dropped (no event, no R2 object)', a
 - Produces:
   - `squareCrop(file: File, edge = AVATAR_EDGE): Promise<Blob | null>` ตัดกลางอัตโนมัติ หรือตามวิธีที่ Figma P11 เลือก
   - `PUT /api/me/avatar` รับ body เป็นรูป (≤ `THUMB_MAX_BYTES`, ต้อง `sniffMime` เป็นรูป) → 200 `{ avatarId }` แล้วลบรูปเดิม
-  - **สิทธิ์ดูรูป:** ทุกคนที่ login แล้ว เพราะ id เป็น uuid v7 ที่เดาไม่ได้และเห็นได้เฉพาะคนที่มีความสัมพันธ์กัน
+  - **สิทธิ์ดูรูป:** ทุกคนที่ login แล้ว เพราะ id เป็น uuid v4 ที่เดาไม่ได้ (R74) และเห็นได้เฉพาะคนที่มีความสัมพันธ์กัน
 
 - [ ] **Step 1: เขียน test ที่ fail**
   - เปลี่ยนรูปแล้ว R2 มีรูปเดียว
@@ -1118,7 +1118,7 @@ it('draft survives a reload, shows on the room row, and is removed on send or wh
 ### Task 24: Service worker เก็บหน้าแอปไว้เปิดตอนออฟไลน์
 
 **Files:**
-- Modify: `src/sw/sw.ts`, `src/sw/handlers.ts`, `vite.config.ts` (ฝังรายชื่อไฟล์ใน `/assets` และ version ลงใน `sw.js` ตอน build), `test/client/sw-handlers.test.ts`
+- Modify: `src/sw/sw.ts`, `src/sw/handlers.ts`, `vite.sw.config.ts` (ฝังรายชื่อไฟล์ใน `/assets` และ version ลงใน `sw.js` ตอน build ของ SW หลัง build แอป ตาม R82), `test/client/sw-handlers.test.ts`
 
 **Interfaces:**
 - Produces: `routeFor(url: URL, mode: RequestMode): 'network-first-shell' | 'cache-first' | 'network-only'`
@@ -1140,7 +1140,7 @@ it('draft survives a reload, shows on the room row, and is removed on send or wh
 ### Task 25: ขนาด JS, re-render และของเล็กที่ยกมา
 
 **Files:**
-- Modify: `vite.config.ts` (`manualChunks` vendor = react, react-dom, `@ui-sdk/*`), `src/client/App.tsx` (lazy หน้าตอนยังไม่ login คือ Start, Created, HaveAccount, Waiting, Install และ AddLanding), `src/client/AppShell.tsx` + `src/client/rooms.tsx` (แยก context ข้อมูลกับ actions และ memo ราก tab), `src/client/lib/staleChunk.ts` (เช็ก origin), `scripts/check-dist.mjs` (งบ JS), `src/client/ui/` (`LoadError`, `MENU_SURFACE` ที่ใช้ร่วมกัน), `test/client/renders.test.ts`, `test/client/staleChunk.test.ts`
+- Modify: `vite.config.ts` (`manualChunks` vendor = react, react-dom และส่วนของ `@ui-sdk/*` ที่หน้าเริ่มต้นโหลด (`$initial`) ตาม R89), `src/client/App.tsx` (lazy หน้าตอนยังไม่ login คือ Start, Created, HaveAccount, Waiting, Install และ AddLanding), `src/client/AppShell.tsx` + `src/client/rooms.tsx` (แยก context ข้อมูลกับ actions และ memo ราก tab), `src/client/lib/staleChunk.ts` (เช็ก origin), `scripts/check-dist.mjs` (งบ JS), `src/client/ui/` (`LoadError`, `MENU_SURFACE` ที่ใช้ร่วมกัน), `test/client/renders.test.ts`, `test/client/staleChunk.test.ts`
 
 **Interfaces:**
 - Produces: `check-dist` คำนวณขนาด gzip ของ JS เริ่มต้นตอน login อยู่ (entry และ static import ทั้งหมดจาก Vite manifest) ต้องต่ำกว่า **236 KB** และไม่มีคำเตือน chunk เกิน 500 kB
