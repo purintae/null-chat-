@@ -5,14 +5,19 @@
 //  2. The stale-chunk guard (src/client/lib/staleChunk.ts), before the entry module script.
 //  3. dist/client/sw.js and its no-cache header (below).
 //  4. The offline shell list embedded in sw.js equals the build (scripts/shell-manifest.mjs).
-//  5. The start JS when signed in, measured from Vite's manifest (printed; no budget asserted yet), and
-//     the manifest itself kept out of the deployed assets.
+//  5. The start JS when signed in, measured from Vite's manifest, under its budget; no JS chunk over
+//     Vite's 500 kB warning; and the manifest itself kept out of the deployed assets.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { buildShellManifest } from './shell-manifest.mjs';
 import { startFiles } from './start-size.mjs';
+
+/** The signed-in start JS, gzipped (Task 25; the UI plan's end was 236 KB). */
+const START_JS_BUDGET = 236_000;
+/** No JS chunk over this, raw: Vite's own "chunks are larger than 500 kB" warning (build.chunkSizeWarningLimit). */
+const CHUNK_MAX_BYTES = 500_000;
 
 const html = readFileSync(new URL('../dist/client/index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8');
@@ -105,8 +110,9 @@ function checkShell(sw) {
  * 5. The JS a signed-in start loads before anything shows: the entry chunk (the one index.html runs) and
  *    every chunk it imports statically, recursively (scripts/start-size.mjs; not its dynamic imports:
  *    those load on demand).
- *    Sizes are each file gzipped as served, by Node's zlib at its default level; kB = 1000 bytes. Also the
- *    five largest JS chunks of the build. The manifest (dist/client/.vite/, vite.config.ts) is for this
+ *    Sizes are each file gzipped as served, by Node's zlib at its default level; kB = 1000 bytes. The sum
+ *    must stay under START_JS_BUDGET, and no JS file of the build may be over CHUNK_MAX_BYTES raw. Also
+ *    printed: the five largest JS chunks by gzip. The manifest (dist/client/.vite/, vite.config.ts) is for this
  *    check only: it must not be uploaded as an asset, so the built .assetsignore must ignore /.vite/
  *    (public/.assetsignore; wrangler reads it). The shell list (4) holds only /, /assets, /fonts, /icons
  *    and the web manifest, so it never names it.
@@ -131,12 +137,16 @@ function measureStart() {
   const { files, missing } = startFiles(manifest);
   for (const key of missing) failures.push(`dist/client/.vite/manifest.json: ${key} is imported but not listed`);
   const start = files.reduce((sum, file) => sum + gz(file), 0);
-  const largest = readdirSync(new URL('../dist/client/assets/', import.meta.url))
+  if (start >= START_JS_BUDGET) {
+    failures.push(`start JS (signed in) is ${start} bytes gzip (${files.join(', ')}): over the ${START_JS_BUDGET}-byte budget`);
+  }
+  const chunks = readdirSync(new URL('../dist/client/assets/', import.meta.url))
     .filter((name) => name.endsWith('.js'))
-    .map((name) => ({ name, bytes: gz(`assets/${name}`) }))
-    .sort((a, b) => b.bytes - a.bytes)
-    .slice(0, 5);
-  return { start, statics: files.length - 1, largest };
+    .map((name) => ({ name, raw: readFileSync(new URL(`../dist/client/assets/${name}`, import.meta.url)).length, bytes: gz(`assets/${name}`) }));
+  for (const c of chunks) if (c.raw > CHUNK_MAX_BYTES) failures.push(`assets/${c.name} is ${c.raw} bytes raw: over ${CHUNK_MAX_BYTES} (Vite's chunk size warning)`);
+  const largest = [...chunks].sort((a, b) => b.bytes - a.bytes).slice(0, 5);
+  const biggestRaw = Math.max(...chunks.map((c) => c.raw));
+  return { start, statics: files.length - 1, largest, biggestRaw };
 }
 const start = measureStart();
 
@@ -148,6 +158,7 @@ console.log(`dist/client/index.html: first-paint bg ${light} / ${dark} inline, s
 console.log('dist/client/sw.js: one classic script, no import/export; /sw.js is no-cache ✓');
 console.log(`dist/client/sw.js: shell ${shell.version}, ${shell.required.length} required + ${shell.optional.length} best-effort files = the build, nothing under /api ✓`);
 const kB = (bytes) => `${(bytes / 1000).toFixed(2)} kB`;
-console.log(`start JS (signed in): ${kB(start.start)} gzip = entry + ${start.statics} static chunk${start.statics === 1 ? '' : 's'}`);
+console.log(`start JS (signed in): ${kB(start.start)} gzip = entry + ${start.statics} static chunk${start.statics === 1 ? '' : 's'}, under ${kB(START_JS_BUDGET)} ✓`);
+console.log(`largest JS chunk raw: ${kB(start.biggestRaw)}, none over ${kB(CHUNK_MAX_BYTES)} ✓`);
 console.log(`largest JS chunks (gzip): ${start.largest.map((c) => `${c.name} ${kB(c.bytes)}`).join(' · ')}`);
 console.log('dist/client/.vite/manifest.json: not deployed (.assetsignore /.vite/), not in the shell list ✓');

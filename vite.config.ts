@@ -20,7 +20,30 @@ function staleChunkGuard(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), cloudflare(), staleChunkGuard()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
-  // The app's manifest (dist/client/.vite/manifest.json), for scripts/check-dist.mjs to measure the start
-  // JS from. Not deployed: public/.assetsignore keeps /.vite/ out of the uploaded assets.
-  environments: { client: { build: { manifest: true } } },
+  environments: {
+    client: {
+      build: {
+        // The app's manifest (dist/client/.vite/manifest.json), for scripts/check-dist.mjs to measure the
+        // start JS from. Not deployed: public/.assetsignore keeps /.vite/ out of the uploaded assets.
+        manifest: true,
+        rolldownOptions: {
+          output: {
+            // The start of the app (what the entry loads statically, `$initial`) is two chunks: the
+            // vendor libraries (react, react-dom, scheduler, @ui-sdk/*), which change less often than the
+            // app, and everything else in the entry. A second group takes the rest of the start into the
+            // entry: with the vendor group alone, Rolldown split code shared by the entry and the lazy
+            // pages into several more start chunks (lucide's icons, the toaster, the session…). Only
+            // `$initial` modules: @ui-sdk/core's lazy sheet-presentation, and everything only the lazy
+            // pages use, stay in their own chunks.
+            codeSplitting: {
+              groups: [
+                { name: 'vendor', tags: ['$initial'], test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|@ui-sdk[\\/][^\\/]+)[\\/]/, priority: 20 },
+                { name: 'index', tags: ['$initial'], priority: 10 },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
 });
