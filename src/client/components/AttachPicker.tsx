@@ -9,8 +9,8 @@ import { toLocalAttachments } from '../files/local';
 import { isHeic, prepareFile, type PreparedFile } from '../files/resize';
 import { fileTypeLabel, refusalToasts, type Refused } from '../lib/media';
 import { Button, FOCUS_RING } from '../ui/Button';
+import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from '../ui/menu';
 import { toast } from '../ui/toast';
-import { MENU_CARD, MENU_ROW, MENU_SEPARATOR } from './MessageMenu';
 
 // ---- the tray: what is chosen and waiting to be sent (Figma P1.2, Jean's decision 2) ----
 
@@ -280,7 +280,7 @@ function AttachMenu(p: { anchor: HTMLElement; open: boolean; onClose(): void; on
           <GlassCard
             {...SURFACE_CARD}
             // The message menu's card and motion: it fades in where it lies; no scale with reduced motion (spec 13).
-            className={`min-w-[272px] ${MENU_CARD}`}
+            className={`min-w-[272px] ${MENU_SURFACE}`}
           />
         }
       >

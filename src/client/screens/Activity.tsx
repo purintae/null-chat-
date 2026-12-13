@@ -17,6 +17,7 @@ import { Button } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
 import { EmptyState } from '../ui/EmptyState';
 import { ROW_PRESSABLE } from '../ui/ListRow';
+import { MENU_ROW, MENU_SURFACE } from '../ui/menu';
 import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
 import { toast } from '../ui/toast';
@@ -399,19 +400,9 @@ function FriendActions({ item, describedBy, onAnswered, rooms }: { item: Activit
           sideOffset={8}
           collisionPadding={12}
           data-glass-skip=""
-          render={
-            <GlassCard
-              {...SURFACE_CARD}
-              className="min-w-[176px] overflow-visible! rounded-[24px] p-1.5 text-ink! outline-none origin-(--transform-origin) transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:duration-100 data-[starting-style]:scale-[0.97] data-[starting-style]:opacity-0 motion-reduce:scale-100!"
-            />
-          }
+          render={<GlassCard {...SURFACE_CARD} className={`min-w-[176px] ${MENU_SURFACE}`} />}
         >
-          <MenuItem
-            label="บล็อก"
-            destructive
-            onSelect={() => void block()}
-            className="relative flex min-h-[44px] cursor-pointer items-center justify-between gap-6 rounded-[16px] px-[14px] py-2 text-body whitespace-nowrap text-danger outline-none select-none data-[highlighted]:bg-ink/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink [&_svg]:size-5 [&_svg]:shrink-0"
-          >
+          <MenuItem label="บล็อก" destructive onSelect={() => void block()} className={MENU_ROW}>
             <span>บล็อก</span>
             <Ban aria-hidden />
           </MenuItem>
