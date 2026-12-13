@@ -190,6 +190,13 @@ export interface PrecacheDeps {
 }
 
 /**
+ * The headers the stored `/` keeps: its type, and the security headers, should the server ever set them
+ * (today it sets none on `/`). Never `Content-Encoding` or `Content-Length`: the copy holds the decoded
+ * bytes, which a browser trusting those (WebKit is unverified) would decode again or cut short.
+ */
+const SHELL_HEADERS = ['Content-Type', 'Content-Security-Policy', 'Permissions-Policy', 'Referrer-Policy', 'X-Content-Type-Options', 'X-Frame-Options'];
+
+/**
  * `/` fetched past the HTTP cache. It must name every entry asset of this build, else a newer deploy
  * is live (its own sw.js installs next). Stored as a plain copy: Safari refuses a redirected
  * response as the answer to a navigation.
@@ -200,7 +207,12 @@ async function shellCopy(res: Response, entryAssets: readonly string[]): Promise
   const html = new TextDecoder().decode(bytes);
   const missing = entryAssets.filter((url) => !html.includes(url));
   if (missing.length > 0) throw new Error(`/ is from another deploy (no ${missing.join(', ')})`);
-  return new Response(bytes, { status: res.status, statusText: res.statusText, headers: res.headers });
+  const headers = new Headers();
+  for (const name of SHELL_HEADERS) {
+    const value = res.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  return new Response(bytes, { status: res.status, statusText: res.statusText, headers });
 }
 
 /**

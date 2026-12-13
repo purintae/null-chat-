@@ -367,6 +367,34 @@ describe('precacheShell', () => {
     expect(await stored.text()).toBe(html);
   });
 
+  it('/ is stored with only the headers the page needs: never the encoding or length of bytes it no longer has', async () => {
+    const s = server({
+      '/': () =>
+        res(html, {
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            // As Cloudflare serves it: compressed on the wire, the body read back decoded.
+            'Content-Encoding': 'br',
+            'Content-Length': '123',
+            ETag: '"abc"',
+            'Cache-Control': 'public, max-age=0, must-revalidate',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'same-origin',
+            'Content-Security-Policy': "default-src 'self'",
+          },
+        }),
+    });
+    await precacheShell(manifest, s.deps);
+    const stored = s.stored.get('/')!;
+    expect(Object.fromEntries([...stored.headers].map(([name, value]) => [name.toLowerCase(), value]))).toEqual({
+      'content-type': 'text/html; charset=utf-8',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'same-origin',
+      'content-security-policy': "default-src 'self'",
+    });
+    expect(await stored.text()).toBe(html);
+  });
+
   it('fails, storing nothing, when / is from another deploy (it lacks an entry asset)', async () => {
     const s = server({ '/': () => res(html.replace('index-A.js', 'index-Z.js'), { headers: { 'Content-Type': 'text/html' } }) });
     await expect(precacheShell(manifest, s.deps)).rejects.toThrow();
