@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/client/api';
 import { fileUrl } from '@/client/lib/media';
+import { networkBack } from '@/client/lib/networkEpoch';
 import { Avatar } from '@/client/ui/Avatar';
 
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
@@ -62,6 +63,24 @@ describe('Avatar', () => {
     expect(visible(initial())).toBe(true);
     await show({ name: 'Jean', size: 56, avatarId: 'p2' });
     expect(img()?.getAttribute('src')).toBe(fileUrl('p2'));
+  });
+
+  it('a photo that failed (offline) tries again once the network is back; one that loaded is left as it is', async () => {
+    await show({ name: 'Jean', size: 48, avatarId: 'p1' });
+    await act(async () => void img()!.dispatchEvent(new Event('error')));
+    expect(img()).toBeNull();
+    // The same list comes again with the same id: still the initial.
+    await show({ name: 'Jean', size: 48, avatarId: 'p1' });
+    expect(img()).toBeNull();
+    await act(async () => void window.dispatchEvent(new Event('online')));
+    const again = img()!;
+    expect(again.getAttribute('src')).toBe(fileUrl('p1'));
+    await act(async () => void again.dispatchEvent(new Event('load')));
+    expect(visible(initial())).toBe(false);
+    // Back again (the socket opened): the loaded photo is not fetched anew.
+    await act(async () => networkBack());
+    expect(img()).toBe(again);
+    expect(visible(initial())).toBe(false);
   });
 
   it('keeps the online dot and its label', async () => {

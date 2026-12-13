@@ -2,12 +2,14 @@ import { useState, type MouseEvent, type ReactNode } from 'react';
 import type { LinkPreview } from '@/shared/files';
 import { cardLabel, siteLine } from '../lib/linkify';
 import { fileUrl } from '../lib/media';
+import { useNetworkEpoch } from '../lib/networkEpoch';
 
 /**
  * The link preview inside a bubble (spec 7.2, Figma P8 / P8.2): the lower part of the same bubble, edge to
  * edge, with no fill or border of its own. A picture banner (1.91:1, always reserved, so nothing moves when it
  * loads), then the site, the title and the description (two lines each at most), then the time at the bottom
- * right. A link with no picture, or whose picture fails, has a hairline in its place. The picture and the three
+ * right. A link with no picture, or whose picture fails, has a hairline in its place (a failed picture tries
+ * again once the network is back, lib/networkEpoch). The picture and the three
  * lines make one link that opens in a new tab; the time is not part of it. `dir="auto"` on the text: a page
  * written right to left, or in another script, must not reorder the card.
  */
@@ -22,10 +24,11 @@ export function LinkPreviewCard(p: {
   onLinkClick(e: MouseEvent<HTMLAnchorElement>): void;
 }) {
   const { preview, mine } = p;
-  const [failedId, setFailedId] = useState<string | null>(null);
+  const epoch = useNetworkEpoch();
+  const [failed, setFailed] = useState<{ id: string; epoch: number } | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
   const imageId = preview.image?.id ?? null;
-  const showImage = imageId !== null && failedId !== imageId;
+  const showImage = imageId !== null && !(failed?.id === imageId && failed.epoch === epoch);
   const meta = mine ? 'text-mine-meta' : 'text-peer-meta';
   const hairline = mine ? 'bg-on-mine/20' : 'bg-ink/14';
   const quiet = mine ? 'bg-on-mine/10' : 'bg-chip';
@@ -52,7 +55,7 @@ export function LinkPreviewCard(p: {
               alt=""
               draggable={false}
               onLoad={() => setLoadedId(imageId)}
-              onError={() => setFailedId(imageId)}
+              onError={() => setFailed({ id: imageId, epoch })}
               className={`absolute inset-0 size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${loadedId === imageId ? 'opacity-100' : 'opacity-0'}`}
             />
           </span>

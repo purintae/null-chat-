@@ -11,7 +11,7 @@ import { ApiError } from '@/client/api';
 import { AttachmentBody } from '@/client/components/AttachmentBubble';
 import type { ViewAttachment } from '@/client/lib/media';
 import * as account from '@/client/local/account';
-import { signOutLocal, type LocalAccount } from '@/client/local/account';
+import { accountWithoutCache, signOutLocal, type LocalAccount } from '@/client/local/account';
 import { LocalContext } from '@/client/local/context';
 import * as accountDb from '@/client/local/db';
 import { wipeAccount, wipeOtherAccounts } from '@/client/local/db';
@@ -21,6 +21,7 @@ import { getThumb, putThumb } from '@/client/local/thumbs';
 import { RoomsProvider, useRoomActions, useRoomsData, useRoomsList, type RoomActions, type RoomsData, type RoomsList } from '@/client/rooms';
 import { SessionProvider, useSession, type Session } from '@/client/session';
 import { addPending, emptyRoom, loadInitial, markAcked, markFailed, type RoomState } from '@/client/store';
+import { Avatar } from '@/client/ui/Avatar';
 
 const push = vi.hoisted(() => ({
   disablePush: vi.fn(async () => {}),
@@ -314,6 +315,16 @@ describe('before the socket first opens', () => {
     await act(async () => ws.open());
     expect(ws.frames()).toContainEqual({ t: 'read', roomId: 'r1', seq: 3 });
     expect(ws.frames()).toContainEqual({ t: 'delivered', roomId: 'r2', seq: 2 });
+  });
+});
+
+describe('network back', () => {
+  it('a profile photo that failed before the socket opened tries again on the open', async () => {
+    const ws = await mount(accountWithoutCache('A'), me('A'), { extra: h(Avatar, { key: 'a', name: 'Mint', size: 48, avatarId: 'p1' }) });
+    await act(async () => void host.querySelector('img')!.dispatchEvent(new Event('error')));
+    expect(host.querySelector('img')).toBeNull();
+    await act(async () => ws.open());
+    expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/files/p1');
   });
 });
 

@@ -66,3 +66,16 @@ it('a failed image falls back to the divider layout', async () => {
   expect(host.querySelector('img')).toBeNull();
   expect(host.querySelector('.h-px')).not.toBeNull();
 });
+
+it('a picture that failed (offline) tries again once the network is back', async () => {
+  await show(base);
+  await act(async () => {
+    host.querySelector('img')!.dispatchEvent(new Event('error'));
+  });
+  expect(host.querySelector('img')).toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/files/img1');
+  expect(host.querySelector('.h-px')).toBeNull();
+});

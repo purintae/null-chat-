@@ -4,6 +4,7 @@ import type { Me } from '@/shared/types';
 import { api, ApiError } from './api';
 import { signOutLocal } from './local/account';
 import { useLocal } from './local/context';
+import { networkBack } from './lib/networkEpoch';
 import { saveMe } from './local/persist';
 import { disablePush, resyncPush, setBadge } from './push/push';
 import { ChatSocket, socketUrl, type SocketStatus } from './socket';
@@ -100,6 +101,8 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
             setStatus(s);
             if (s === 'open') {
               setConnectionFailed(false);
+              // The server is reachable: pictures that failed meanwhile try again.
+              networkBack();
               if (askOnOpen.current) askMeRef.current();
             }
             if (s === 'closed' && info?.permanent) {

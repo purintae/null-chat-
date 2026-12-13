@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { fileUrl } from '../lib/media';
+import { useNetworkEpoch } from '../lib/networkEpoch';
 
 /** The first letter of a name, upper-case ('?' for an empty one). Profile names start with a letter. */
 export function initialOf(name: string): string {
@@ -24,8 +25,8 @@ const DOT = {
 
 /**
  * A circle with the name's initial on `avatar`, or the profile photo when there is one (`avatarId`). The photo covers
- * the circle once it has loaded; until then, and for good when it fails to load, the initial shows. Decorative but
- * for "online".
+ * the circle once it has loaded; until then, and when it fails to load, the initial shows. A failed photo tries again
+ * once the network is back (lib/networkEpoch). Decorative but for "online".
  */
 export function Avatar({
   name,
@@ -38,9 +39,10 @@ export function Avatar({
   online?: boolean;
   avatarId?: string | null;
 }) {
-  const [failedId, setFailedId] = useState<string | null>(null);
+  const epoch = useNetworkEpoch();
+  const [failed, setFailed] = useState<{ id: string; epoch: number } | null>(null);
   const [loadedId, setLoadedId] = useState<string | null>(null);
-  const photo = avatarId !== null && failedId !== avatarId ? avatarId : null;
+  const photo = avatarId !== null && !(failed?.id === avatarId && failed.epoch === epoch) ? avatarId : null;
   const covered = photo !== null && loadedId === photo;
   return (
     <span className="relative inline-flex shrink-0">
@@ -57,7 +59,7 @@ export function Avatar({
           alt=""
           draggable={false}
           onLoad={() => setLoadedId(photo)}
-          onError={() => setFailedId(photo)}
+          onError={() => setFailed({ id: photo, epoch })}
           className={`absolute inset-0 size-full rounded-full object-cover select-none ${covered ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
