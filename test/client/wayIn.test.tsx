@@ -2,7 +2,9 @@ import { act, lazy, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Boot } from '@/client/local/account';
+import { CREATED_KEY } from '@/client/lib/onboarding';
 import { CURRENT_KEY } from '@/client/local/db';
+import type { Route } from '@/client/nav/routes';
 import { AuthFrame } from '@/client/ui/AuthScreen';
 
 /**
@@ -66,15 +68,27 @@ afterEach(async () => {
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 const status = () => host.querySelector('[role="status"]')?.textContent ?? null;
 
-describe('App: when the way in loads', () => {
-  async function start() {
+describe('App: when the way in (or the page opened) loads', () => {
+  let roomRequested = false;
+  let passwordRequested = false;
+  async function start(initial: Route = { name: 'tab', tab: 'chats' }) {
     vi.resetModules();
     mockChunk();
+    roomRequested = false;
+    passwordRequested = false;
+    vi.doMock('@/client/screens/Room', async (importOriginal) => {
+      roomRequested = true;
+      return importOriginal();
+    });
+    vi.doMock('@/client/screens/more/Password', async (importOriginal) => {
+      passwordRequested = true;
+      return importOriginal();
+    });
     const { App } = await import('@/client/App');
     const { NavProvider } = await import('@/client/nav/NavProvider');
     await act(async () =>
       root.render(
-        <NavProvider initial={{ name: 'tab', tab: 'chats' }}>
+        <NavProvider initial={initial}>
           <App />
         </NavProvider>,
       ),
@@ -85,6 +99,32 @@ describe('App: when the way in loads', () => {
   let fail: (err: unknown) => void;
   beforeEach(() => {
     mocks.boot.mockImplementation(() => new Promise<Boot>((resolve, reject) => ((answer = resolve), (fail = reject))));
+  });
+
+  it('opened on a room (a notification) with an account on record: the room\'s code is asked for before /api/me answers', async () => {
+    localStorage.setItem(CURRENT_KEY, 'u1');
+    await start({ name: 'room', roomId: 'r1' });
+    expect(mocks.boot).toHaveBeenCalledTimes(1);
+    expect(roomRequested).toBe(true);
+    expect(chunk.requested).toBe(0);
+  });
+
+  it('signed in right after signing up ("ได้ username"): its password page is fetched before it is asked for', async () => {
+    localStorage.setItem(CURRENT_KEY, 'u1');
+    sessionStorage.setItem(CREATED_KEY, JSON.stringify({ addUsername: null }));
+    await start();
+    expect(passwordRequested).toBe(false);
+    const me = { id: 'u1', username: 'jean-aaaaaa', profileName: 'Jean', isAdmin: false, hasPassword: false, avatarId: null };
+    const { accountWithoutCache } = await import('@/client/local/account');
+    await act(async () => answer({ state: 'in', me, local: accountWithoutCache('u1'), offline: false }));
+    await settle();
+    expect(passwordRequested).toBe(true);
+  });
+
+  it('opened on the chats list: no page chunk at start-up', async () => {
+    localStorage.setItem(CURRENT_KEY, 'u1');
+    await start();
+    expect(roomRequested).toBe(false);
   });
 
   it('a device with no account on record asks for it at start-up, before /api/me answers', async () => {

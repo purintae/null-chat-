@@ -1,7 +1,6 @@
 import { lazy, memo, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityProvider, useActivity } from './activity';
 import { api } from './api';
-import { FriendPicker } from './components/FriendPicker';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
 import { peerDisplayName } from './copy';
 import { sendAddLinkRequest } from './lib/friends';
@@ -9,20 +8,11 @@ import { otherRoomToast } from './lib/otherRoomToast';
 import { short } from './lib/room';
 import { useNav } from './nav/NavProvider';
 import { toPath, type MorePage, type Route, type Tab } from './nav/routes';
+import { Activity, AddFriend, Admin, Blocked, Devices, FriendPage, FriendPicker, Notifications, Password, preloadPages, Profile, Room } from './pages';
 import { RoomsProvider, useRoomActions, useTotalUnread } from './rooms';
-import { Activity } from './screens/Activity';
-import { AddFriend } from './screens/AddFriend';
 import { Chats } from './screens/Chats';
-import { FriendPage } from './screens/FriendPage';
 import { Friends } from './screens/Friends';
 import { More } from './screens/More';
-import { Admin } from './screens/more/Admin';
-import { Blocked } from './screens/more/Blocked';
-import { Devices } from './screens/more/Devices';
-import { Notifications } from './screens/more/Notifications';
-import { Password } from './screens/more/Password';
-import { Profile } from './screens/more/Profile';
-import { Room } from './screens/Room';
 import { useSession, type PendingAdd } from './session';
 import { ConfirmProvider, useConfirm } from './ui/confirm';
 import { LoadError, LoadFailed, Loading } from './ui/LoadError';
@@ -67,6 +57,7 @@ function Shell() {
   usePendingAdd();
   useLogoutFailedToast();
   useOtherRoomToast();
+  usePreloadPages();
 
   // A root mounts the first time its tab opens (as the old tabs did), then stays.
   const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([nav.tab]));
@@ -105,7 +96,12 @@ function Shell() {
           }}
           className="absolute inset-0"
         >
-          {opened.has(t) && <TabRoot tab={t} />}
+          {opened.has(t) && (
+            // A root in its own chunk (the activity tab) is the page's background until its code is in.
+            <Suspense fallback={<div className="h-full bg-bg" />}>
+              <TabRoot tab={t} />
+            </Suspense>
+          )}
         </div>
       ))}
       {page && pageKey !== null && (
@@ -310,6 +306,21 @@ function useOtherRoomToast() {
       }),
     [subscribe, meId, currentRooms],
   );
+}
+
+/**
+ * Once the shell is on screen, the pages in their own chunks (pages.ts) are fetched while the browser
+ * is idle, so opening one later renders it at once. Without requestIdleCallback (Safari): a short timer.
+ */
+function usePreloadPages() {
+  useEffect(() => {
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(preloadPages, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const timer = setTimeout(preloadPages, 500);
+    return () => clearTimeout(timer);
+  }, []);
 }
 
 /** Spec 12: a failed sign-out is a toast with a retry (it used to be a strip under the old header). */

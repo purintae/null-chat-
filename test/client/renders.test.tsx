@@ -126,6 +126,8 @@ beforeEach(async () => {
   for (const tab of ['friends', 'activity', 'more'] as const) {
     await act(async () => nav.switchTab(tab));
   }
+  // The activity root is in its own chunk.
+  await vi.waitFor(() => expect(fake.renders.activity).toBeGreaterThan(0));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000);
   });

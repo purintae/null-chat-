@@ -57,6 +57,10 @@ function mockChunk() {
   });
 }
 
+/** Page modules whose fetch the tests watch. */
+const WATCHED = { room: '@/client/screens/Room', devices: '@/client/screens/more/Devices', activity: '@/client/screens/Activity' };
+const requested = new Set<string>();
+
 const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
 beforeAll(() => {
   g.IS_REACT_ACT_ENVIRONMENT = true;
@@ -69,12 +73,24 @@ let nav: Nav;
 let host: HTMLDivElement;
 let root: Root;
 let closeDrafts: () => void;
+/** The shell's idle prefetch, held until a test runs it. */
+let idle: (() => void)[] = [];
 beforeEach(async () => {
+  idle = [];
+  vi.stubGlobal('requestIdleCallback', (fn: () => void) => idle.push(fn));
+  vi.stubGlobal('cancelIdleCallback', () => {});
   chunk.fail = false;
   chunk.loading = null;
   chunk.gate = new Promise<void>((resolve) => (chunk.open = resolve));
   vi.resetModules();
   mockChunk();
+  requested.clear();
+  for (const [name, path] of Object.entries(WATCHED)) {
+    vi.doMock(path, async (importOriginal) => {
+      requested.add(name);
+      return importOriginal();
+    });
+  }
   const { AppShell } = await import('@/client/AppShell');
   const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
   const { LocalContext } = await import('@/client/local/context');
@@ -105,14 +121,39 @@ afterEach(async () => {
   await act(async () => root.unmount());
   closeDrafts();
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 const page = () => host.querySelector<HTMLElement>('.nav-page');
 const focusedTitle = () => (document.activeElement instanceof HTMLHeadingElement ? document.activeElement.textContent : null);
 
-it('a page in the start bundle focuses its title at once, as before', async () => {
-  await act(async () => nav.push({ name: 'more', page: 'devices' }));
+it('a page whose code is already in renders in the same commit (no fallback) and focuses its title', async () => {
+  const { Devices } = await import('@/client/pages');
+  await Devices.preload();
+  // A synchronous act: a page that suspended would leave its fallback here.
+  act(() => nav.push({ name: 'more', page: 'devices' }));
   expect(focusedTitle()).toBe('อุปกรณ์');
+});
+
+it('once the shell is up, every page is fetched at idle: opened afterwards, it renders at once', async () => {
+  expect(idle).toHaveLength(1);
+  expect(requested.size).toBe(0);
+  await act(async () => idle[0]!());
+  expect([...requested].sort()).toEqual(['activity', 'devices', 'room']);
+  // The install guide's chunk too.
+  expect(chunk.loading).not.toBeNull();
+  // The same fetch, waited for here.
+  const { Devices } = await import('@/client/pages');
+  await Devices.preload();
+  act(() => nav.push({ name: 'more', page: 'devices' }));
+  expect(focusedTitle()).toBe('อุปกรณ์');
+});
+
+it('a page opened before its code is in: the fallback, then the page, whose title takes the focus', async () => {
+  act(() => nav.push({ name: 'more', page: 'devices' }));
+  expect(page()?.querySelector('h1')).toBeNull();
+  expect(page()?.querySelector('button[aria-label="กลับ"]')).not.toBeNull();
+  await vi.waitFor(() => expect(focusedTitle()).toBe('อุปกรณ์'));
 });
 
 it('the install guide: its bar and "กำลังโหลด…" until its code is in, then its own title has the focus', async () => {

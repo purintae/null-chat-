@@ -12,7 +12,7 @@ import { LocalContext } from './local/context';
 import { currentAccount } from './local/db';
 import { useNav } from './nav/NavProvider';
 import type { Route } from './nav/routes';
-import { Password } from './screens/more/Password';
+import { Password, preloadRoute } from './pages';
 import { SessionProvider, type PendingAdd } from './session';
 import { AuthFrame, bootFailed, bootLoading } from './ui/AuthScreen';
 import { AppToaster, toast } from './ui/toast';
@@ -32,7 +32,8 @@ const session = () => safeStorage('session');
  * (local/): read before the signed-in tree mounts, and wiped when it signs out (spec 7.1, 7.3).
  * The way-in screens are their own chunk (wayIn.ts), fetched as soon as they are likely next: at
  * once on a device with no account on record (a new visitor does not wait for `/api/me` and then for
- * the chunk), else once the start says signed out or cannot connect.
+ * the chunk), else once the start says signed out or cannot connect. A device with an account opened
+ * on a page in its own chunk (a notification's room, pages.ts) fetches that page alongside `/api/me`.
  */
 export function App() {
   const nav = useNav();
@@ -47,6 +48,8 @@ export function App() {
   const [signedUpHere, setSignedUpHere] = useState(() => created !== null);
   const [skipped, setSkipped] = useState(() => installSkipped(safeStorage('local')));
   const [platform] = useState(currentPlatform);
+  // The URL the app was opened on (the navigator starts there).
+  const [startRoute] = useState(() => nav.route);
   // Signed up on this page (not a reload of the screen after it): that screen takes focus.
   const [signedUpNow, setSignedUpNow] = useState(false);
   const clearPendingAdd = useCallback(() => setAddUsername(null), []);
@@ -61,6 +64,8 @@ export function App() {
     let cancelled = false;
     // No account on record here (most likely a new visitor): the way in loads alongside /api/me.
     if (currentAccount() === null) preloadWayIn();
+    // Opened on a page (a notification's room): its code loads alongside /api/me, not after it.
+    else preloadRoute(startRoute);
     void bootAccount(async () => (await api.me()).user).then(
       (boot) => {
         if (cancelled) {
@@ -89,7 +94,13 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, [attempt, startRoute]);
+
+  // Just signed up, in ("ได้ username"): its password page is in its own chunk, fetched before it is asked for.
+  const createdIn = auth.state === 'in' && created !== null;
+  useEffect(() => {
+    if (createdIn) void Password.preload();
+  }, [createdIn]);
 
   // Signed in or up: loading while the account's cache opens (any other account's data goes first), so
   // nothing on the way-in screen can be sent twice. A cache that cannot open is no reason to stay out.
