@@ -725,13 +725,15 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [status, catchingUp, caughtUp]);
 
-  // After a reconnect: re-send the latest delivered/read and catch up the lists. Also on the first open
-  // when the list could not be fetched before it (an offline start shows the cached one).
+  // On every open, the first included: re-send the latest delivered/read (a mark made while the socket
+  // was not open went nowhere, and the batcher will not make it again; a cached room reads before the
+  // socket even exists). After a reconnect also catch up the lists, and on the first open when the list
+  // could not be fetched before it (an offline start shows the cached one).
   const wasOpen = useRef(false);
   useEffect(() => {
     if (status !== 'open') return;
+    for (const f of resendFrames(latestDelivered.current, latestRead.current)) socket.send(f);
     if (wasOpen.current || roomsFailed.current) {
-      for (const f of resendFrames(latestDelivered.current, latestRead.current)) socket.send(f);
       void refreshRooms();
       setFriendsVersion((v) => v + 1);
     }

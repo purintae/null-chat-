@@ -295,6 +295,28 @@ describe('snapshots', () => {
   });
 });
 
+describe('before the socket first opens', () => {
+  it('a read or delivered mark made before the first open goes out on that open', async () => {
+    const seed = await enterAccount(me('A'));
+    await saveRoomSnapshot(seed.db!, 'r1', { ...roomWith([msg(1), msg(2), msg(3)], 3), members: { A: { lastReadSeq: 1, lastDeliveredSeq: 3 } } });
+    seed.close();
+    const local = await openLocalAccount('A');
+    apiMock.rooms.mockResolvedValue([summary('r1', { lastCursor: 3 }), summary('r2', { lastCursor: 2 })]);
+    apiMock.history.mockResolvedValue([msg(1, { roomId: 'r2' }), msg(2, { roomId: 'r2' })]);
+    const ws = await mount(local, me('A'));
+    // A cached room read while the socket is still connecting, and a room loaded over HTTP meanwhile.
+    act(() => {
+      rooms.setViewing('r1');
+      rooms.markRead('r1', 3);
+    });
+    await act(async () => rooms.openRoom('r2'));
+    expect(ws.frames()).toEqual([]);
+    await act(async () => ws.open());
+    expect(ws.frames()).toContainEqual({ t: 'read', roomId: 'r1', seq: 3 });
+    expect(ws.frames()).toContainEqual({ t: 'delivered', roomId: 'r2', seq: 2 });
+  });
+});
+
 describe('rooms list', () => {
   it('the last good rooms list shows when /api/rooms fails; a fresh one replaces it and drops the rooms that left it', async () => {
     const seed = await enterAccount(me('A'));
