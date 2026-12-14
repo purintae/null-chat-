@@ -207,3 +207,13 @@ reads is Thai; identifiers and commit messages are English.
   can't be pressed is `disabled`, not faded with `opacity-*`; glass buttons sit at least 8 px apart.
 - The top and bottom bars float over the scrolling content with an iOS 26 style scroll edge.
   `CHROME` in `src/client/ui/TopBar.tsx` switches them to opaque bars in one line.
+
+## License
+
+Null[Chat] is MIT licensed ([LICENSE](LICENSE)). Third-party parts keep their own licenses:
+
+- **Liquid Glass UI** (`src/components/liquid-glass/`): MIT, Copyright (c) 2026 Bilal Abdullah Gürşen,
+  from https://github.com/bilalgursen/liquid-glass. Its notice is in
+  [src/components/liquid-glass/LICENSE](src/components/liquid-glass/LICENSE).
+- **Ekkamai Vibe font** (`public/fonts/ekkamai-vibe/`): SIL Open Font License 1.1, in
+  [public/fonts/ekkamai-vibe/LICENSE.txt](public/fonts/ekkamai-vibe/LICENSE.txt).
