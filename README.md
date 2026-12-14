@@ -1,6 +1,8 @@
 # Null[Chat]
 
-A private two-person chat PWA: React client + Cloudflare Worker (Hono), Durable Objects for real-time rooms, D1 for storage.
+A self-hosted chat PWA built to run entirely on Cloudflare's free tier, with no monthly bill at small
+scale (2–10 people): React client + Cloudflare Worker (Hono), Durable Objects for real-time rooms, D1 for
+storage and R2 for files.
 
 ## Local development
 
