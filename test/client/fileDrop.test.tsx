@@ -193,9 +193,10 @@ afterEach(async () => {
 
 const file = new File(['x'], 'a.txt', { type: 'text/plain' });
 /** A drag event; happy-dom has no DragEvent with a dataTransfer, so one is attached. */
-function drag(type: string, target: Element | Window, types: string[] = ['Files'], files: File[] = []) {
+function drag(type: string, target: Element | Window, types: string[] = ['Files'], files: File[] = [], extra: { relatedTarget?: EventTarget | null } = {}) {
   const e = new Event(type, { bubbles: true, cancelable: true });
   Object.defineProperty(e, 'dataTransfer', { value: { types, files, dropEffect: 'none' } });
+  if ('relatedTarget' in extra) Object.defineProperty(e, 'relatedTarget', { value: extra.relatedTarget });
   act(() => void target.dispatchEvent(e));
   return e;
 }
@@ -309,5 +310,74 @@ describe('dropping files on a room (desktop spec 7.4)', () => {
     expect(hint()).toBe(false);
     expect(drag('drop', area(), ['Files'], [file]).defaultPrevented).toBe(true);
     expect(fake.add).toEqual([]);
+  });
+});
+
+// M10-1: the frame must not stay stuck over the room when the drag ends without a drop or a dragend in the page.
+describe('the drop frame never sticks', () => {
+  const wait = (ms: number) => act(async () => new Promise<void>((r) => setTimeout(r, ms)));
+
+  it('hides when the drag leaves the window (a dragleave with no relatedTarget), however deep it was', async () => {
+    await open(1024);
+    const scroller = area().querySelector('[data-chat-scroller]')!;
+    // Into the room, a child, and back: three enters, so the count is 3 deep.
+    drag('dragenter', area());
+    drag('dragenter', scroller);
+    drag('dragenter', area());
+    // Moving between children has a relatedTarget: the frame stays.
+    drag('dragleave', scroller, ['Files'], [], { relatedTarget: area() });
+    expect(hint()).toBe(true);
+    // Out of the window (the count still 2 deep): gone at once.
+    drag('dragleave', area(), ['Files'], [], { relatedTarget: null });
+    expect(hint()).toBe(false);
+  });
+
+  it('hides when dragover stops coming (an OS drag cancelled with Esc sends no dragend to the page)', async () => {
+    await open(1024);
+    drag('dragenter', area());
+    expect(hint()).toBe(true);
+    await wait(400);
+    expect(hint()).toBe(false);
+  });
+
+  it('stays while dragover keeps coming, even past the watchdog\'s time', async () => {
+    await open(1024);
+    drag('dragenter', area());
+    for (let i = 0; i < 6; i++) {
+      await wait(80);
+      drag('dragover', area());
+    }
+    expect(hint()).toBe(true);
+  });
+
+  it('hides when the element under the pointer is removed mid-drag and the drag goes on outside the room', async () => {
+    await open(1024);
+    const child = document.createElement('div');
+    area().querySelector('[data-chat-scroller]')!.append(child);
+    drag('dragenter', area());
+    drag('dragenter', child);
+    child.remove(); // its dragleave never comes
+    drag('dragleave', area(), ['Files'], [], { relatedTarget: document.body });
+    drag('dragover', document.body);
+    expect(hint()).toBe(false);
+  });
+
+  it('comes back with the next dragover over the room after the watchdog hid it', async () => {
+    await open(1024);
+    drag('dragenter', area());
+    await wait(400);
+    expect(hint()).toBe(false);
+    drag('dragover', area());
+    expect(hint()).toBe(true);
+    drag('dragleave', area(), ['Files'], [], { relatedTarget: document.body });
+    expect(hint()).toBe(false);
+  });
+
+  it('a closed room never shows it, dragover or not', async () => {
+    fake.closed = true;
+    await open(1024);
+    drag('dragenter', area());
+    drag('dragover', area());
+    expect(hint()).toBe(false);
   });
 });
