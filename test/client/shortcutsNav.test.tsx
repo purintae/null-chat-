@@ -214,13 +214,13 @@ it('at 393 px Alt+ArrowDown does nothing', async () => {
   expect(e.defaultPrevented).toBe(false);
 });
 
-it('does not fire while composing, and leaves Cmd+K to the browser until the switcher exists', async () => {
+// Cmd/Ctrl+K opens the quick switcher now (Task 9): its shell tests are in quickSwitcherShell.test.tsx.
+it('does not fire while composing', async () => {
   await mount(1024);
   await vi.waitFor(() => expect(host.textContent).toContain('Mint'));
-  await act(async () => void key({ key: 'ArrowDown', altKey: true, isComposing: true }));
-  expect(roomShown()).toBeNull();
   let e!: KeyboardEvent;
-  await act(async () => void (e = key({ key: 'k', metaKey: true })));
+  await act(async () => void (e = key({ key: 'ArrowDown', altKey: true, isComposing: true })));
+  expect(roomShown()).toBeNull();
   expect(e.defaultPrevented).toBe(false);
 });
 

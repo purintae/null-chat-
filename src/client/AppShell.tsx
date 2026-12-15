@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityProvider, useActivity } from './activity';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
 import { useNav } from './nav/NavProvider';
@@ -8,6 +8,7 @@ import {
   Page,
   PageFrame,
   PageState,
+  QuickSwitch,
   ROOT_TABS,
   TabRoot,
   TabRootFailed,
@@ -45,21 +46,25 @@ export function AppShell() {
 /**
  * The frame for the window's layout. Crossing 800 px swaps the frames, so the open page mounts
  * again (the navigator keeps the tab and the stack, the draft store keeps the typed text); the
- * shell's hooks and the login approval question live here, above the swap, so neither runs twice
- * nor closes when the window is resized.
+ * shell's hooks, the login approval question and the quick switcher live here, above the swap, so
+ * none runs twice nor closes when the window is resized.
  */
 function Frame() {
   usePendingAdd();
   useLogoutFailedToast();
   useOtherRoomToast();
   usePreloadPages();
-  // The quick switcher (Cmd/Ctrl+K) arrives with its own task: until then the browser keeps that key.
-  useShortcuts(null);
+  // Cmd/Ctrl+K: the quick switcher, above the swap too, so a resize does not close it.
+  const [switcher, setSwitcher] = useState(false);
+  const openSwitcher = useCallback(() => setSwitcher(true), []);
+  const closeSwitcher = useCallback(() => setSwitcher(false), []);
+  useShortcuts(openSwitcher);
   const narrow = useLayout() === 'narrow';
   return (
     <>
       {narrow ? <Shell /> : <WideShell />}
       <LoginApprovalDialog />
+      {switcher && <QuickSwitch onClose={closeSwitcher} />}
     </>
   );
 }

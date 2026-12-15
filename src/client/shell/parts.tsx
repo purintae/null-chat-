@@ -1,10 +1,12 @@
-import { lazy, memo, useEffect, useRef, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { api } from '../api';
 import { peerDisplayName } from '../copy';
+import { lazyPage } from '../lazyPage';
 import { sendAddLinkRequest } from '../lib/friends';
 import { otherRoomToast } from '../lib/otherRoomToast';
 import { short } from '../lib/room';
-import { roomPreview, sortRooms } from '../lib/roomPreview';
+import type { SwitchEntry } from '../lib/quickSwitch';
+import { previewText, roomPreview, sortRooms } from '../lib/roomPreview';
 import { adjacentRoom, shortcutOf } from '../lib/shortcuts';
 import { useNav } from '../nav/NavProvider';
 import type { MorePage, Route, Tab } from '../nav/routes';
@@ -16,7 +18,7 @@ import { More } from '../screens/More';
 import { useSession, type PendingAdd } from '../session';
 import { useConfirm } from '../ui/confirm';
 import { useLayout } from '../ui/layout';
-import { LoadError } from '../ui/LoadError';
+import { LoadError, LoadFailed } from '../ui/LoadError';
 import { Screen } from '../ui/Screen';
 import { TAB_LABEL } from '../ui/TabBar';
 import { failedToast, toast } from '../ui/toast';
@@ -30,6 +32,9 @@ import { Install } from '../wayIn';
 
 /** The viewer is its own chunk: it is only needed once a picture or video is opened. */
 export const Viewer = lazy(() => import('../components/Viewer').then((m) => ({ default: m.Viewer })));
+
+/** The Cmd/Ctrl+K switcher is its own chunk too: fetched at idle with the pages, or on the first press. */
+const QuickSwitcher = lazyPage(() => import('../components/QuickSwitcher').then((m) => m.QuickSwitcher));
 
 /** Spec 5.1 order; the DOM order of the roots does not matter (one shows at a time). */
 export const ROOT_TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
@@ -221,16 +226,21 @@ export function useOtherRoomToast() {
 }
 
 /**
- * Once the shell is on screen, the pages in their own chunks (pages.ts) are fetched while the browser
- * is idle, so opening one later renders it at once. Without requestIdleCallback (Safari): a short timer.
+ * Once the shell is on screen, the pages in their own chunks (pages.ts) and the quick switcher are
+ * fetched while the browser is idle, so opening one later renders it at once. Without
+ * requestIdleCallback (Safari): a short timer.
  */
 export function usePreloadPages() {
   useEffect(() => {
+    const preload = () => {
+      preloadPages();
+      void QuickSwitcher.preload();
+    };
     if (typeof requestIdleCallback === 'function') {
-      const id = requestIdleCallback(preloadPages, { timeout: 3000 });
+      const id = requestIdleCallback(preload, { timeout: 3000 });
       return () => cancelIdleCallback(id);
     }
-    const timer = setTimeout(preloadPages, 500);
+    const timer = setTimeout(preload, 500);
     return () => clearTimeout(timer);
   }, []);
 }
@@ -247,10 +257,14 @@ export function useLogoutFailedToast() {
 /**
  * Desktop keyboard shortcuts (desktop spec 7.3), registered once on `window` by the frame above the
  * shell swap. Alt+Up and Alt+Down open the previous or next chat in the order the chats list shows
- * (from 800 px; the phone has no such key). `onSwitcher` is Cmd/Ctrl+K: while it is a no-op the
- * browser keeps the key. Nothing fires while an IME is composing; only a handled key is prevented.
+ * (from 800 px; the phone has no such key). `onSwitcher` is Cmd/Ctrl+K, at every width (spec 7.2),
+ * from the composer too: a press while the switcher is open is kept from the browser and opens no
+ * second one; behind the viewer or another dialog, sheet or float panel the browser keeps the key.
+ * While `onSwitcher` is null the browser keeps it too. Nothing fires while an IME is composing; only
+ * a handled key is prevented.
  */
 const MODAL = '[aria-modal="true"], [role="dialog"], [role="alertdialog"]';
+const SWITCHER = '[data-quick-switcher]';
 
 export function useShortcuts(onSwitcher: (() => void) | null) {
   const nav = useNav();
@@ -267,6 +281,11 @@ export function useShortcuts(onSwitcher: (() => void) | null) {
       const { nav, me, rooms, states, layout, onSwitcher } = latest.current;
       if (action === 'switcher') {
         if (!onSwitcher) return;
+        if (document.querySelector(SWITCHER)) {
+          e.preventDefault();
+          return;
+        }
+        if (nav.route.name === 'viewer' || document.querySelector(MODAL)) return;
         e.preventDefault();
         onSwitcher();
         return;
@@ -282,4 +301,53 @@ export function useShortcuts(onSwitcher: (() => void) | null) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+}
+
+/**
+ * The Cmd/Ctrl+K box while it is open (the frame mounts it on the key and drops it on `onClose`):
+ * the rooms in the chats list's order with the list's last-message line. A chosen room opens in the
+ * chats tab: from 800 px it takes the main area (`push` replaces the open page there); on the phone
+ * it takes the place of a room on top (`replace`, so back still goes to the list), or else stacks.
+ * The room already open just closes the box. Its code in its own chunk: until it is in nothing
+ * shows, and if it cannot load the box closes again.
+ */
+export function QuickSwitch({ onClose }: { onClose(): void }) {
+  const nav = useNav();
+  const { me } = useSession();
+  const { rooms } = useRoomsList();
+  const { states } = useRoomsData();
+  const narrow = useLayout() === 'narrow';
+  const entries = useMemo<SwitchEntry[]>(
+    () =>
+      sortRooms((rooms ?? []).map((room) => ({ room, ...roomPreview(room, states[room.id], me.id) }))).map(({ room, lastMessage }) => ({
+        roomId: room.id,
+        name: room.peer ? peerDisplayName(room.peer) : 'แชท',
+        username: room.peer?.username ?? '',
+        hasMessages: lastMessage !== null,
+        preview: previewText(lastMessage, me.id),
+        avatarId: room.peer?.avatarId ?? null,
+      })),
+    [rooms, states, me.id],
+  );
+
+  function open(roomId: string) {
+    onClose();
+    if (nav.route.name === 'room' && nav.route.roomId === roomId) return;
+    const route = { name: 'room', roomId } as const;
+    if (narrow && nav.route.name === 'room') nav.replace(route);
+    else nav.push(route);
+  }
+
+  return (
+    <LoadFailed failed={<CloseAtOnce onClose={onClose} />}>
+      <Suspense fallback={null}>
+        <QuickSwitcher entries={entries} onOpen={open} onClose={onClose} />
+      </Suspense>
+    </LoadFailed>
+  );
+}
+
+function CloseAtOnce({ onClose }: { onClose(): void }) {
+  useEffect(() => onClose(), [onClose]);
+  return null;
 }
