@@ -88,6 +88,8 @@ it('1024 px, depth 1: no back button, the title on the left, leading and trailin
   expect(h.className).toContain('bg-bg');
   expect(host.querySelector('h1')!.textContent).toBe('Mint');
   expect(host.querySelector('h1')!.className).not.toContain('text-center');
+  expect(host.querySelector('header p')!.className).toContain('text-[14px]');
+  expect(host.querySelector('header p')!.className).toContain('leading-[18px]');
   expect(host.querySelector('[data-scroll-edge]')).toBeNull();
 });
 

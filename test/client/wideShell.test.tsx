@@ -15,6 +15,8 @@ const fake = vi.hoisted(() => ({
   setActiveRoom: [] as (string | null)[],
   /** The activity list's load waits on this (a test holds it back); `seen` counts the seen marks sent. */
   activityGate: Promise.resolve(),
+  /** The rooms list's load waits on this (a test holds it back). */
+  roomsGate: Promise.resolve(),
   activityPage: { items: [] as unknown[], seenAt: 0, unseen: 0, hasMore: false },
   seen: 0,
   /** What api.sessions answers (my signed-in devices). */
@@ -53,7 +55,10 @@ const summary = (id: string, p: Peer, unread: number): RoomSummary => ({
 vi.mock('@/client/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/client/api')>()),
   api: {
-    rooms: async () => [summary('r1', mint, 3), summary('r2', nok, 2)],
+    rooms: async () => {
+      await fake.roomsGate;
+      return [summary('r1', mint, 3), summary('r2', nok, 2)];
+    },
     history: async () => [],
     friends: async () => ({
       friends: [mint, nok].map((p) => ({ userId: p.userId, username: p.username, profileName: p.profileName, avatarId: null, online: false, roomId: p.roomId })),
@@ -161,6 +166,7 @@ beforeEach(() => {
   win.listeners.clear();
   fake.setActiveRoom.length = 0;
   fake.activityGate = Promise.resolve();
+  fake.roomsGate = Promise.resolve();
   fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
   fake.seen = 0;
   fake.sessions = [];
@@ -401,4 +407,17 @@ it('desktop: the more menu\'s counts load again when the page beside it changes 
   await act(async () => nav.back());
   await vi.waitFor(() => expect(nav.depth).toBe(0));
   await vi.waitFor(() => expect(devicesRow()).toContain('1 เครื่อง'));
+});
+
+it('at 1024 px a room still loading already has its 64 px header, and it stays when the room arrives', async () => {
+  let release!: () => void;
+  fake.roomsGate = new Promise<void>((r) => (release = r));
+  await mount(1024, { name: 'room', roomId: 'r1' });
+  const bar = () => host.querySelector<HTMLElement>('header.h-\\[64px\\]');
+  await vi.waitFor(() => expect(composer() ?? bar()).not.toBeNull());
+  const before = bar();
+  expect(before).not.toBeNull();
+  release();
+  await vi.waitFor(() => expect(text('Mint')).toBe(true));
+  expect(bar()).toBe(before);
 });

@@ -216,7 +216,7 @@ export function NavBar({
                   {mutedMark}
                 </h1>
               )}
-              <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
+              <p aria-live="polite" className="max-w-full truncate text-[14px] leading-[18px] text-sub">
                 {subtitle}
               </p>
             </div>

@@ -378,7 +378,8 @@ export function Room({ roomId }: { roomId: string }) {
           onBack={nav.back}
           title={summary ? (peer ? peerName : 'แชท') : undefined}
           subtitle={subtitle}
-          leading={peer && <Avatar name={peerName} size={40} avatarId={peer.avatarId} />}
+          // Desktop: the 40 px slot is there from the first frame, so the bar does not appear when the room's summary arrives.
+          leading={peer ? <Avatar name={peerName} size={40} avatarId={peer.avatarId} /> : <span aria-hidden className="size-[40px] shrink-0" />}
           onTitleTap={peer && peer.username !== '' ? () => nav.push({ name: 'friend', userId: peer.userId }) : undefined}
           muted={summary?.notify === 'none'}
           below={below}
