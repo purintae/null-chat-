@@ -53,6 +53,7 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - R15: เทสต์ client ตั้งความกว้างหน้าต่างเริ่มต้น 393 px ใน `vitest.config.client.ts` เพราะ happy-dom เริ่มที่ 1024 px ซึ่งจะได้โครงบนคอม — เทสต์เดิมจึงยังทดสอบหน้ามือถือตามเดิม ไม่ได้แก้ assertion
 - R16: ค่าที่จำของแผงขวา (`nullchat:roomPanel`) เขียนทุกครั้งที่อยู่ในช่วง dock รวมตอนขยายหน้าต่างจาก wide เข้า dock ด้วย (สถานะที่เห็นตอนนั้นจึงถูกจำ) — ถ้าเขียนเฉพาะตอนกดใน dock แผงที่ปิดใน dock จะเปิดเองตอนสลับห้อง เพราะ Room อ่านค่าใหม่ทุกห้อง ซึ่งแย่กว่า — ถ้าผิด: เปิดแอปที่ 1200 px แล้วขยายจอ แผงที่เคยเปิดค้างจะถูกจำเป็นปิด
 - R17: ปุ่มตอบกลับตอนชี้และพื้นแถวตอนชี้ขึ้นตามชนิด pointer (`pointer: fine`) ไม่ใช่ตามความกว้าง หน้าต่างแคบที่ใช้เมาส์จึงเห็นด้วย — spec ข้อ 7.1 ผูกกับ `hover`/`pointer` และปุ่ม "…" เดิมก็ทำแบบนี้อยู่แล้ว มือถือและ iPad ที่ใช้นิ้วไม่เปลี่ยน — ถ้าผิด: ผูกเพิ่มกับ `useLayout() !== 'narrow'`
+- R18: Alt+↑/↓ เดินตามรายการแชทเต็มที่เรียงแล้ว ไม่ใช่ตามผลค้นหาในช่องค้นหาของแท็บแชท (คำค้นเป็น state ในหน้า Chats) — spec ข้อ 7.3 พูดถึง "ลำดับในรายการแชท" — ถ้าผิด: ตอนกรองรายการอยู่ Alt+↓ อาจไปห้องที่ไม่อยู่ในผลค้น
 
 ## Task 1 — Figma
 
@@ -104,3 +105,11 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - review: spec ✅ · quality Approved
 - minor (deferred): M7-1 พื้นแถวตอนชี้ (`surface`) ใกล้สีฟองของอีกฝั่งมาก ฟองแทบกลืนไปกับแถว → เช็กในเบราว์เซอร์ Task 11 · M7-2 `flex-row` ซ้ำสองทาง และ wrapper ว่างได้ · M7-3 ไม่มีเทสต์ฝั่งข้อความเรา · M7-4 เทสต์เช็ก class ไม่ได้เช็ก hover จริง
 - Task 7: complete (commits 515a889..7e44370, review clean)
+
+### Task 8 — Alt+↑/↓
+- implementer: sonnet · review: sonnet · commit 500662a · client 970/970
+- review รอบแรก: Important 2 ข้อ — I8-1 Alt+↑/↓ ทำงานหลัง viewer และ modal (viewer เปิดอยู่แล้ว Alt+↓ ไปห้องแรก) · I8-2 ขาดเทสต์จากแท็บอื่น, Alt+↑ ตอนไม่มีห้องเปิด, Alt+↑ ที่ห้องแรก และลำดับที่มีห้องว่างผ่านรายการจริง
+- minor (deferred): M8-1 `preventDefault` ที่ปลายรายการ (ไม่ได้บอกไว้) · M8-2 คอมเมนต์หัว `shortcutsNav.test.tsx` คัดมาจาก wideShell · M8-3 fixture ที่ไม่ได้ใช้ · M8-4 สร้าง `roomPreview` ทุกห้องทุกครั้งที่กด · M8-5 `latest.current` เขียนระหว่าง render
+- Task 8: fix round 1/5 (3 addressed, 0 open — I8-1 ไม่ทำงานหลัง viewer และ dialog (`[aria-modal="true"], [role="dialog"], [role="alertdialog"]`) แผงข้างห้องใน dock ไม่มี role นี้จึงยังใช้ได้, I8-2 เทสต์ครบ, M8-2 คอมเมนต์; commits 500662a..3df4a48) · re-review: sonnet · client 974/974
+- minor (deferred): M8-6 selector ของ modal เป็นแบบทั้งหน้า ถ้าวันหลังมี element `role="dialog"` ค้างใน DOM คีย์ลัดจะเงียบไป · ⚠️ Task 11 เช็กในเบราว์เซอร์จริงว่า dialog ของ kit ที่ปิดแล้วไม่ค้าง `role="alertdialog"` ใน DOM
+- Task 8: complete (commits c832259..3df4a48, review clean after 1 fix round)
