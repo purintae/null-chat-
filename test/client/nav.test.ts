@@ -651,6 +651,29 @@ describe('NavProvider reset (signing in or out starts over)', () => {
     expect([location.pathname, nav.tab]).toEqual(['/', 'chats']);
   });
 
+  it('a second reset before the first walk\'s popstate: still one walk, and history ends as the second one\'s (F-M5)', async () => {
+    await act(async () => nav.switchTab('activity'));
+    await act(async () => nav.push({ name: 'more', page: 'devices' }));
+    expect([history.state, nav.tab, nav.depth]).toEqual([{ nullChatNav: 2 }, 'activity', 1]);
+    // Hold the walk back, as a real browser does until its popstate (the rail's tab, then its avatar, in a quick pair).
+    const real = history.go.bind(history);
+    const held: number[] = [];
+    const spy = vi.spyOn(history, 'go').mockImplementation((d?: number) => void held.push(d ?? 0));
+    await act(async () => {
+      nav.reset({ name: 'more', page: 'profile' });
+      nav.reset({ name: 'friend', userId: 'u9' });
+    });
+    expect(held).toEqual([-2]);
+    expect(nav.route).toEqual({ name: 'friend', userId: 'u9' });
+    spy.mockRestore();
+    await act(async () => real(held[0]));
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/u/u9', { nullChatNav: 2 }, 'friends', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/friends', { nullChatNav: 1 }, 'friends', 0]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab]).toEqual(['/', 'chats']);
+  });
+
   it('from the base to another screen: history is rewritten in place, no walk', async () => {
     expect([nav.tab, nav.depth, history.state]).toEqual(['chats', 0, { nullChatNav: 0 }]);
     const spy = vi.spyOn(history, 'go');

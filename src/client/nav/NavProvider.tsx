@@ -183,6 +183,9 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
     const startOver = (next: NavState) => {
       const s = cur.current;
       commit(next, false);
+      // A walk already on its way (a tab on the rail, then its avatar, before the popstate): no second
+      // one. Its popstate rewrites history to whatever is current then, which is now next.
+      if (resetting) return;
       const above = model.historyIndex(s);
       if (above === 0) return rewrite(next);
       clearTimeout(pending);
