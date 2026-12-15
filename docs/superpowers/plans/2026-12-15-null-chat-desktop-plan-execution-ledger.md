@@ -43,9 +43,32 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - R2: แถวที่เปิดอยู่ (`aria-current="page"` + พื้น `chip`) ทำในเมนูเพิ่มเติมด้วย ไม่ใช่แค่ `Chats` กับ `Friends` — spec ข้อ 5.3 พูดถึง "แถวในคอลัมน์กลาง" ทุกแท็บ และ Task 1 วาดเมนูเพิ่มเติมที่เปิดหน้าย่อยไว้ — ถ้าผิด: เพิ่มโค้ดเล็กน้อยใน `More.tsx` ที่ถอดออกได้
 - R3: คลิกรูป (`leading`) บนหัวห้องก็เปิด/ปิดแผงเหมือนคลิกชื่อ — spec ข้อ 5.4 เขียนว่า "ชื่อหรือรูป" spec ชนะแผน — ถ้าผิด: ถอด handler ที่รูปออก
 - R4: Esc ปิดแถบ "ตอบกลับ"/"กำลังแก้ไข" ตามเดิม (เฉพาะตอนโฟกัสอยู่ในช่องพิมพ์) ไม่ขยายเป็นระดับหน้าต่าง — ตอนแถบนี้เปิด ช่องพิมพ์ได้โฟกัสอยู่แล้ว และ spec ข้อ 7.3 ต้องการแค่ว่าไม่ปิดห้อง — ถ้าผิด: Jean กด Esc หลังคลิกที่อื่นแล้วแถบไม่ปิด ต้องเพิ่ม listener ระดับห้อง
+- R5: `wide` ส่งเข้า `NavProvider` ที่ `src/client/main.tsx` ไม่ใช่ `App.tsx` ตามแผน — `NavProvider` mount อยู่ที่ `main.tsx:22` จึงใช้ component เล็ก ๆ ที่เรียก `useLayout()` ครอบไว้ โดย provider ต้องไม่ mount ใหม่ตอน `wide` เปลี่ยน — ถ้าผิด: ย้ายจุดส่งค่า ไม่กระทบพฤติกรรม
+- R6: บนคอม หน้าที่เปิดจาก "ในหน้า" ที่เปิดอยู่ในพื้นที่หลัก (ไม่ใช่ห้อง) ต้องซ้อน ไม่แทน — spec ข้อ 6 และ 5.3 (ปุ่มกลับของชั้นที่สอง) ชนะแผนที่เขียนว่า openWide แทนหน้าเดิมเสมอ วันนี้มีจริงหนึ่งที่: เพิ่มเติม › การแจ้งเตือน › "ดูวิธีติดตั้ง" (`more/Notifications.tsx:69`) ทำโดยให้ `openWide` รับที่มา (`'list' | 'page'`, ค่าเริ่มต้น `'list'`) และให้ nav module มี provider ที่ทำให้ `useNav().push` ใต้หน้านั้นส่ง `'page'` ซึ่ง Task 4 ครอบหน้าในพื้นที่หลัก — ถ้าผิด: ถอด provider ออก พฤติกรรมกลับเป็นแทนหน้าเดิม
+- R7 (ถอน 2026-12-15 หลัง review Task 3): ~~Task 3 ตัดสินว่าจะ replace หรือเขียน history ใหม่ด้วยการเทียบ seed แทนกติกา "แท็บเดิมและ historyIndex เท่าเดิม" ในแผน — ผลใน history เหมือนกันทุกกรณีที่เทสต์ และกรณีข้ามแท็บ seed ต่างที่ฐานเสมอ — ถ้าผิด: แก้ 2 บรรทัดใน `wideHistoryOp`~~ — reviewer พบว่าการ replace ข้ามแท็บเก็บ forward entry ไว้ (เช่น `/r/a/v/x` หลัง back จาก viewer) ส่วนกติกาของแผนเขียน history ใหม่ จึงกลับไปใช้กติกาของแผนตรงตัว
+- R8: ไม่มีแอนิเมชันเลื่อนตอนเปิดจากคอลัมน์กลาง (spec ข้อ 6) ไปทำใน Task 4 ตามแผน ไม่ใช่ Task 3
 
 ## Task 1 — Figma
 
-(รอ)
+- 2026-12-15 controller วาด Section "v1.x · Desktop ร่าง 3 (หน้าที่เหลือ ตาม spec ข้อ 10)" node `3476:3570` https://www.figma.com/design/x3dNZZSb9ytPylLnvnNRV9/Playground?node-id=3476-3570 (13 ภาพ × Light/Dark = 26 frame, clone จากร่าง 2 และหน้ามือถือเดิม ใช้ตัวแปรสี `Null[Chat] color` สลับ Dark ด้วย variable mode)
+  - spec ข้อ 10.1 → A1–A4 พื้นที่หลักว่างของสี่แท็บ · 10.2 → B1 หน้าของเพื่อน, B2 เพิ่มเพื่อน · 10.3 → A3 แท็บการแจ้งเตือน, B3 เพิ่มเติม › การแจ้งเตือน · 10.4 + 10.8 → C1 ฟองกว้างสุด 480 px + tooltip บนแถบซ้าย · 10.5 → C2 · 10.6 → C3, C4 · 10.7 → C5 · 10.9 → C6
+  - ระหว่างวาด: ผูกสีที่ร่าง 2 ฮาร์ดโค้ดไว้ 86 จุดเข้ากับตัวแปรสีเดิม (หัวคอลัมน์, หัวห้อง ฯลฯ) ให้โหมดมืดถูก และช่องค้นหาของ iOS kit ใช้ mode Dark ของ collection "Colors"
+- R9: หน้าของเพื่อน (B1) ไม่มีแถบหัวบนคอม เพราะบนมือถือ `FriendPage` ไม่มีชื่อหัว (`NavBar` ไม่มี title) แถบหัวว่าง ๆ ที่ไม่มีทั้งปุ่มกลับและชื่อจึงไม่มีประโยชน์ — ถ้าผิด: Task 5 แสดงแถบหัวว่างแทน
+- R10: เมนูของข้อความอีกฝั่ง (C2) มีแค่ "ตอบกลับ" กับ "คัดลอก" ตามสิทธิ์เดิม (แก้ไขกับยกเลิกส่งเป็นของข้อความเรา) — ตามที่แอปทำอยู่แล้ว
+- R11: แถวของเราในรายชื่อสมาชิก (C6) อยู่ต่อจากเจ้าของกลุ่ม ชื่อ "Jean Purin (คุณ)" — งานของ v2 ตัดสินจริงตอนนั้น
+- ผล: รอ Jean ตรวจ
 
 ## Tasks
+
+### Task 2 — ช่วงความกว้าง
+- implementer: sonnet · review: sonnet · spec ✅ · quality Approved · client 897/897
+- minor (deferred): M2-1 test ใช้ `Set` เก็บ listener ทำให้จับการถอด listener ไม่ครบทั้งสอง query ไม่ได้ · M2-2 `snapshot()` สร้าง `MediaQueryList` ใหม่ทุกครั้ง · M2-3 `useLayout` คำนวณซ้ำแทนการใช้ `layoutFor`
+- Task 2: complete (commits b4bb90e..f1279fc, review clean)
+
+### Task 3 — Navigator โหมดกว้าง
+- implementer: opus · review: opus · commits 359dc7a, b0ba7e1 (R6) · client 917/917
+- review รอบแรก: spec ❌ เฉพาะ R7 · Important 1 ข้อ (I3-1: cross-tab `replace` เก็บ forward entry ต่างจากกติกาของแผน happy-dom ซ่อนไว้เพราะ `replaceState` ตัด forward entry)
+- minor (deferred): M3-1 เทสต์ R6 "จากรายการ" แยก replace กับ push ได้แค่จากการ back ท้ายสุด · M3-2 `isWide.current = wide` เขียน ref ระหว่าง render · M3-3 `replace` ในโหมดกว้างเริ่ม rewrite ได้ระหว่างที่ walk ก่อนหน้ายังไม่จบ (ไม่มีจุดเรียกตอนนี้) · M3-4 Task 4 ต้องครอบหน้าในพื้นที่หลักด้วย `NavFromPage` และ review ต้องเช็กการคลิกชื่อห้อง · M3-5 `LayoutNav` ใน `main.tsx` ไม่มีเทสต์
+- Task 3: fix round 1/5 (1 addressed, 0 open — I3-1 tab change เขียน history ใหม่ตามกติกาของแผน; commits b0ba7e1..8a584c8) · re-review: sonnet · client 920/920
+- minor (deferred): M3-6 การ replace ในแท็บเดิมยังเก็บ forward entry ในเบราว์เซอร์จริง (ตามกติกาของแผน) · M3-7 `wideHistoryOp` ดูแค่ index ไม่ดูหน้าข้างล่าง (ไม่มีทางเกิดกับ route ตอนนี้)
+- Task 3: complete (commits f1279fc..8a584c8, review clean after 1 fix round)
