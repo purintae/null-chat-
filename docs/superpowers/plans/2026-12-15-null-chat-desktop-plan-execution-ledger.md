@@ -54,6 +54,8 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - R16: ค่าที่จำของแผงขวา (`nullchat:roomPanel`) เขียนทุกครั้งที่อยู่ในช่วง dock รวมตอนขยายหน้าต่างจาก wide เข้า dock ด้วย (สถานะที่เห็นตอนนั้นจึงถูกจำ) — ถ้าเขียนเฉพาะตอนกดใน dock แผงที่ปิดใน dock จะเปิดเองตอนสลับห้อง เพราะ Room อ่านค่าใหม่ทุกห้อง ซึ่งแย่กว่า — ถ้าผิด: เปิดแอปที่ 1200 px แล้วขยายจอ แผงที่เคยเปิดค้างจะถูกจำเป็นปิด
 - R17: ปุ่มตอบกลับตอนชี้และพื้นแถวตอนชี้ขึ้นตามชนิด pointer (`pointer: fine`) ไม่ใช่ตามความกว้าง หน้าต่างแคบที่ใช้เมาส์จึงเห็นด้วย — spec ข้อ 7.1 ผูกกับ `hover`/`pointer` และปุ่ม "…" เดิมก็ทำแบบนี้อยู่แล้ว มือถือและ iPad ที่ใช้นิ้วไม่เปลี่ยน — ถ้าผิด: ผูกเพิ่มกับ `useLayout() !== 'narrow'`
 - R18: Alt+↑/↓ เดินตามรายการแชทเต็มที่เรียงแล้ว ไม่ใช่ตามผลค้นหาในช่องค้นหาของแท็บแชท (คำค้นเป็น state ในหน้า Chats) — spec ข้อ 7.3 พูดถึง "ลำดับในรายการแชท" — ถ้าผิด: ตอนกรองรายการอยู่ Alt+↓ อาจไปห้องที่ไม่อยู่ในผลค้น
+- R19: Task 9 แก้เทสต์ของ Task 8 ใน `shortcutsNav.test.tsx` (ครึ่งที่บอกว่า Cmd/Ctrl+K ปล่อยให้เบราว์เซอร์ "จนกว่าจะมีกล่องค้น") — เป็นพฤติกรรมชั่วคราวที่ Task 9 ตั้งใจแทน ไม่ใช่ assertion ของเทสต์เดิมก่อนแผนนี้ จึงไม่ขัด Global Constraints — ถ้าผิด: ไม่มี (พฤติกรรมใหม่มีเทสต์ใน `quickSwitcherShell.test.tsx`)
+- R20: Cmd/Ctrl+K ไม่ทำงานตอนมี modal อื่นเปิดอยู่ (viewer, ครอปรูป, dialog ยืนยัน, แผงลอย) และไม่ preventDefault — กล่องค้นจะไม่ซ้อนบน modal อื่น — ถ้าผิด: ตอนแผงลอยเปิด (800–1279 px) ต้องปิดแผงก่อนจึงกด Cmd/Ctrl+K ได้
 
 ## Task 1 — Figma
 
@@ -113,3 +115,9 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - Task 8: fix round 1/5 (3 addressed, 0 open — I8-1 ไม่ทำงานหลัง viewer และ dialog (`[aria-modal="true"], [role="dialog"], [role="alertdialog"]`) แผงข้างห้องใน dock ไม่มี role นี้จึงยังใช้ได้, I8-2 เทสต์ครบ, M8-2 คอมเมนต์; commits 500662a..3df4a48) · re-review: sonnet · client 974/974
 - minor (deferred): M8-6 selector ของ modal เป็นแบบทั้งหน้า ถ้าวันหลังมี element `role="dialog"` ค้างใน DOM คีย์ลัดจะเงียบไป · ⚠️ Task 11 เช็กในเบราว์เซอร์จริงว่า dialog ของ kit ที่ปิดแล้วไม่ค้าง `role="alertdialog"` ใน DOM
 - Task 8: complete (commits c832259..3df4a48, review clean after 1 fix round)
+
+### Task 9 — Cmd/Ctrl+K
+- implementer: opus · review: opus · commit 403a4ff · client 992/992 · start JS 223.63 KB · `QuickSwitcher-*.js` แยก chunk 1.82 KB gzip
+- review: spec ✅ · quality Approved
+- minor (deferred): M9-1 โหลด chunk ไม่สำเร็จแล้วกล่องปิดเงียบ ๆ และเสียจนรีโหลดหน้า (ควรมี toast) · M9-2 ช่องค้นไม่มีวงโฟกัสให้เห็น · M9-3 `aria-expanded` ตายตัว และข้อความ "ไม่พบ…" ไม่อยู่ใน live region · M9-4 กล่องว่างตอน rooms ยังเป็น null · M9-5 NFC ไม่รวม ำ กับ ํ+า · M9-6 ⚠️ Task 11 เช็กโฟกัสหลังเปิดห้องจากกล่องค้น · M9-7 harness ของ `quickSwitcherShell.test.tsx` คัดมาทั้งก้อน · M9-8 → R19 · M9-9 ชื่อ `QuickSwitch` กับ `QuickSwitcher` ใกล้กัน · M9-10 มือถือโหลด chunk กล่องค้นล่วงหน้าตอนว่าง (1.8 KB)
+- Task 9: complete (commits 294658e..403a4ff, review clean)
