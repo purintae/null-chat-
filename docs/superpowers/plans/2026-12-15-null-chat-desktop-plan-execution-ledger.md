@@ -165,4 +165,6 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - Controller ตรวจซ้ำในเบราว์เซอร์หลัง fix wave (local): 33/33 ผ่าน รวม 6 ข้อใหม่ — `/signin` ที่ 1024 ยังมีปุ่มกลับ, หัวห้องบนคอมไม่มีลูกศร, แผงลอยเปิดอยู่แล้ว Cmd+K เปิดกล่องค้นได้, Esc ปิดกล่องค้นก่อนแล้วจึงปิดแผง ห้องยังอยู่, Alt+↓ ตอนแผงลอยเปิดไปห้องถัดไปและแผงปิด, Alt+↓ ในช่องค้นหาไม่ทำอะไร
 - Final review: clean
 - Step 3 dev deploy (2026-12-15, commit ของ ledger ล่าสุดบน f7c5bc6): `npm run db:migrate:dev` (ไม่มี migration ใหม่) → `npm run build` → `npx wrangler deploy` · **dev version `5c07e9c9`** https://null-chat-dev.purin-tae1997.workers.dev · หน้าแรกตอบ 200 และเสิร์ฟ entry ของ build นี้
-- Step 4: ส่งรายการตรวจบนเครื่องจริงให้ Jean (รอผล)
+- Step 4: ส่งรายการตรวจบนเครื่องจริงให้ Jean (Mac Safari/Chrome, iPad สองแนว, iPhone, push) → **Jean ตอบในแชท 2026-12-15: "All pass"** ไม่มีข้อแก้
+- Step 6 (ส่วน spec): spec UI ข้อ 2 และข้อ 5.3 ชี้มาที่ spec บนคอมแล้ว
+- Step 5: รอ Jean อนุมัติขึ้น prod ในแชท
