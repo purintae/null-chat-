@@ -17,8 +17,13 @@ export type Chrome = 'floating' | 'opaque';
 /** The one-line switch between the two looks. */
 export const CHROME: Chrome = 'floating';
 
-/** How far past the bar's edge the scroll edge fades out (px). */
-export const FADE = 56;
+/**
+ * How far past the bar's edge the scroll edge fades out (px). 56 in the progressive-edge trial
+ * (c9109e1); back to 28 on 2026-12-15 (Jean, on the iPhone: the wash under the room's header took
+ * too much of the messages). The space under lists (Room's LIST_SPACE, Screen's OVER_TAB_BAR)
+ * follows it.
+ */
+export const FADE = 28;
 /** The blur radii (px) of the progressive blur's layers: weakest (far end) to strongest (next to the bar). */
 export const BLUR_STEPS = [1, 2, 4, 8, 16] as const;
 /** The tint's strength (%) next to and behind the bar. */
