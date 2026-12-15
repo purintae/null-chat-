@@ -250,6 +250,8 @@ export function useLogoutFailedToast() {
  * (from 800 px; the phone has no such key). `onSwitcher` is Cmd/Ctrl+K: while it is a no-op the
  * browser keeps the key. Nothing fires while an IME is composing; only a handled key is prevented.
  */
+const MODAL = '[aria-modal="true"], [role="dialog"], [role="alertdialog"]';
+
 export function useShortcuts(onSwitcher: (() => void) | null) {
   const nav = useNav();
   const { me } = useSession();
@@ -269,7 +271,8 @@ export function useShortcuts(onSwitcher: (() => void) | null) {
         onSwitcher();
         return;
       }
-      if (layout === 'narrow') return;
+      // Not behind the viewer or an open dialog, sheet or float panel: the key does nothing there.
+      if (layout === 'narrow' || nav.route.name === 'viewer' || document.querySelector(MODAL)) return;
       e.preventDefault();
       const ordered = sortRooms((rooms ?? []).map((room) => ({ id: room.id, ...roomPreview(room, states[room.id], me.id) })));
       const current = nav.route.name === 'room' ? nav.route.roomId : null;

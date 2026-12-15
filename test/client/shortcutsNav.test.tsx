@@ -7,10 +7,8 @@ import type { Nav } from '@/client/nav/NavProvider';
 import type { Route } from '@/client/nav/routes';
 
 /**
- * Alt+Up and Alt+Down between chats (desktop spec 7.3) in the real shell. Harness as wideShell.test.tsx.
- * The desktop frame (desktop spec 5–6): the real shell over a fake session and API, in a window the
- * test sizes. At 1024 px the rail, the tab's list and the main area sit side by side; at 393 px the
- * phone shell is back, and crossing the edge keeps the open room and its draft.
+ * Alt+Up and Alt+Down between chats (desktop spec 7.3) in the real shell, over a fake session and API
+ * (the harness of wideShell.test.tsx) in a window the test sizes.
  */
 const fake = vi.hoisted(() => ({
   setActiveRoom: [] as (string | null)[],
@@ -20,6 +18,8 @@ const fake = vi.hoisted(() => ({
   roomsGate: Promise.resolve(),
   activityPage: { items: [] as unknown[], seenAt: 0, unseen: 0, hasMore: false },
   seen: 0,
+  /** A third chat without messages joins the list. */
+  extra: false,
   /** What api.sessions answers (my signed-in devices). */
   sessions: [] as { id: string; deviceLabel: string; lastSeenAt: number; current: boolean }[],
   session: {
@@ -45,6 +45,7 @@ vi.mock('@/client/session', () => ({ useSession: () => fake.session }));
 const peer = (userId: string, name: string, roomId: string): Peer => ({ userId, username: `${name.toLowerCase()}-aaaaaa`, profileName: name, avatarId: null, online: false, roomId });
 const mint = peer('u2', 'Mint', 'r1');
 const nok = peer('u3', 'Nok', 'r2');
+const pim = peer('u4', 'Pim', 'r3');
 const msg = (roomId: string, seq: number, senderId: string): Message => ({
   id: `${roomId}-m${seq}`, roomId, seq, senderId, type: 'text', text: `ข้อความ ${seq}`, entities: [], attachmentIds: [], attachments: [],
   replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: 1_000 + seq, editedAt: null, deletedAt: null,
@@ -58,7 +59,7 @@ vi.mock('@/client/api', async (importOriginal) => ({
   api: {
     rooms: async () => {
       await fake.roomsGate;
-      return [summary('r1', mint, 3), summary('r2', nok, 2)];
+      return [summary('r1', mint, 3), summary('r2', nok, 2), ...(fake.extra ? [{ ...summary('r3', pim, 0), lastMessage: null, lastCursor: 0 }] : [])];
     },
     history: async () => [],
     friends: async () => ({
@@ -170,6 +171,7 @@ beforeEach(() => {
   fake.roomsGate = Promise.resolve();
   fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
   fake.seen = 0;
+  fake.extra = false;
   fake.sessions = [];
   history.replaceState(null, '', '/');
 });
@@ -220,4 +222,58 @@ it('does not fire while composing, and leaves Cmd+K to the browser until the swi
   let e!: KeyboardEvent;
   await act(async () => void (e = key({ key: 'k', metaKey: true })));
   expect(e.defaultPrevented).toBe(false);
+});
+
+it('from another tab, Alt+ArrowDown opens the first chat and Alt+ArrowUp the last', async () => {
+  await mount(1024, { name: 'tab', tab: 'friends' });
+  await vi.waitFor(() => expect(nav.tab).toBe('friends'));
+  await act(async () => void key({ key: 'ArrowDown', altKey: true }));
+  await vi.waitFor(() => expect(roomShown()).toBe('r1'));
+  expect(nav.tab).toBe('chats');
+  await act(async () => nav.push({ name: 'tab', tab: 'more' }));
+  await act(async () => void key({ key: 'ArrowUp', altKey: true }));
+  await vi.waitFor(() => expect(roomShown()).toBe('r2'));
+  expect(nav.tab).toBe('chats');
+});
+
+it('Alt+ArrowUp with no room opens the last chat, and from the first chat does nothing', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(host.textContent).toContain('Mint'));
+  await act(async () => void key({ key: 'ArrowUp', altKey: true }));
+  await vi.waitFor(() => expect(roomShown()).toBe('r2'));
+  await act(async () => void key({ key: 'ArrowUp', altKey: true }));
+  await vi.waitFor(() => expect(roomShown()).toBe('r1'));
+  await act(async () => void key({ key: 'ArrowUp', altKey: true }));
+  expect(roomShown()).toBe('r1');
+});
+
+it('a chat with no messages sits last in the walk', async () => {
+  fake.extra = true;
+  await mount(1024);
+  await vi.waitFor(() => expect(host.textContent).toContain('Pim'));
+  const seen: (string | null)[] = [];
+  for (let i = 0; i < 3; i++) {
+    await act(async () => void key({ key: 'ArrowDown', altKey: true }));
+    await vi.waitFor(() => expect(roomShown()).not.toBeNull());
+    seen.push(roomShown());
+  }
+  expect(seen).toEqual(['r1', 'r2', 'r3']);
+});
+
+it('does nothing behind the viewer or an open dialog', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(host.textContent).toContain('Mint'));
+  await act(async () => nav.push({ name: 'viewer', roomId: 'r1', attachmentId: 'a1' }));
+  let e!: KeyboardEvent;
+  await act(async () => void (e = key({ key: 'ArrowDown', altKey: true })));
+  expect(nav.route.name).toBe('viewer');
+  expect(e.defaultPrevented).toBe(false);
+  await act(async () => nav.back());
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.append(dialog);
+  await act(async () => void (e = key({ key: 'ArrowDown', altKey: true })));
+  expect(roomShown()).toBeNull();
+  expect(e.defaultPrevented).toBe(false);
+  dialog.remove();
 });
