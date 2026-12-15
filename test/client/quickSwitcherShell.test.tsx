@@ -155,7 +155,17 @@ async function mount(width: number, initial: Route = { name: 'tab', tab: 'chats'
   );
 }
 
+/** navigator.platform as the test sets it: a Mac (Cmd+K) unless a test says otherwise (R24). */
+const platform = { value: 'MacIntel' };
+beforeAll(() => {
+  Object.defineProperty(navigator, 'platform', { configurable: true, get: () => platform.value });
+});
+afterAll(() => {
+  delete (navigator as { platform?: string }).platform;
+});
+
 beforeEach(() => {
+  platform.value = 'MacIntel';
   vi.stubGlobal('matchMedia', matchMedia);
   vi.stubGlobal('requestIdleCallback', () => 0);
   vi.stubGlobal('cancelIdleCallback', () => {});
@@ -215,6 +225,8 @@ it('at 1024 px: Cmd+K from the composer with "ร่าง" typed, then Esc, lea
 });
 
 it('at 1024 px: Ctrl+K, ArrowDown and Enter opens the second chat in the main area', async () => {
+  // Not a Mac: Ctrl+K is the key there (R24).
+  platform.value = 'Win32';
   await mount(1024);
   await vi.waitFor(() => expect(host.textContent).toContain('Mint'));
   await act(async () => void key({ key: 'k', ctrlKey: true }));
@@ -272,6 +284,31 @@ it('Cmd+K does nothing while composing, behind the viewer or behind another dial
   await act(async () => void (e = key({ key: 'k', metaKey: true })));
   expect(e.defaultPrevented).toBe(false);
   dialog.remove();
+  await act(async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  });
+  expect(input()).toBeNull();
+});
+
+it('on a Mac only Cmd+K opens it: Ctrl+K is left to the field (delete to the end of the line) (R24)', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(host.textContent).toContain('Mint'));
+  let e!: KeyboardEvent;
+  await act(async () => void (e = key({ key: 'k', ctrlKey: true })));
+  expect(e.defaultPrevented).toBe(false);
+  await act(async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  });
+  expect(input()).toBeNull();
+});
+
+it('elsewhere only Ctrl+K opens it: Cmd (the Windows key) + K is left to the system (R24)', async () => {
+  platform.value = 'Win32';
+  await mount(1024);
+  await vi.waitFor(() => expect(host.textContent).toContain('Mint'));
+  let e!: KeyboardEvent;
+  await act(async () => void (e = key({ key: 'k', metaKey: true })));
+  expect(e.defaultPrevented).toBe(false);
   await act(async () => {
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
   });

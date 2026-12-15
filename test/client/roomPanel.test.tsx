@@ -451,3 +451,42 @@ it('the friend page still has its "แชท" button', async () => {
   await vi.waitFor(() => expect(chat()).toBeDefined());
   await vi.waitFor(() => expect(host.querySelector('main h1')?.textContent).toBe('Mint'));
 });
+
+// R23: the floating panel is no modal for the shortcuts (spec 7.3's Esc order puts the Cmd/Ctrl+K box over it).
+const keyOn = (target: EventTarget, init: KeyboardEventInit) => {
+  const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+  act(() => void target.dispatchEvent(e));
+  return e;
+};
+const switcherInput = () => document.querySelector<HTMLInputElement>('[role="combobox"]');
+
+it('1024 px, floating panel open: Ctrl+K opens the switcher; Esc closes the switcher only, a second Esc the panel', async () => {
+  await openRoom(1024);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+  // happy-dom is no Mac: Ctrl+K (R24).
+  const e = keyOn(document.activeElement!, { key: 'k', ctrlKey: true });
+  expect(e.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(switcherInput()).not.toBeNull());
+  await vi.waitFor(() => expect(document.activeElement).toBe(switcherInput()));
+  expect(panel()).not.toBeNull();
+
+  keyOn(switcherInput()!, { key: 'Escape' });
+  await vi.waitFor(() => expect(switcherInput()).toBeNull());
+  expect(panel()).not.toBeNull();
+
+  keyOn(document.activeElement ?? document.body, { key: 'Escape' });
+  await vi.waitFor(() => expect(panel()).toBeNull());
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+});
+
+it('1024 px, floating panel open: Alt+ArrowDown opens the next chat and the panel is closed', async () => {
+  await openRoom(1024);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+  const e = keyOn(document.activeElement!, { key: 'ArrowDown', altKey: true });
+  expect(e.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(nav.route).toEqual({ name: 'room', roomId: 'r2' }));
+  await vi.waitFor(() => expect(titleButton()?.textContent).toContain('Nok'));
+  expect(panel()).toBeNull();
+});

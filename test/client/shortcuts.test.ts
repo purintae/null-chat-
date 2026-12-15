@@ -1,20 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import { adjacentRoom, shortcutOf } from '@/client/lib/shortcuts';
+import { adjacentRoom, inOtherTextField, shortcutOf } from '@/client/lib/shortcuts';
 import { sortRooms } from '@/client/lib/roomPreview';
 
 const k = (key: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing', boolean>> = {}) =>
   ({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, isComposing: false, ...mods });
 
 it('reads the shortcuts', () => {
-  expect(shortcutOf(k('k', { metaKey: true }))).toBe('switcher');
-  expect(shortcutOf(k('k', { ctrlKey: true }))).toBe('switcher');
-  expect(shortcutOf(k('K', { metaKey: true, shiftKey: true }))).toBeNull();
-  expect(shortcutOf(k('ArrowUp', { altKey: true }))).toBe('prevRoom');
-  expect(shortcutOf(k('ArrowDown', { altKey: true }))).toBe('nextRoom');
-  expect(shortcutOf(k('ArrowDown', { altKey: true, shiftKey: true }))).toBeNull();
-  expect(shortcutOf(k('k', { metaKey: true, isComposing: true }))).toBeNull();
-  expect(shortcutOf(k('Tab', { ctrlKey: true }))).toBeNull();
-  expect(shortcutOf(k('1', { metaKey: true }))).toBeNull();
+  for (const mac of [true, false]) {
+    expect(shortcutOf(k('K', { metaKey: mac, ctrlKey: !mac, shiftKey: true }), mac)).toBeNull();
+    expect(shortcutOf(k('ArrowUp', { altKey: true }), mac)).toBe('prevRoom');
+    expect(shortcutOf(k('ArrowDown', { altKey: true }), mac)).toBe('nextRoom');
+    expect(shortcutOf(k('ArrowDown', { altKey: true, shiftKey: true }), mac)).toBeNull();
+    expect(shortcutOf(k('k', { metaKey: mac, ctrlKey: !mac, isComposing: true }), mac)).toBeNull();
+    expect(shortcutOf(k('Tab', { ctrlKey: true }), mac)).toBeNull();
+    expect(shortcutOf(k('1', { metaKey: true }), mac)).toBeNull();
+  }
+});
+
+it('opens the switcher with Cmd+K on a Mac and Ctrl+K elsewhere, never the other one (R24)', () => {
+  expect(shortcutOf(k('k', { metaKey: true }), true)).toBe('switcher');
+  // On a Mac, Ctrl+K in a text field is the system's "delete to the end of the line".
+  expect(shortcutOf(k('k', { ctrlKey: true }), true)).toBeNull();
+  expect(shortcutOf(k('k', { ctrlKey: true }), false)).toBe('switcher');
+  expect(shortcutOf(k('k', { metaKey: true }), false)).toBeNull();
+  expect(shortcutOf(k('k', { metaKey: true, ctrlKey: true }), true)).toBeNull();
+  expect(shortcutOf(k('k', { metaKey: true, ctrlKey: true }), false)).toBeNull();
+});
+
+it('tells a text field other than the room\'s composer (R26)', () => {
+  const el = (html: string) => {
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    return host.firstElementChild as HTMLElement;
+  };
+  expect(inOtherTextField(el('<input type="search">'))).toBe(true);
+  expect(inOtherTextField(el('<input>'))).toBe(true);
+  expect(inOtherTextField(el('<input type="password">'))).toBe(true);
+  expect(inOtherTextField(el('<textarea></textarea>'))).toBe(true);
+  expect(inOtherTextField(el('<textarea id="composer"></textarea>'))).toBe(false);
+  expect(inOtherTextField(el('<input type="checkbox">'))).toBe(false);
+  expect(inOtherTextField(el('<button>x</button>'))).toBe(false);
+  expect(inOtherTextField(null)).toBe(false);
+  expect(inOtherTextField(window)).toBe(false);
+  const editable = el('<div contenteditable="true"><span>a</span></div>');
+  document.body.append(editable);
+  expect(inOtherTextField(editable)).toBe(true);
+  editable.remove();
 });
 
 it('walks the chat list without wrapping', () => {

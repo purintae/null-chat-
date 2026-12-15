@@ -7,7 +7,8 @@ import { otherRoomToast } from '../lib/otherRoomToast';
 import { short } from '../lib/room';
 import type { SwitchEntry } from '../lib/quickSwitch';
 import { previewText, roomPreview, sortRooms } from '../lib/roomPreview';
-import { adjacentRoom, shortcutOf } from '../lib/shortcuts';
+import { currentMacKeyboard } from '../lib/platform';
+import { adjacentRoom, inOtherTextField, shortcutOf } from '../lib/shortcuts';
 import { useNav } from '../nav/NavProvider';
 import type { MorePage, Route, Tab } from '../nav/routes';
 import { Activity, AddFriend, Admin, Blocked, Devices, FriendPage, FriendPicker, Notifications, Password, preloadPages, Profile, Room } from '../pages';
@@ -257,13 +258,15 @@ export function useLogoutFailedToast() {
 /**
  * Desktop keyboard shortcuts (desktop spec 7.3), registered once on `window` by the frame above the
  * shell swap. Alt+Up and Alt+Down open the previous or next chat in the order the chats list shows
- * (from 800 px; the phone has no such key). `onSwitcher` is Cmd/Ctrl+K, at every width (spec 7.2),
- * from the composer too: a press while the switcher is open is kept from the browser and opens no
- * second one; behind the viewer or another dialog, sheet or float panel the browser keeps the key.
- * While `onSwitcher` is null the browser keeps it too. Nothing fires while an IME is composing; only
- * a handled key is prevented.
+ * (from 800 px; the phone has no such key), but not from a text field other than the composer (R26).
+ * `onSwitcher` is Cmd+K on a Mac and Ctrl+K elsewhere (R24), at every width (spec 7.2), from the
+ * composer too: a press while the switcher is open is kept from the browser and opens no second one.
+ * The floating room panel does not count as a layer over them (R23: spec 7.3 puts the switcher over
+ * it, and another room closes it); behind the viewer, a dialog, a sheet or an open menu the browser
+ * keeps the key. While `onSwitcher` is null the browser keeps it too. Nothing fires while an IME is
+ * composing; only a handled key is prevented.
  */
-const MODAL = '[aria-modal="true"], [role="dialog"], [role="alertdialog"]';
+const MODAL = '[aria-modal="true"]:not([data-room-panel]), [role="dialog"]:not([data-room-panel]), [role="alertdialog"], [role="menu"]';
 const SWITCHER = '[data-quick-switcher]';
 
 /**
@@ -286,7 +289,7 @@ function useShortcuts(onSwitcher: (() => void) | null) {
   latest.current = { nav, me, rooms, states, layout, onSwitcher };
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const action = shortcutOf(e);
+      const action = shortcutOf(e, currentMacKeyboard());
       if (!action) return;
       const { nav, me, rooms, states, layout, onSwitcher } = latest.current;
       if (action === 'switcher') {
@@ -300,8 +303,8 @@ function useShortcuts(onSwitcher: (() => void) | null) {
         onSwitcher();
         return;
       }
-      // Not behind the viewer or an open dialog, sheet or float panel: the key does nothing there.
-      if (layout === 'narrow' || nav.route.name === 'viewer' || document.querySelector(MODAL)) return;
+      // Not behind the viewer or an open dialog, sheet or menu, nor from another text field: the key does nothing there.
+      if (layout === 'narrow' || nav.route.name === 'viewer' || document.querySelector(MODAL) || inOtherTextField(e.target)) return;
       e.preventDefault();
       const ordered = sortRooms((rooms ?? []).map((room) => ({ id: room.id, ...roomPreview(room, states[room.id], me.id) })));
       const current = nav.route.name === 'room' ? nav.route.roomId : null;

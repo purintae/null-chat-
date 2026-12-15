@@ -176,11 +176,12 @@ afterEach(async () => {
 });
 
 const roomShown = () => nav.route.name === 'room' ? nav.route.roomId : null;
-const key = (init: KeyboardEventInit) => {
+const keyOn = (target: EventTarget, init: KeyboardEventInit) => {
   const e = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
-  window.dispatchEvent(e);
+  target.dispatchEvent(e);
   return e;
 };
+const key = (init: KeyboardEventInit) => keyOn(window, init);
 
 it('at 1024 px Alt+ArrowDown opens the first chat, then the next', async () => {
   await mount(1024);
@@ -269,4 +270,66 @@ it('does nothing behind the viewer or an open dialog', async () => {
   expect(roomShown()).toBeNull();
   expect(e.defaultPrevented).toBe(false);
   dialog.remove();
+});
+
+// R26: in a text field other than the room's composer, Alt+Up/Down stay the field's (Option+Down moves the caret on a Mac).
+it('in the chats search field Alt+ArrowDown does nothing and is left to the field', async () => {
+  await mount(1024);
+  const search = await vi.waitFor(() => {
+    const el = host.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  search.focus();
+  let e!: KeyboardEvent;
+  await act(async () => void (e = keyOn(search, { key: 'ArrowDown', altKey: true })));
+  expect(e.defaultPrevented).toBe(false);
+  expect(roomShown()).toBeNull();
+});
+
+it('in a More page\'s field (the profile name) Alt+ArrowDown does nothing', async () => {
+  await mount(1024, { name: 'more', page: 'profile' });
+  const field = await vi.waitFor(() => {
+    const el = host.querySelector<HTMLInputElement>('main input:not([type="file"])');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  field.focus();
+  let e!: KeyboardEvent;
+  await act(async () => void (e = keyOn(field, { key: 'ArrowUp', altKey: true })));
+  expect(e.defaultPrevented).toBe(false);
+  expect(nav.route).toEqual({ name: 'more', page: 'profile' });
+});
+
+it('from the room\'s composer Alt+ArrowDown still opens the next chat', async () => {
+  await mount(1024, { name: 'room', roomId: 'r1' });
+  const composer = await vi.waitFor(() => {
+    const el = host.querySelector<HTMLTextAreaElement>('textarea#composer');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  composer.focus();
+  let e!: KeyboardEvent;
+  await act(async () => void (e = keyOn(composer, { key: 'ArrowDown', altKey: true })));
+  expect(e.defaultPrevented).toBe(true);
+  await vi.waitFor(() => expect(roomShown()).toBe('r2'));
+});
+
+// R23: an open menu is the top layer; the shortcuts stay silent under it.
+it('with a menu open (the attach menu) Alt+ArrowDown does nothing', async () => {
+  await mount(1024, { name: 'room', roomId: 'r1' });
+  const attach = await vi.waitFor(() => {
+    const el = host.querySelector<HTMLButtonElement>('button[aria-label="แนบไฟล์"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  await act(async () => {
+    attach.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    attach.click();
+  });
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+  let e!: KeyboardEvent;
+  await act(async () => void (e = key({ key: 'ArrowDown', altKey: true })));
+  expect(e.defaultPrevented).toBe(false);
+  expect(roomShown()).toBe('r1');
 });
