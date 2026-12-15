@@ -1,8 +1,6 @@
 import { Ban, Bell, ChevronRight, Ellipsis, Laptop, RefreshCw, ShieldCheck, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from 'react';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
-import { GlassCard } from '@/components/liquid-glass/glass-card';
-import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
+import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu';
 import type { ActivityItem, ActivityResolution } from '@/shared/activity';
 import { useActivity, useNow } from '../activity';
 import { api, ApiError } from '../api';
@@ -13,12 +11,12 @@ import { roomsByPeer } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions } from '../rooms';
 import { Avatar } from '../ui/Avatar';
-import { Button } from '../ui/Button';
+import { Button, menuTriggerProps } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
 import { EmptyState } from '../ui/EmptyState';
 import { ROW_PRESSABLE } from '../ui/ListRow';
 import { LoadError, Loading } from '../ui/LoadError';
-import { MENU_ROW, MENU_SURFACE } from '../ui/menu';
+import { GLASS_MENU_CONTENT, GLASS_MENU_ITEM } from '../ui/menu';
 import { Phrases } from '../ui/Phrases';
 import { Screen } from '../ui/Screen';
 import { toast } from '../ui/toast';
@@ -367,24 +365,19 @@ function FriendActions({ item, describedBy, onAnswered }: { item: ActivityItem; 
     <div ref={box} className="mt-[8px] flex flex-wrap items-center gap-[8px]">
       <Button size="sm" label="รับ" aria-describedby={describedBy} disabled={off('accept')} onClick={() => run('accept')} />
       <Button size="sm" kind="secondary" label="ปฏิเสธ" aria-describedby={describedBy} disabled={off('decline')} onClick={() => run('decline')} />
-      {/* Spec 11.2 step 2 as R20 (the message menu): the kit's GlassButton sm is the trigger, so its
-          `size` sets the row's 32 px; the list is UI SDK's menu drawn as the kit's surface card. */}
-      <Menu>
-        <MenuTrigger render={<Button size="sm" kind="secondary" iconOnly icon={Ellipsis} label={`ตัวเลือกเพิ่มเติม ${name}`} disabled={busy !== null && busy !== 'block'} />} />
-        <MenuContent
-          side="bottom"
-          align="start"
-          sideOffset={8}
-          collisionPadding={12}
-          data-glass-skip=""
-          render={<GlassCard {...SURFACE_CARD} className={`min-w-[176px] ${MENU_SURFACE}`} />}
-        >
-          <MenuItem label="บล็อก" destructive onSelect={() => void block()} className={MENU_ROW}>
+      {/* The kit's GlassDropdownMenu: the list grows out of "…" as one body of glass. Its trigger
+          takes GlassButton sm's measures, so the row stays 32 px. */}
+      <GlassDropdownMenu>
+        <GlassDropdownMenuTrigger aria-label={`ตัวเลือกเพิ่มเติม ${name}`} disabled={busy !== null && busy !== 'block'} {...menuTriggerProps('secondary', 'sm')}>
+          <Ellipsis aria-hidden />
+        </GlassDropdownMenuTrigger>
+        <GlassDropdownMenuContent align="start" collisionPadding={12} className={`min-w-[176px] ${GLASS_MENU_CONTENT}`}>
+          <GlassDropdownMenuItem label="บล็อก" destructive onSelect={() => void block()} className={GLASS_MENU_ITEM}>
             <span>บล็อก</span>
             <Ban aria-hidden />
-          </MenuItem>
-        </MenuContent>
-      </Menu>
+          </GlassDropdownMenuItem>
+        </GlassDropdownMenuContent>
+      </GlassDropdownMenu>
     </div>
   );
 }
