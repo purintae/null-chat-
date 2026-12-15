@@ -1,15 +1,13 @@
-import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
 import { FileImage, FileText, Images, Loader, Paperclip, Play, Plus, X, type LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { GlassCard } from '@/components/liquid-glass/glass-card';
-import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
+import { GlassDropdownMenu, GlassDropdownMenuContent, GlassDropdownMenuItem, GlassDropdownMenuSeparator, GlassDropdownMenuTrigger } from '@/components/liquid-glass/glass-dropdown-menu';
 import { FILE_MAX_BYTES } from '@/shared/limits';
 import { prepareForSend } from '../files/prepare';
 import { toLocalAttachments } from '../files/local';
 import { isHeic, prepareFile, type PreparedFile } from '../files/resize';
 import { fileTypeLabel, refusalToasts, type Refused } from '../lib/media';
-import { Button, FOCUS_RING } from '../ui/Button';
-import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from '../ui/menu';
+import { FOCUS_RING, menuTriggerProps } from '../ui/Button';
+import { GLASS_MENU_CONTENT, GLASS_MENU_ITEM } from '../ui/menu';
 import { toast } from '../ui/toast';
 
 // ---- the tray: what is chosen and waiting to be sent (Figma P1.2, Jean's decision 2) ----
@@ -165,39 +163,29 @@ function TrayTile({ item, onRemove }: { item: TrayItem; onRemove(): void }) {
 
 // ---- the + button and its menu (Figma P1) ----
 
-/** A menu that leaves after this long even if its fade-out never reports back. */
-const CLOSED_AFTER_MS = 600;
-
-function Item({ label, sub, icon: Icon, onSelect }: { label: string; sub?: string; icon: LucideIcon; onSelect(): void }): ReactNode {
+/** One choice: the label (and a second line) leading, its icon trailing (D8). `style` carries the kit's place in the queue. */
+function Item({ label, sub, icon: Icon, onSelect, style }: { label: string; sub?: string; icon: LucideIcon; onSelect(): void; style?: CSSProperties }): ReactNode {
   return (
-    <MenuItem label={label} onSelect={onSelect} className={MENU_ROW}>
+    <GlassDropdownMenuItem label={label} onSelect={onSelect} style={style} className={GLASS_MENU_ITEM}>
       <span className="flex flex-col">
         <span>{label}</span>
         {sub && <span className="text-caption text-sub">{sub}</span>}
       </span>
       <Icon aria-hidden />
-    </MenuItem>
+    </GlassDropdownMenuItem>
   );
 }
 
 /**
  * The attach button and its menu: "รูปและวิดีโอ" and "ไฟล์" pick with the system's own sheet (several at a
- * time), "ส่งรูปเป็นไฟล์" picks pictures that go as they are, unshrunk (Figma P1). The menu opens above the
- * button as a glass card, like the message menu; behaviour (focus, arrows, Escape, a press outside) is UI SDK's.
+ * time), "ส่งรูปเป็นไฟล์" picks pictures that go as they are, unshrunk (Figma P1). The kit's
+ * GlassDropdownMenu: the list grows up out of the "+" as one body of glass; behaviour (focus, arrows,
+ * Escape, a press outside, a second press on "+") is UI SDK's.
  */
 export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick(files: File[], asFile: boolean): void }) {
-  const [menu, setMenu] = useState<{ anchor: HTMLElement; open: boolean } | null>(null);
   const media = useRef<HTMLInputElement>(null);
   const any = useRef<HTMLInputElement>(null);
   const original = useRef<HTMLInputElement>(null);
-  const closedAt = useRef(0);
-
-  const closing = menu !== null && !menu.open;
-  useEffect(() => {
-    if (!closing) return;
-    const t = setTimeout(() => setMenu(null), CLOSED_AFTER_MS);
-    return () => clearTimeout(t);
-  }, [closing]);
 
   const take = (asFile: boolean) => (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files ? Array.from(e.target.files) : [];
@@ -209,88 +197,27 @@ export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick(f
 
   return (
     <>
-      <Button
-        kind={menu?.open ? 'primary' : 'secondary'}
-        size="lg"
-        iconOnly
-        icon={Plus}
-        label="แนบไฟล์"
-        disabled={disabled}
-        aria-haspopup="menu"
-        aria-expanded={menu?.open === true}
-        // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={(e) => {
-          const anchor = e.currentTarget;
-          // The press that closed the menu is not a press to open it again.
-          if (performance.now() - closedAt.current < 250) return;
-          setMenu((cur) => (cur?.open ? { ...cur, open: false } : { anchor, open: true }));
-        }}
-      />
+      <GlassDropdownMenu>
+        <GlassDropdownMenuTrigger
+          aria-label="แนบไฟล์"
+          disabled={disabled}
+          // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.
+          onMouseDown={(e) => e.preventDefault()}
+          {...menuTriggerProps('secondary', 'lg')}
+        >
+          <Plus aria-hidden />
+        </GlassDropdownMenuTrigger>
+        <GlassDropdownMenuContent side="top" align="start" collisionPadding={12} aria-label="แนบไฟล์" className={`min-w-[272px] ${GLASS_MENU_CONTENT}`}>
+          <Item label="รูปและวิดีโอ" icon={Images} onSelect={() => media.current?.click()} />
+          <Item label="ไฟล์" icon={Paperclip} onSelect={() => any.current?.click()} />
+          <GlassDropdownMenuSeparator />
+          <Item label="ส่งรูปเป็นไฟล์" sub="ไม่ย่อรูป ได้ไฟล์ต้นฉบับ" icon={FileImage} onSelect={() => original.current?.click()} />
+        </GlassDropdownMenuContent>
+      </GlassDropdownMenu>
       <input {...hidden} ref={media} accept="image/*,video/*" onChange={take(false)} />
       {/* "ไฟล์" means a file: originals, not shrunk (R44). */}
       <input {...hidden} ref={any} onChange={take(true)} />
       <input {...hidden} ref={original} accept="image/*" onChange={take(true)} />
-      {menu && (
-        <AttachMenu
-          anchor={menu.anchor}
-          open={menu.open}
-          onClose={() => {
-            closedAt.current = performance.now();
-            setMenu((cur) => (cur ? { ...cur, open: false } : cur));
-          }}
-          onClosed={() => setMenu(null)}
-          onMedia={() => media.current?.click()}
-          onFile={() => any.current?.click()}
-          onOriginal={() => original.current?.click()}
-        />
-      )}
     </>
-  );
-}
-
-function AttachMenu(p: { anchor: HTMLElement; open: boolean; onClose(): void; onClosed(): void; onMedia(): void; onFile(): void; onOriginal(): void }) {
-  const [controller] = useState(() => createMenuController());
-  const { open, anchor } = p;
-  useEffect(() => {
-    if (!open) controller.close();
-    else if (!controller.isOpen()) void controller.open({ anchor, focus: anchor.matches(':focus-visible') ? 'first' : 'popup' });
-  }, [open, anchor, controller]);
-
-  return (
-    <Menu
-      controller={controller}
-      onOpenChange={(next) => {
-        if (!next) p.onClose();
-      }}
-      onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) p.onClosed();
-      }}
-    >
-      <MenuContent
-        anchor={anchor}
-        side="top"
-        align="start"
-        sideOffset={8}
-        collisionPadding={12}
-        finalFocus={() => anchor}
-        aria-label="แนบไฟล์"
-        data-glass-skip=""
-        render={
-          <GlassCard
-            {...SURFACE_CARD}
-            // The message menu's card and motion: it fades in where it lies; no scale with reduced motion (spec 13).
-            className={`min-w-[272px] ${MENU_SURFACE}`}
-          />
-        }
-      >
-        <div className="flex flex-col">
-          <Item label="รูปและวิดีโอ" icon={Images} onSelect={p.onMedia} />
-          <Item label="ไฟล์" icon={Paperclip} onSelect={p.onFile} />
-          <MenuSeparator className={MENU_SEPARATOR} />
-          <Item label="ส่งรูปเป็นไฟล์" sub="ไม่ย่อรูป ได้ไฟล์ต้นฉบับ" icon={FileImage} onSelect={p.onOriginal} />
-        </div>
-      </MenuContent>
-    </Menu>
   );
 }

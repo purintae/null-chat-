@@ -38,6 +38,29 @@ const TINT: Record<Exclude<ButtonKind, 'ghost'>, string> = {
 /** Icon-only glass buttons are circles: the kit's width for each size, no side padding. */
 const ICON_ONLY: Record<ButtonSize, string> = { sm: 'w-8 !px-0', md: 'w-10 !px-0', lg: 'w-12 !px-0' };
 
+/**
+ * A GlassDropdownMenuTrigger drawn as one of our icon-only tinted buttons. The trigger is a glass
+ * button of the kit's own (40 px, white), so its `className` takes GlassButton's measures for the
+ * size (height, width, icon) and our tint; `!` because the trigger's own classes sit in the same
+ * list. `data-glass-fill` is the kit's own switch (glass-popup.tsx, set by a tinted
+ * GlassButtonGroup): with it the glass takes the button's CSS background whole instead of white
+ * (light) or black (dark), so the trigger matches a tinted GlassButton beside it, and the list
+ * that grows out of it takes the same colour.
+ */
+const TRIGGER_ICON_ONLY: Record<ButtonSize, string> = {
+  sm: 'h-8! w-8! px-0! [&_svg]:size-3.5!',
+  md: 'h-10! w-10! px-0! [&_svg]:size-4!',
+  lg: 'h-12! w-12! px-0! [&_svg]:size-[18px]!',
+};
+const TRIGGER_TINT: Record<Exclude<ButtonKind, 'ghost'>, string> = {
+  primary: 'bg-primary! text-on-primary!',
+  secondary: 'bg-chip! text-ink!',
+  danger: 'bg-danger! text-on-primary!',
+};
+export function menuTriggerProps(kind: Exclude<ButtonKind, 'ghost'>, size: ButtonSize) {
+  return { 'data-glass-fill': '', className: `${TRIGGER_ICON_ONLY[size]} ${TRIGGER_TINT[kind]} border-0! ${GLASS_FOCUS_RING}` };
+}
+
 /** Ghost is a plain button (not glass), so it may set its own height: the kit's measures, token type. */
 const GHOST: Record<ButtonSize, string> = {
   sm: 'h-8 gap-1.5 px-4 text-caption [&_svg]:size-3.5',
