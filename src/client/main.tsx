@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { setGlassTempo } from '@/components/liquid-glass/engine';
 import { App } from './App';
 import { settleBoot } from './lib/staleChunk';
 import { safeStorage } from './lib/storage';
@@ -9,6 +10,12 @@ import { parsePath } from './nav/routes';
 import './styles.css';
 
 followThemeColor(document, (query) => matchMedia(query));
+
+// Every glass motion at the kit's quick tempo (Jean, 2026-12-15: the default felt slow): the same
+// motions in less time, e.g. a dropdown menu in place by 250 ms instead of about 530. A component's
+// own `tempo` prop would still win. The dialog's dim and the toast's slide have fixed times in the
+// kit and do not change.
+setGlassTempo('quick');
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
