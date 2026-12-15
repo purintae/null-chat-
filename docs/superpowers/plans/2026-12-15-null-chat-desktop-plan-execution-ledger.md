@@ -159,3 +159,8 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
   - M10-1: กรอบวางไฟล์ค้างได้ (ยกเลิกลากด้วย Esc หรือ element ใต้เมาส์ถูกลบกลางการลาก) ซึ่งบังห้องทั้งห้อง
   - BR-1 (จากการตรวจในเบราว์เซอร์): ลูกศร ">" หลังชื่อห้องบนคอม
 - Fix wave: ส่งทุกข้อข้างบนให้ implementer ตัวเดียว (opus)
+- Fix wave (opus): 8 commits f608593..f7c5bc6 — 90147dd F-C1 (`wide` เฉพาะตอน shell ที่ login แล้วอยู่บนจอ ผ่าน `useSignedInShell` + `Nav.wide` ให้ NavBar ใช้แถบบนคอมเฉพาะใน shell นั้น: หน้า `/signin` ที่ ≥ 800 px เดิมไม่มีปุ่มกลับด้วย) · 4a0aea2 F-I2 (leaf `Shortcuts`) · 4b1b047 F-I3/F-M9/F-I4/F-M8 · 9e1fb37 F-M6 · c31ebfe F-M5 · 7badfe9 F-M7 · 8a1cdfd M10-1 · f7c5bc6 BR-1 · client 1035/1035 · worker 400/400 · start JS 224.44 KB
+- Re-review (opus): All findings addressed, no new Critical/Important breakage · เทสต์ที่แก้ assertion อยู่ในไฟล์ของแผนนี้เท่านั้น (Task 7–9 ตาม R24/R25) ไฟล์ก่อนแผนได้แค่เทสต์หรือ setup เพิ่ม
+- minor (deferred): MF-1 ตอนแผงลอยเปิด Esc ในช่องค้นหารายการแชทปิดแผงแทนการล้างคำค้น (800–1279 px) · MF-2 watchdog ของกรอบวางไฟล์ 250 ms ต่ำกว่าจังหวะ dragover ตาม spec HTML (350±200 ms) อาจกะพริบใน Safari → ให้ Jean ลองบน Mac Safari · MF-3 `reset` ระหว่าง back ธรรมดายังไม่ประสานกัน (มีมาก่อนแผนนี้) · MF-4 effect ตอน mount ครั้งแรกของ shell ยังวิ่งด้วยกติกามือถือหนึ่ง commit (ไม่มีผลตอนนี้)
+- Controller ตรวจซ้ำในเบราว์เซอร์หลัง fix wave (local): 33/33 ผ่าน รวม 6 ข้อใหม่ — `/signin` ที่ 1024 ยังมีปุ่มกลับ, หัวห้องบนคอมไม่มีลูกศร, แผงลอยเปิดอยู่แล้ว Cmd+K เปิดกล่องค้นได้, Esc ปิดกล่องค้นก่อนแล้วจึงปิดแผง ห้องยังอยู่, Alt+↓ ตอนแผงลอยเปิดไปห้องถัดไปและแผงปิด, Alt+↓ ในช่องค้นหาไม่ทำอะไร
+- Final review: clean
