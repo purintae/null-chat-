@@ -18,6 +18,11 @@ export interface Nav {
    * go back to a screen instead of stacking it again (the friend page's "แชท" from that room).
    */
   below: Route | null;
+  /**
+   * Whether the desktop rules apply (desktop spec 6): a wide window with the signed-in shell on screen
+   * (LayoutNav). The screens before sign-in keep the phone's rules and look at any width (spec 8).
+   */
+  wide: boolean;
   /** Opens r over the current screen. Wide: a room on the chats tab, any other page in place of the open one. */
   push(r: Route): void;
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
@@ -253,13 +258,14 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       depth: state.stack.length,
       first: state.stack[0] ?? null,
       below: model.below(state),
+      wide,
       push: api.push,
       back: api.back,
       switchTab: api.switchTab,
       replace: api.replace,
       reset: api.reset,
     }),
-    [state, api],
+    [state, api, wide],
   );
   return (
     <NavContext value={value}>

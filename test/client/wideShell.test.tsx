@@ -1,4 +1,4 @@
-import { act, type ReactNode } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Message, RoomSummary, ServerMsg } from '@/shared/protocol';
@@ -124,8 +124,9 @@ let closeDrafts: () => void;
 async function mount(width: number, initial: Route = { name: 'tab', tab: 'chats' }) {
   win.width = width;
   const { AppShell } = await import('@/client/AppShell');
-  const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
-  const { useLayout } = await import('@/client/ui/layout');
+  const { useNav } = await import('@/client/nav/NavProvider');
+  // main.tsx's navigator: the desktop rules in a wide window while the signed-in shell is on screen.
+  const { LayoutNav } = await import('@/client/nav/LayoutNav');
   const { LocalContext } = await import('@/client/local/context');
   const { DraftStore } = await import('@/client/local/drafts');
   const { Room } = await import('@/client/pages');
@@ -136,20 +137,12 @@ async function mount(width: number, initial: Route = { name: 'tab', tab: 'chats'
     nav = useNav();
     return null;
   }
-  // As main.tsx's LayoutNav: the navigator follows the window's layout.
-  function LayoutNav({ children }: { children: ReactNode }) {
-    return (
-      <NavProvider initial={initial} wide={useLayout() !== 'narrow'}>
-        {children}
-      </NavProvider>
-    );
-  }
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () =>
     root.render(
-      <LayoutNav>
+      <LayoutNav initial={initial}>
         <NavProbe />
         <LocalContext.Provider value={{ userId: 'me', db: null, drafts, hydrated: { states: {}, rooms: null }, close: () => {} }}>
           <AppShell />
@@ -420,4 +413,71 @@ it('at 1024 px a room still loading already has its 64 px header, and it stays w
   release();
   await vi.waitFor(() => expect(text('Mint')).toBe(true));
   expect(bar()).toBe(before);
+});
+
+it('at 1024 px the desktop rules start with the signed-in shell and end with it (desktop spec 6, 8)', async () => {
+  win.width = 1024;
+  const { useState } = await import('react');
+  const { AppShell } = await import('@/client/AppShell');
+  const { useNav } = await import('@/client/nav/NavProvider');
+  const { LayoutNav } = await import('@/client/nav/LayoutNav');
+  const { LocalContext } = await import('@/client/local/context');
+  const { DraftStore } = await import('@/client/local/drafts');
+  const drafts = new DraftStore(null);
+  closeDrafts = () => drafts.close();
+  let signIn!: (on: boolean) => void;
+  function NavProbe() {
+    nav = useNav();
+    return null;
+  }
+  // As App: the way in while signed out (nothing of it is under test here), the shell once signed in.
+  function Who() {
+    const [on, setOn] = useState(false);
+    signIn = setOn;
+    return on ? (
+      <LocalContext.Provider value={{ userId: 'me', db: null, drafts, hydrated: { states: {}, rooms: null }, close: () => {} }}>
+        <AppShell />
+      </LocalContext.Provider>
+    ) : null;
+  }
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <LayoutNav initial={{ name: 'signin' }}>
+        <NavProbe />
+        <Who />
+      </LayoutNav>,
+    ),
+  );
+  // Signed out: the phone's rules, so the wait stacks over sign-in.
+  expect(nav.wide).toBe(false);
+  await act(async () => nav.push({ name: 'signinWait' }));
+  expect([nav.route.name, nav.depth]).toEqual(['signinWait', 2]);
+
+  // Signed in (App starts the navigator over, then shows the shell): the desktop rules.
+  await act(async () => {
+    nav.reset({ name: 'tab', tab: 'chats' });
+    signIn(true);
+  });
+  await vi.waitFor(() => expect(nav.wide).toBe(true));
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  expect([nav.route, nav.depth]).toEqual([{ name: 'room', roomId: 'r1' }, 1]);
+  await vi.waitFor(() => expect(row('Nok')).toBeDefined());
+  await click(row('Nok'));
+  // The list's room swaps the open one instead of stacking.
+  expect([nav.route, nav.depth]).toEqual([{ name: 'room', roomId: 'r2' }, 1]);
+
+  // Signed out again: the phone's rules come back.
+  await act(async () => {
+    signIn(false);
+    nav.reset({ name: 'tab', tab: 'chats' });
+  });
+  expect(nav.wide).toBe(false);
+  await vi.waitFor(() => expect(location.pathname).toBe('/'));
+  await act(async () => nav.push({ name: 'signin' }));
+  await act(async () => nav.push({ name: 'signinWait' }));
+  expect([nav.route.name, nav.depth]).toEqual(['signinWait', 2]);
 });

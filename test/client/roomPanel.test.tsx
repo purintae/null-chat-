@@ -1,4 +1,4 @@
-import { act, useEffect, type ReactNode } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message, RoomSummary, ServerMsg } from '@/shared/protocol';
@@ -126,8 +126,9 @@ let closeDrafts: () => void;
 async function mount(width: number, initial: Route = { name: 'tab', tab: 'chats' }) {
   win.width = width;
   const { AppShell } = await import('@/client/AppShell');
-  const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
-  const { useLayout } = await import('@/client/ui/layout');
+  const { useNav } = await import('@/client/nav/NavProvider');
+  // main.tsx's navigator: the desktop rules in a wide window while the signed-in shell is on screen.
+  const { LayoutNav } = await import('@/client/nav/LayoutNav');
   const { LocalContext } = await import('@/client/local/context');
   const { DraftStore } = await import('@/client/local/drafts');
   const { Room } = await import('@/client/pages');
@@ -138,20 +139,12 @@ async function mount(width: number, initial: Route = { name: 'tab', tab: 'chats'
     nav = useNav();
     return null;
   }
-  // As main.tsx's LayoutNav: the navigator follows the window's layout.
-  function LayoutNav({ children }: { children: ReactNode }) {
-    return (
-      <NavProvider initial={initial} wide={useLayout() !== 'narrow'}>
-        {children}
-      </NavProvider>
-    );
-  }
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () =>
     root.render(
-      <LayoutNav>
+      <LayoutNav initial={initial}>
         <NavProbe />
         <LocalContext.Provider value={{ userId: 'me', db: null, drafts, hydrated: { states: {}, rooms: null }, close: () => {} }}>
           <AppShell />

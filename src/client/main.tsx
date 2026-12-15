@@ -1,13 +1,12 @@
-import { StrictMode, type ReactNode } from 'react';
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { setGlassTempo } from '@/components/liquid-glass/engine';
 import { App } from './App';
 import { settleBoot } from './lib/staleChunk';
 import { safeStorage } from './lib/storage';
 import { followThemeColor } from './lib/themeColor';
-import { NavProvider } from './nav/NavProvider';
-import { parsePath, type Route } from './nav/routes';
-import { useLayout } from './ui/layout';
+import { LayoutNav } from './nav/LayoutNav';
+import { parsePath } from './nav/routes';
 import './styles.css';
 
 followThemeColor(document, (query) => matchMedia(query));
@@ -17,18 +16,6 @@ followThemeColor(document, (query) => matchMedia(query));
 // own `tempo` prop would still win. The dialog's dim and the toast's slide have fixed times in the
 // kit and do not change.
 setGlassTempo('quick');
-
-/**
- * The navigator, told whether the window is in a wide layout. A resize across the edge re-renders it
- * with the new `wide` (same element, so it is not remounted and keeps the open room and tab).
- */
-function LayoutNav({ initial, children }: { initial: Route; children: ReactNode }) {
-  return (
-    <NavProvider initial={initial} wide={useLayout() !== 'narrow'}>
-      {children}
-    </NavProvider>
-  );
-}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

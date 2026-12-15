@@ -153,7 +153,8 @@ export function LargeTitleBar({ title, action, below }: { title: string; action?
  * Not on the phone (desktop spec 5.3): a solid 64 px bar with a `line` under it, `leading` (the room's
  * picture) and the title on the left and `trailing` on the right. The back button is only for a page
  * stacked over another (depth 2+); a bar with nothing to show (the first page, no title, no leading
- * or trailing) is not drawn, so the page starts at the top. Without a navigator (before sign-in) back stays.
+ * or trailing) is not drawn, so the page starts at the top. Before sign-in (the navigator's phone rules,
+ * desktop spec 8) and without a navigator it is the phone's bar at any width.
  */
 export function NavBar({
   onBack,
@@ -177,14 +178,17 @@ export function NavBar({
   trailing?: ReactNode;
 }) {
   const bar = useBarChrome('top');
-  const wide = useLayout() !== 'narrow';
-  // The screens before sign-in have no navigator (useNav throws there); the bar then keeps its back button.
+  const layout = useLayout();
+  // The desktop bar only where the navigator follows the desktop rules: in the signed-in shell of a
+  // wide window. The screens before sign-in (and a bar with no navigator) keep the phone's bar.
   let depth = Infinity;
+  let desktopNav = false;
   try {
-    depth = useNav().depth;
+    ({ depth, wide: desktopNav } = useNav());
   } catch {
     // no <NavProvider>
   }
+  const wide = desktopNav && layout !== 'narrow';
   const hasTitle = title !== undefined && title !== null;
   const mutedMark = muted && (
     <>
