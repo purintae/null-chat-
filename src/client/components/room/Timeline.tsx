@@ -116,6 +116,7 @@ export function Timeline(p: {
                 onJumpToReply={() => replyTo && p.onJump(replyTo)}
                 onOpenMenu={(anchor) => p.onOpenMenu(m.id, anchor)}
                 onSwipeReply={() => p.onReply(m.id)}
+                onReply={() => p.onReply(m.id)}
                 onFocused={() => setFocused(m.id)}
               />
             </li>
