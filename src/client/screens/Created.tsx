@@ -1,5 +1,6 @@
 import { Check, Copy, KeyRound } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { SetPasswordSheet } from '../components/SetPasswordSheet';
 import { copyText } from '../lib/clipboard';
 import { currentPlatform } from '../lib/platform';
 import { useSession } from '../session';
@@ -12,12 +13,15 @@ import { toast } from '../ui/toast';
 /**
  * "ได้ username" (spec 6.1 step 3, Figma D4), right after signing up and before the app: the new
  * username, large, with a copy button and what it is for; the password nudge, whose button opens
- * `/more/password` and comes back here (once a password is set the nudge says so instead); then
- * "เข้าใช้งาน". Signed up in iPhone Safari, it also says how to move into the app later.
+ * the set-a-password sheet over this screen (Figma แผน 3; once a password is set the nudge says so
+ * instead, with no way to change it here, and focus lands on that line); then "เข้าใช้งาน". Signed up
+ * in iPhone Safari, it also says how to move into the app later.
  */
-export function Created({ onSetPassword, onEnter }: { onSetPassword(): void; onEnter(): void }) {
+export function Created({ onEnter }: { onEnter(): void }) {
   const { me } = useSession();
   const [{ ios, standalone }] = useState(currentPlatform);
+  const [sheet, setSheet] = useState(false);
+  const done = useRef<HTMLParagraphElement>(null);
 
   async function copy() {
     // The username is on screen and can be selected by hand if the browser refuses.
@@ -37,7 +41,7 @@ export function Created({ onSetPassword, onEnter }: { onSetPassword(): void; onE
 
       <div className="mt-[16px]">
         {me.hasPassword ? (
-          <p className="flex items-start gap-[8px] text-secondary text-ink">
+          <p ref={done} tabIndex={-1} className="flex items-start gap-[8px] text-secondary text-ink outline-none">
             <Check aria-hidden className="mt-[3px] size-[16px] shrink-0" />
             <Phrases text="ตั้งรหัสผ่านแล้ว เครื่องหายก็กลับเข้ามาได้" />
           </p>
@@ -48,11 +52,19 @@ export function Created({ onSetPassword, onEnter }: { onSetPassword(): void; onE
               <Phrases text="เผื่อเครื่องหายจะได้กลับเข้ามาได้ ตอนนี้ไม่ตั้งก็ได้ ไปตั้งทีหลังในหน้าเพิ่มเติม" />
             </p>
             <div className="mt-[8px]">
-              <Button kind="secondary" size="md" icon={KeyRound} label="ตั้งรหัสผ่านเลย" onClick={onSetPassword} />
+              <Button kind="secondary" size="md" icon={KeyRound} label="ตั้งรหัสผ่านเลย" onClick={() => setSheet(true)} />
             </div>
           </Banner>
         )}
       </div>
+
+      <SetPasswordSheet
+        open={sheet}
+        onClose={() => setSheet(false)}
+        onDone={() => setSheet(false)}
+        // Set: the button that opened it is gone, so focus goes to the line that says so.
+        finalFocus={() => done.current ?? undefined}
+      />
 
       {ios && !standalone && (
         <p className="mt-[16px] text-secondary text-sub">

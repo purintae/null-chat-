@@ -12,7 +12,7 @@ import { LocalContext } from './local/context';
 import { currentAccount } from './local/db';
 import { useNav } from './nav/NavProvider';
 import type { Route } from './nav/routes';
-import { Password, preloadRoute } from './pages';
+import { preloadRoute } from './pages';
 import { SessionProvider, type PendingAdd } from './session';
 import { AuthFrame, bootFailed, bootLoading } from './ui/AuthScreen';
 import { AppToaster, toast } from './ui/toast';
@@ -26,7 +26,7 @@ const session = () => safeStorage('session');
 
 /**
  * Who is here, and the screen for it. Signed out: the way in (signedOutView). Signed in: the shell,
- * or right after signing up the "ได้ username" screen and the password page it opens (signedInView).
+ * or right after signing up the "ได้ username" screen (signedInView), whose set-a-password sheet opens over it.
  * Signing in, going in after signing up and signing out each start the navigator over (`reset`), so
  * back never returns to a screen of the other side. Each account has its own cache on this device
  * (local/): read before the signed-in tree mounts, and wiped when it signs out (spec 7.1, 7.3).
@@ -96,12 +96,6 @@ export function App() {
     };
   }, [attempt, startRoute]);
 
-  // Just signed up, in ("ได้ username"): its password page is in its own chunk, fetched before it is asked for.
-  const createdIn = auth.state === 'in' && created !== null;
-  useEffect(() => {
-    if (createdIn) void Password.preload();
-  }, [createdIn]);
-
   // Signed in or up: loading while the account's cache opens (any other account's data goes first), so
   // nothing on the way-in screen can be sent twice. A cache that cannot open is no reason to stay out.
   const goIn = useCallback((me: Me, then: () => void) => {
@@ -125,8 +119,7 @@ export function App() {
       setCreated(flag);
       setSignedUpHere(true);
       setSignedUpNow(true);
-      // Created first, on the app's start (a stale signed-in URL such as /more/password would
-      // otherwise open over it); its password page then stacks on that.
+      // Created first, on the app's start (the shell's routes do not show until "เข้าใช้งาน").
       goIn(me, () => reset(home()));
     },
     [addUsername, goIn, reset, home],
@@ -169,7 +162,7 @@ export function App() {
   }
 
   if (auth.state === 'in') {
-    const view = signedInView(created !== null, nav.route);
+    const view = signedInView(created !== null);
     return (
       <LocalContext.Provider value={auth.local}>
         <SessionProvider key={auth.local.userId} me={auth.me} offline={auth.offline} pendingAdd={pendingAdd} clearPendingAdd={clearPendingAdd} onSignedOut={signedOut}>
@@ -178,7 +171,7 @@ export function App() {
           ) : (
             <>
               <AuthFrame key="in" screenKey={view} focusFirst={signedUpNow}>
-                {view === 'password' ? <Password /> : <Created onSetPassword={() => nav.push({ name: 'more', page: 'password' })} onEnter={enter} />}
+                <Created onEnter={enter} />
               </AuthFrame>
               <AppToaster />
             </>

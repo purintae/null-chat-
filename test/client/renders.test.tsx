@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => {
     pendingAdd: null,
     clearPendingAdd: () => {},
     refreshMe: async () => {},
+    passwordSet: () => {},
     logout: async () => true,
     logoutFailed: false,
   };

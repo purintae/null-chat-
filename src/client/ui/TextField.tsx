@@ -1,5 +1,5 @@
 import { CircleX } from 'lucide-react';
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import type { InputHTMLAttributes, ReactNode, Ref } from 'react';
 import { FOCUS_RING } from './Button';
 
 export type TextFieldProps = {
@@ -17,6 +17,8 @@ export type TextFieldProps = {
    * the label is read out but not drawn, and the placeholder shows what to type.
    */
   hideLabel?: boolean;
+  /** The input itself (React 19: a plain prop), e.g. for a sheet's first focus. */
+  ref?: Ref<HTMLInputElement>;
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'value' | 'onChange'>;
 
 /**

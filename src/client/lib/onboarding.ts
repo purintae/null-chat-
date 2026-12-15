@@ -21,14 +21,13 @@ export function signedOutView(route: Route, p: Pick<Platform, 'ios' | 'standalon
 }
 
 /**
- * Signed in, what shows: the shell, or (right after signing up) the "ได้ username" screen and the
- * password page it opens, `/more/password`, which comes back to it (spec 6.1 step 3).
+ * Signed in, what shows: the shell, or (right after signing up, until "เข้าใช้งาน") the "ได้ username"
+ * screen, whatever the URL (spec 6.1 step 3); setting a password is a sheet over it.
  */
-export type SignedInView = 'shell' | 'created' | 'password';
+export type SignedInView = 'shell' | 'created';
 
-export function signedInView(created: boolean, route: Route): SignedInView {
-  if (!created) return 'shell';
-  return route.name === 'more' && route.page === 'password' ? 'password' : 'created';
+export function signedInView(created: boolean): SignedInView {
+  return created ? 'created' : 'shell';
 }
 
 /**

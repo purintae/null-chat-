@@ -27,6 +27,11 @@ export interface Session {
   clearPendingAdd(): void;
   /** Re-read `/api/me` (after a profile or password change); a 401 signs out here. */
   refreshMe(): Promise<void>;
+  /**
+   * The server took a password: `me.hasPassword` is true from now on, without waiting for `/api/me`
+   * (a failed re-read must not bring the set-a-password nudge back).
+   */
+  passwordSet(): void;
   /** Signs out on success or 401; otherwise keeps the session, sets `logoutFailed` and resolves false. */
   logout(): Promise<boolean>;
   logoutFailed: boolean;
@@ -198,6 +203,14 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
     tookMe(user);
   }, [signOutHere, tookMe]);
 
+  const passwordSet = useCallback(() => {
+    if (me.hasPassword) return;
+    const next = { ...me, hasPassword: true };
+    setMe(next);
+    const db = localRef.current?.db;
+    if (db) void saveMe(db, next);
+  }, [me]);
+
   // The socket keeps failing before it opens: a revoked or disabled session is refused at upgrade, which
   // the browser only reports as 1006. Ask over HTTP; also on the first open after an offline start.
   const checking = useRef(false);
@@ -248,10 +261,11 @@ export function SessionProvider({ me: initialMe, offline = false, pendingAdd, cl
       pendingAdd,
       clearPendingAdd,
       refreshMe,
+      passwordSet,
       logout,
       logoutFailed,
     }),
-    [me, socket, status, subscribe, subscribeSendFailed, setCursorSource, connectionFailed, reconnect, pendingAdd, clearPendingAdd, refreshMe, logout, logoutFailed],
+    [me, socket, status, subscribe, subscribeSendFailed, setCursorSource, connectionFailed, reconnect, pendingAdd, clearPendingAdd, refreshMe, passwordSet, logout, logoutFailed],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

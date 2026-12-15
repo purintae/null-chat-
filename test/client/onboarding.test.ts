@@ -80,20 +80,12 @@ describe('signedOutView (spec 4.3 B, 6.1, 6.3)', () => {
   });
 });
 
-describe('signedInView: the "ได้ username" screen and its password page', () => {
-  const password: Route = { name: 'more', page: 'password' };
-  it('right after signing up: Created, its password page, then Created again', () => {
-    expect(signedInView(true, CHATS)).toBe('created');
-    expect(signedInView(true, password)).toBe('password');
-    expect(signedInView(true, CHATS)).toBe('created'); // back from the password page
-    expect(signedInView(true, ADD)).toBe('created'); // signed up from a link
+describe('signedInView: the "ได้ username" screen until "เข้าใช้งาน"', () => {
+  it('right after signing up: Created, whatever the URL (setting a password is a sheet over it)', () => {
+    expect(signedInView(true)).toBe('created');
   });
-  it('another more page is not the password page', () => {
-    expect(signedInView(true, { name: 'more', page: 'profile' })).toBe('created');
-  });
-  it('after "เข้าใช้งาน" (or any other sign-in): the shell, the password route included', () => {
-    expect(signedInView(false, CHATS)).toBe('shell');
-    expect(signedInView(false, password)).toBe('shell');
+  it('after "เข้าใช้งาน" (or any other sign-in): the shell', () => {
+    expect(signedInView(false)).toBe('shell');
   });
 });
 
