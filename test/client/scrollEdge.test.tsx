@@ -35,3 +35,15 @@ it('opaque renders no backdrop', () => {
   expect(scrollEdge('top', 'opaque')).toBeNull();
   expect(scrollEdge('bottom', 'opaque')).toBeNull();
 });
+
+// The space under a list's last row must reach past the bottom scroll edge's fade (FADE px above
+// the bar), or the last message and its status line sit in the blur and tint at the end of the list.
+it('the room and the tab screens leave the bottom fade clear under their last row', async () => {
+  const { FADE } = await import('@/client/ui/TopBar');
+  const { LIST_SPACE } = await import('@/client/screens/Room');
+  const { OVER_TAB_BAR } = await import('@/client/ui/Screen');
+  const tail = (calc: string) => Number(/\+\s*(\d+)px\)\s*$/.exec(calc)?.[1]);
+  expect(tail(String(LIST_SPACE.paddingBottom))).toBeGreaterThanOrEqual(FADE);
+  // The tab bar's own 10 px (8 under it, the capsule's 2 px border) comes on top of the fade.
+  expect(tail(String(OVER_TAB_BAR.paddingBottom))).toBeGreaterThanOrEqual(FADE + 10);
+});
