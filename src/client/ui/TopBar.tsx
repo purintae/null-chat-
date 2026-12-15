@@ -146,7 +146,8 @@ export function LargeTitleBar({ title, action, below }: { title: string; action?
 
 /**
  * A stacked page's header: back (GlassButton lg), the title in the middle and a line under it.
- * With `onTitleTap` the title is a button with a chevron (the room's name opens the friend).
+ * With `onTitleTap` the title is a button with a chevron on the phone (the room's name opens the
+ * friend); on the desktop it has none (it toggles the room's panel).
  * The subtitle is a polite live region, so "กำลังพิมพ์…" is announced as it comes and goes.
  * `below` (the room's connection notice, the password nudge) sits under it, on the same scroll edge.
  *
@@ -209,10 +210,10 @@ export function NavBar({
             <div className="flex min-w-0 flex-1 flex-col justify-center">
               {hasTitle && (
                 <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-semibold text-ink">
+                  {/* No chevron here: the title toggles the room's panel, it opens no page (BR-1, Figma). */}
                   {onTitleTap ? (
-                    <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center gap-[2px] rounded-[8px] ${FOCUS_RING}`}>
+                    <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center rounded-[8px] ${FOCUS_RING}`}>
                       <span className="truncate">{title}</span>
-                      <ChevronRight aria-hidden className="size-4 shrink-0 text-sub" />
                     </button>
                   ) : (
                     <span className="truncate">{title}</span>

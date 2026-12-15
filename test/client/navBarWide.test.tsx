@@ -147,3 +147,21 @@ it('PageState on 393 px keeps its back button', async () => {
   await mount(393, <PageState>กำลังโหลด</PageState>);
   expect(back()).not.toBeNull();
 });
+
+// BR-1: on the desktop the title toggles the room's panel (Figma has no chevron there); the phone's title keeps its ">".
+it('1024 px: a tappable title has no chevron; 393 px: it keeps the phone\'s chevron', async () => {
+  const { NavBar } = await import('@/client/ui/TopBar');
+  const onTitleTap = vi.fn();
+  const bar = <NavBar onBack={() => {}} title="Mint" onTitleTap={onTitleTap} />;
+  await mount(1024, bar);
+  const title = () => header()!.querySelector<HTMLButtonElement>('h1 button');
+  expect(title()?.textContent).toBe('Mint');
+  expect(title()!.querySelector('svg')).toBeNull();
+  await act(async () => title()!.click());
+  expect(onTitleTap).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  host.remove();
+
+  await mount(393, bar);
+  expect(title()!.querySelector('svg.lucide-chevron-right')).not.toBeNull();
+});
