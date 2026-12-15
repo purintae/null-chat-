@@ -84,7 +84,8 @@ function reducedMotion(): boolean {
 export function MessageItem(p: Props) {
   const { message, mine, actions } = p;
   // Off the phone the bubble may be narrower than the room is wide (desktop spec 5.3).
-  const capWidth = useLayout() === 'narrow' ? 'max-w-[75%]' : 'max-w-[min(65%,480px)]';
+  const narrow = useLayout() === 'narrow';
+  const capWidth = narrow ? 'max-w-[75%]' : 'max-w-[min(65%,480px)]';
   const deleted = message.deletedAt !== null;
   const failed = message.status === 'failed';
   const menuable = hasActions(actions);
@@ -293,9 +294,11 @@ export function MessageItem(p: Props) {
         </div>
         {/* Where there is a mouse, "…" shows beside the bubble on hover (spec 4.4 A). Out of the tab order
             (Enter on the bubble does the same); still there for a screen reader's touch navigation. */}
-        {(menuable || actions.reply) && !p.lifted && (
+        {(menuable || (actions.reply && p.onReply && !narrow)) && !p.lifted && (
           <div className={`pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center ${mine ? 'right-full mr-1 flex-row' : 'left-full ml-1 flex-row'}`}>
-            {actions.reply && p.onReply && (
+            {/* The hover reply is the desktop's (R25): on the phone width it is not there at all, so the
+                phone's accessibility tree is as before; the swipe and the menu reply there. */}
+            {actions.reply && p.onReply && !narrow && (
               <button
                 type="button"
                 tabIndex={-1}

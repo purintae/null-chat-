@@ -58,7 +58,11 @@ async function show(reply: boolean, onReply: () => void = () => undefined) {
 
 const replyButton = () => host.querySelector('button[aria-label="ตอบกลับ"]') as HTMLButtonElement | null;
 
-it('a hover reply button sits beside "…", shows on a mouse hover, and replies once', async () => {
+beforeEach(() => {
+  win.width = 1024;
+});
+
+it('a hover reply button sits beside "…", shows on a mouse hover, and replies once (from 800 px)', async () => {
   const onReply = vi.fn();
   await show(true, onReply);
   const btn = replyButton();
@@ -69,6 +73,15 @@ it('a hover reply button sits beside "…", shows on a mouse hover, and replies 
   expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['ตอบกลับ', 'ตัวเลือกข้อความ']);
   await act(async () => btn!.click());
   expect(onReply).toHaveBeenCalledTimes(1);
+});
+
+it('on the phone width there is no reply button at all, so its accessibility tree is as before (R25)', async () => {
+  win.width = 393;
+  await show(true);
+  expect(replyButton()).toBeNull();
+  expect([...host.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['ตัวเลือกข้อความ']);
+  // The row's hover fill stays with the pointer, as "…" does.
+  expect((host.querySelector('#msg-m1') as HTMLElement).className).toContain('pointer-fine:hover:bg-surface');
 });
 
 it('a message that cannot be replied to has no reply button (but keeps "…")', async () => {
