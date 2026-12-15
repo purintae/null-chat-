@@ -12,13 +12,13 @@ import {
   PageState,
   QuickSwitch,
   ROOT_TABS,
+  Shortcuts,
   TabRoot,
   TabRootFailed,
   useLogoutFailedToast,
   useOtherRoomToast,
   usePendingAdd,
   usePreloadPages,
-  useShortcuts,
   Viewer,
 } from './shell/parts';
 import { ConfirmProvider } from './ui/confirm';
@@ -63,10 +63,11 @@ function Frame() {
   const [switcher, setSwitcher] = useState(false);
   const openSwitcher = useCallback(() => setSwitcher(true), []);
   const closeSwitcher = useCallback(() => setSwitcher(false), []);
-  useShortcuts(openSwitcher);
   const narrow = useLayout() === 'narrow';
   return (
     <>
+      {/* A leaf: it re-renders with the rooms' data, the frame does not. */}
+      <Shortcuts onSwitcher={openSwitcher} />
       {narrow ? <Shell /> : <WideShell />}
       <LoginApprovalDialog />
       {switcher && <QuickSwitch onClose={closeSwitcher} />}

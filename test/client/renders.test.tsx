@@ -34,7 +34,7 @@ const fake = vi.hoisted(() => {
     logout: async () => true,
     logoutFailed: false,
   };
-  return { listeners, session, renders: { friends: 0, activity: 0, more: 0 } };
+  return { listeners, session, renders: { friends: 0, activity: 0, more: 0 }, shell: 0 };
 });
 vi.mock('@/client/session', () => ({ useSession: () => fake.session }));
 
@@ -80,6 +80,13 @@ async function profiled(name: 'friends' | 'activity' | 'more', Root: () => React
 vi.mock('@/client/screens/Friends', async (importOriginal) => ({ Friends: await profiled('friends', (await importOriginal<typeof import('@/client/screens/Friends')>()).Friends) }));
 vi.mock('@/client/screens/Activity', async (importOriginal) => ({ Activity: await profiled('activity', (await importOriginal<typeof import('@/client/screens/Activity')>()).Activity) }));
 vi.mock('@/client/screens/More', async (importOriginal) => ({ More: await profiled('more', (await importOriginal<typeof import('@/client/screens/More')>()).More) }));
+// The tab bar is drawn by the shell itself on every render of it (its badges are a new object each time):
+// its commits count the shell's (desktop final review F-I2).
+vi.mock('@/client/ui/TabBar', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/client/ui/TabBar')>();
+  const { Profiler, createElement: h } = await import('react');
+  return { ...real, TabBar: (p: Parameters<typeof real.TabBar>[0]) => h(Profiler, { id: 'shell', onRender: () => void fake.shell++ }, h(real.TabBar, p)) };
+});
 
 const { AppShell } = await import('@/client/AppShell');
 const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
@@ -188,6 +195,20 @@ it('a new message in a room that is only in the list: the list is fetched again,
   expect(apiMock.rooms.mock.calls.length).toBe(fetched + 1);
   expect(chatsTab()).toBe('แชท, ใหม่ 1');
   expect(commits()).toEqual(before);
+});
+
+it('typing in a room that is not open re-renders neither the shell nor its tab bar', async () => {
+  const before = fake.shell;
+  // Only the room shows it (its subtitle); the store's data changes with it.
+  await deliver({ t: 'typing', roomId: 'r1', userId: 'u2' });
+  expect(fake.shell).toBe(before);
+});
+
+it('my own message from another device in a room that is not open re-renders neither the shell nor its tab bar', async () => {
+  const before = fake.shell;
+  await deliver({ t: 'events', roomId: 'r1', events: [{ cursor: 2, kind: 'message.created', message: msg('r1', 2, 'me') }] });
+  expect(chatsTab()).toBe('แชท');
+  expect(fake.shell).toBe(before);
 });
 
 it('a change they show still reaches them: someone coming online re-renders the friends root', async () => {

@@ -266,7 +266,17 @@ export function useLogoutFailedToast() {
 const MODAL = '[aria-modal="true"], [role="dialog"], [role="alertdialog"]';
 const SWITCHER = '[data-quick-switcher]';
 
-export function useShortcuts(onSwitcher: (() => void) | null) {
+/**
+ * The shortcuts as a leaf of the frame: it reads the rooms list and their data to know the chat
+ * order, and re-renders with every message, typing change and upload, so the frame and the shell
+ * above do not (rooms.tsx: each screen re-renders only with what it shows). It draws nothing.
+ */
+export function Shortcuts({ onSwitcher }: { onSwitcher: (() => void) | null }) {
+  useShortcuts(onSwitcher);
+  return null;
+}
+
+function useShortcuts(onSwitcher: (() => void) | null) {
   const nav = useNav();
   const { me } = useSession();
   const { rooms } = useRoomsList();
