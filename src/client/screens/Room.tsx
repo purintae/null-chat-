@@ -87,9 +87,7 @@ export function Room({ roomId }: { roomId: string }) {
   const [sinceId, setSinceId] = useState<string | null>(null);
 
   const root = useRef<HTMLDivElement>(null);
-  // Files dropped on the room join the composer's tray (desktop spec 7.4); a room without a composer takes none.
   const addFiles = useRef<((files: File[]) => void) | null>(null);
-  const drop = useFileDrop(root, slot === 'composer', (files) => addFiles.current?.(files));
   const topBar = useRef<HTMLDivElement>(null);
   const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -315,6 +313,9 @@ export function Room({ roomId }: { roomId: string }) {
 
   const target = useComposerTarget(state?.messages, roomOpen);
   const { replyId, editing } = target;
+  // Files dropped on the room join the composer's tray (desktop spec 7.4), when the attach menu would work:
+  // the composer is there, its summary is known (`waiting`) and no message is being edited.
+  const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null, (files) => addFiles.current?.(files));
   const menu = useMessageMenu({
     messages: state?.messages ?? NO_MESSAGES,
     meId: me.id,

@@ -8,10 +8,9 @@ import type { Route } from '@/client/nav/routes';
 import type { Layout } from '@/client/ui/layout';
 
 /**
- * The room's right panel (desktop spec 5.4, Task 6): from 1280 px a column beside the room, kept
- * per device; from 800 to 1279 px floating over the room from its right edge, closed by ×, Esc or a
- * click on the room. The room stays "on screen" either way (spec 6). The phone keeps the friend page.
- * The real shell over a fake session and API, as in wideShell.test.tsx.
+ * Dropping files on a room (desktop spec 7.4, Task 10): a frame while files are dragged over it, the files
+ * into the composer's tray, and the browser never opening a file dropped anywhere in the signed-in app.
+ * The real shell over a fake session and API, as in roomPanel.test.tsx.
  */
 const fake = vi.hoisted(() => ({
   setActiveRoom: [] as (string | null)[],
@@ -24,6 +23,7 @@ const fake = vi.hoisted(() => ({
   /** The tray's add, spied; r1 closed when `closed` is set. */
   add: [] as [File[], boolean][],
   closed: false,
+  mine: false,
   /** What api.sessions answers (my signed-in devices). */
   sessions: [] as { id: string; deviceLabel: string; lastSeenAt: number; current: boolean }[],
   session: {
@@ -64,7 +64,7 @@ vi.mock('@/client/api', async (importOriginal) => ({
       await fake.roomsGate;
       return [summary('r1', mint, 3), summary('r2', nok, 2)];
     },
-    history: async () => [],
+    history: async () => (fake.mine ? [{ ...msg('r1', 6, 'me'), id: 'mine1', createdAt: Date.now() }] : []),
     friends: async () => ({
       friends: [mint, nok].map((p) => ({ userId: p.userId, username: p.username, profileName: p.profileName, avatarId: null, online: false, roomId: p.roomId })),
       incoming: [],
@@ -186,6 +186,7 @@ beforeEach(() => {
   fake.seen = 0;
   fake.add = [];
   fake.closed = false;
+  fake.mine = false;
   fake.sessions = [];
   history.replaceState(null, '', '/');
 });
@@ -211,6 +212,11 @@ async function open(width: number) {
 }
 const area = () => host.querySelector<HTMLElement>('[data-chat-scroller]')!.parentElement!;
 const hint = () => host.textContent?.includes('วางไฟล์เพื่อส่งให้ Mint') ?? false;
+
+async function tabsOnly(width: number, tab: 'chats' | 'friends') {
+  await mount(width, { name: 'tab', tab });
+  await vi.waitFor(() => expect(host.querySelector('button')).not.toBeNull());
+}
 
 describe('dropping files on a room (desktop spec 7.4)', () => {
   it('shows the frame while files are dragged over the room', async () => {
@@ -279,5 +285,36 @@ describe('dropping files on a room (desktop spec 7.4)', () => {
     expect(hint()).toBe(true);
     drag('dragleave', area().querySelector('[data-chat-scroller]')!);
     expect(hint()).toBe(false);
+  });
+
+  it('with no room open (desktop chats tab, empty main area) a dropped file is prevented and attached nowhere', async () => {
+    await tabsOnly(1024, 'chats');
+    expect(drag('drop', document.body, ['Files'], [file]).defaultPrevented).toBe(true);
+    expect(fake.add).toEqual([]);
+  });
+
+  it('the phone Friends tab also keeps the browser from opening a dropped file', async () => {
+    await tabsOnly(393, 'friends');
+    expect(drag('drop', document.body, ['Files'], [file]).defaultPrevented).toBe(true);
+    expect(drag('dragover', document.body).defaultPrevented).toBe(true);
+    expect(fake.add).toEqual([]);
+  });
+
+  it('while a message is being edited: no frame, nothing added, the drop still prevented', async () => {
+    fake.mine = true;
+    await open(1024);
+    await vi.waitFor(() => expect(host.querySelector('[data-msg-id="mine1"]')).not.toBeNull());
+    await act(async () => void host.querySelector('[data-msg-id="mine1"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    const edit = await vi.waitFor(() => {
+      const el = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], button')].find((b) => b.textContent === 'แก้ไข');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    await act(async () => edit.click());
+    await vi.waitFor(() => expect(host.textContent).toContain('กำลังแก้ไขข้อความ'));
+    drag('dragenter', area());
+    expect(hint()).toBe(false);
+    expect(drag('drop', area(), ['Files'], [file]).defaultPrevented).toBe(true);
+    expect(fake.add).toEqual([]);
   });
 });

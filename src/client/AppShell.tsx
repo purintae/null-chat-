@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityProvider, useActivity } from './activity';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
+import { useBlockFileDrop } from './lib/fileDrop';
 import { useNav } from './nav/NavProvider';
 import { toPath, type Tab } from './nav/routes';
 import { RoomsProvider, useTotalUnread } from './rooms';
@@ -50,6 +51,7 @@ export function AppShell() {
  * none runs twice nor closes when the window is resized.
  */
 function Frame() {
+  useBlockFileDrop();
   usePendingAdd();
   useLogoutFailedToast();
   useOtherRoomToast();
