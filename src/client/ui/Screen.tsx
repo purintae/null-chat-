@@ -1,13 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { FADE } from './TopBar';
 
 /**
- * Room under the content for the floating tab bar (ui/TabBar.tsx) and the safe area, plus the scroll
- * edge's 28 px fade, so the last row can scroll clear of both. The bar is 3.5rem (its top padding,
- * the capsule's padding and its 2.5rem tabs) + 10 px (8 px under it, the capsule's 2 px border); in
- * rem, it grows with the iOS text size, so this room grows with it.
+ * Room under the content for the floating tab bar (ui/TabBar.tsx) and the safe area, plus the
+ * bottom scroll edge's whole fade (FADE), so the last row can scroll clear of both. The bar is
+ * 3.5rem (its top padding, the capsule's padding and its 2.5rem tabs) + 10 px (8 px under it, the
+ * capsule's 2 px border); in rem, it grows with the iOS text size, so this room grows with it.
  */
-const OVER_TAB_BAR = 'pb-[calc(env(safe-area-inset-bottom)_+_3.5rem_+_38px)]';
-const PLAIN_END = 'pb-[calc(env(safe-area-inset-bottom)_+_24px)]';
+export const OVER_TAB_BAR: CSSProperties = { paddingBottom: `calc(env(safe-area-inset-bottom) + 3.5rem + ${10 + FADE}px)` };
+const PLAIN_END: CSSProperties = { paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' };
 
 /**
  * One screen: its only scroll container (spec 14: overscroll contained; the body never scrolls)
@@ -24,7 +25,7 @@ export function Screen({ bar, children, tabBar = false }: { bar: ReactNode; chil
       className="h-full overflow-y-auto overscroll-contain"
     >
       <div className="sticky top-0 z-10">{bar}</div>
-      <div className={tabBar ? OVER_TAB_BAR : PLAIN_END}>{children}</div>
+      <div style={tabBar ? OVER_TAB_BAR : PLAIN_END}>{children}</div>
     </div>
   );
 }

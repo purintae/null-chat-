@@ -20,7 +20,7 @@ import type { LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
-import { NavBar, useBarChrome } from '../ui/TopBar';
+import { FADE, NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
@@ -29,12 +29,13 @@ const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
- * keyboard and iOS's pan, plus room for the scroll edges' fade, so the first and last messages
- * scroll fully clear of the glass. Scroll padding keeps focused messages out from under the bars.
+ * keyboard and iOS's pan. Under the last message, room for the bottom scroll edge's whole fade
+ * (FADE, plus 2 px), so at the end of the list the last message and its status line sit clear of
+ * the blur and tint. Scroll padding keeps focused messages out from under the bars.
  */
-const LIST_SPACE: CSSProperties = {
+export const LIST_SPACE: CSSProperties = {
   paddingTop: 'calc(var(--bar-top, 0px) + var(--vv-top, 0px) + 8px)',
-  paddingBottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 30px)',
+  paddingBottom: `calc(var(--bar-bottom, 0px) + var(--kb, 0px) + ${FADE + 2}px)`,
   scrollPaddingTop: 'calc(var(--bar-top, 0px) + var(--vv-top, 0px))',
   scrollPaddingBottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px))',
 };
