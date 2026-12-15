@@ -10,6 +10,7 @@ import { isLiveLogin, personName, rowModel, splitSections, type DeviceKind, type
 import { roomsByPeer } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions } from '../rooms';
+import { useListShowing } from '../shell/openPage';
 import { Avatar } from '../ui/Avatar';
 import { Button, menuTriggerProps } from '../ui/Button';
 import { useConfirm } from '../ui/confirm';
@@ -35,7 +36,8 @@ export function Activity() {
   const nav = useNav();
   const { items, unseen, seenAt, hasMore, failed, more, loadMore, markSeen, refresh } = useActivity();
   const onTab = nav.tab === 'activity';
-  const showing = onTab && nav.depth === 0;
+  // On screen: the tab's root on the phone, the selected tab beside any page on the desktop.
+  const showing = useListShowing('activity');
   const awake = useDocumentVisible();
 
   // The marker as it was when the tab opened (once the list is in).

@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import type { Message, RoomSummary, ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import type { Nav } from '@/client/nav/NavProvider';
+import type { Route } from '@/client/nav/routes';
 
 /**
  * The desktop frame (desktop spec 5–6): the real shell over a fake session and API, in a window the
@@ -12,6 +13,10 @@ import type { Nav } from '@/client/nav/NavProvider';
  */
 const fake = vi.hoisted(() => ({
   setActiveRoom: [] as (string | null)[],
+  /** The activity list's load waits on this (a test holds it back); `seen` counts the seen marks sent. */
+  activityGate: Promise.resolve(),
+  activityPage: { items: [] as unknown[], seenAt: 0, unseen: 0, hasMore: false },
+  seen: 0,
   session: {
     me: { id: 'me', username: 'jean-aaaaaa', profileName: 'Jean', isAdmin: false, hasPassword: true, avatarId: null },
     socket: { send: () => {}, sendChat: () => {}, resync: () => {}, setActiveRoom: (_id: string | null) => {} },
@@ -54,8 +59,14 @@ vi.mock('@/client/api', async (importOriginal) => ({
       outgoing: [],
       blocked: [],
     }),
-    activity: async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false }),
-    activitySeen: async () => null,
+    activity: async () => {
+      await fake.activityGate;
+      return fake.activityPage;
+    },
+    activitySeen: async () => {
+      fake.seen++;
+      return null;
+    },
     sessions: async () => [],
   },
 }));
@@ -103,7 +114,7 @@ let host: HTMLDivElement;
 let root: Root;
 let closeDrafts: () => void;
 
-async function mount(width: number) {
+async function mount(width: number, initial: Route = { name: 'tab', tab: 'chats' }) {
   win.width = width;
   const { AppShell } = await import('@/client/AppShell');
   const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
@@ -121,7 +132,7 @@ async function mount(width: number) {
   // As main.tsx's LayoutNav: the navigator follows the window's layout.
   function LayoutNav({ children }: { children: ReactNode }) {
     return (
-      <NavProvider initial={{ name: 'tab', tab: 'chats' }} wide={useLayout() !== 'narrow'}>
+      <NavProvider initial={initial} wide={useLayout() !== 'narrow'}>
         {children}
       </NavProvider>
     );
@@ -147,6 +158,9 @@ beforeEach(() => {
   vi.stubGlobal('cancelIdleCallback', () => {});
   win.listeners.clear();
   fake.setActiveRoom.length = 0;
+  fake.activityGate = Promise.resolve();
+  fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
+  fake.seen = 0;
   history.replaceState(null, '', '/');
 });
 afterEach(async () => {
@@ -290,7 +304,7 @@ it('at 393 px: the phone shell as before, the tab bar and no rail; rows are neve
   expect(host.querySelector('[aria-current="page"]')).toBeNull();
 });
 
-it('the rail: one tab stop, arrows move the focus without leaving the open page, and my avatar opens my profile', async () => {
+it('the rail: one tab stop, and the arrows move the focus without leaving the open page', async () => {
   await mount(1024);
   await vi.waitFor(() => expect(row('Mint')).toBeDefined());
   await click(row('Mint'));
@@ -301,7 +315,68 @@ it('the rail: one tab stop, arrows move the focus without leaving the open page,
   await act(async () => railButton('แชท')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
   expect(document.activeElement).toBe(railButton('การแจ้งเตือน'));
   expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+});
+
+it('my avatar on the rail, from the chats tab with a room open: เพิ่มเติม › โปรไฟล์, and one back gives the more menu (R12)', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  await vi.waitFor(() => expect(composer()).not.toBeNull());
   await click(rail()!.querySelector<HTMLButtonElement>('button[aria-label="โปรไฟล์ของฉัน"]'));
-  expect(nav.route).toEqual({ name: 'more', page: 'profile' });
+  await vi.waitFor(() => expect(nav.route).toEqual({ name: 'more', page: 'profile' }));
+  expect(nav.tab).toBe('more');
   expect(nav.depth).toBe(1);
+  expect(railButton('เพิ่มเติม')?.getAttribute('aria-current')).toBe('true');
+  expect(composer()).toBeNull();
+  // The profile in the main area, the more menu beside it with my card marked.
+  await vi.waitFor(() => expect(host.querySelector('main .nav-page h1')?.textContent).toBe('โปรไฟล์'));
+  expect(row('อุปกรณ์')).toBeDefined();
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toContain('Jean');
+  // History: '/', '/more', '/more/profile'.
+  await vi.waitFor(() => expect(location.pathname).toBe('/more/profile'));
+  await act(async () => nav.back());
+  await vi.waitFor(() => expect(nav.depth).toBe(0));
+  expect(nav.tab).toBe('more');
+  expect(text('เลือกเมนูทางซ้าย')).toBe(true);
+});
+
+/** A friend request newer than the seen marker. */
+const ploy = {
+  id: 'a1',
+  kind: 'friend.request',
+  createdAt: 1_000,
+  actor: { userId: 'u9', username: 'ploy-aaaaaa', profileName: 'Ploy', avatarId: null, isFriend: false },
+  refId: 'u9',
+  data: {},
+  resolution: null,
+  resolvedAt: null,
+};
+
+it('desktop: the activity list marks itself seen while a page is open beside it (R13)', async () => {
+  let release = () => {};
+  fake.activityGate = new Promise<void>((resolve) => (release = resolve));
+  fake.activityPage = { items: [ploy], seenAt: 0, unseen: 1, hasMore: false };
+  await mount(1024, { name: 'tab', tab: 'activity' });
+  // A page opened beside the list before the list is in.
+  await act(async () => nav.push({ name: 'more', page: 'devices' }));
+  expect(nav.tab).toBe('activity');
+  expect(nav.depth).toBe(1);
+  await act(async () => release());
+  await vi.waitFor(() => expect(fake.seen).toBe(1));
+});
+
+it('phone: the activity list covered by a page does not mark itself seen (as before)', async () => {
+  let release = () => {};
+  fake.activityGate = new Promise<void>((resolve) => (release = resolve));
+  fake.activityPage = { items: [ploy], seenAt: 0, unseen: 1, hasMore: false };
+  await mount(393, { name: 'tab', tab: 'activity' });
+  await act(async () => nav.push({ name: 'more', page: 'devices' }));
+  expect(nav.depth).toBe(1);
+  await act(async () => release());
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 50));
+  });
+  expect(fake.seen).toBe(0);
+  await act(async () => nav.back());
+  await vi.waitFor(() => expect(fake.seen).toBe(1));
 });

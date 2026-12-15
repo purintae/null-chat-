@@ -7,7 +7,7 @@ import { isStandalone } from '../lib/platform';
 import { useNav } from '../nav/NavProvider';
 import type { MorePage } from '../nav/routes';
 import { useSession } from '../session';
-import { useOpenPage } from '../shell/openPage';
+import { useListShowing, useOpenPage } from '../shell/openPage';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Banner } from '../ui/Banner';
@@ -38,7 +38,7 @@ export function More() {
   const confirm = useConfirm();
   const { lists, reload: reloadLists } = useFriendLists();
   const [standalone] = useState(openedStandalone);
-  const showing = nav.tab === 'more' && nav.depth === 0;
+  const showing = useListShowing('more');
   // The page open beside the menu on the desktop layouts: its row is marked.
   const openPage = useOpenPage();
   const isOpen = (page: MorePage) => openPage?.name === 'more' && openPage.page === page;

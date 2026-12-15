@@ -9,6 +9,13 @@ import { TAB_ICON, tabKeyTarget, TABS } from './TabBar';
 /** The rail's buttons: 48 px; a tab is a rounded square (the selected one on `chip`), my avatar a circle. */
 const BUTTON = `group relative flex size-[48px] cursor-pointer items-center justify-center ${FOCUS_RING}`;
 
+/**
+ * My avatar opens "เพิ่มเติม › โปรไฟล์" (spec 5.2, R12): the more tab with my profile beside its menu,
+ * from any tab. As a start over (the URL's own state, history seeded '/', '/more', '/more/profile'),
+ * so one back gives the more menu and its empty pane.
+ */
+const MY_PROFILE = { name: 'more', page: 'profile' } as const;
+
 /** Up/Down move along the rail as Left/Right do along the tab bar. */
 const ALONG: Record<string, string> = { ArrowDown: 'ArrowRight', ArrowUp: 'ArrowLeft' };
 
@@ -77,7 +84,7 @@ export function Rail({
           );
         })}
       </ul>
-      <button type="button" aria-label="โปรไฟล์ของฉัน" onClick={() => nav.push({ name: 'more', page: 'profile' })} className={`${BUTTON} mt-auto rounded-full`}>
+      <button type="button" aria-label="โปรไฟล์ของฉัน" onClick={() => nav.reset(MY_PROFILE)} className={`${BUTTON} mt-auto rounded-full`}>
         <Avatar name={me.name} avatarId={me.avatarId} size={40} />
         <Tooltip>โปรไฟล์ของฉัน</Tooltip>
       </button>

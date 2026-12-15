@@ -13,7 +13,7 @@ import { ENABLE_FAILED, usePushState } from '../push/usePushState';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import { useSession } from '../session';
-import { useOpenPage } from '../shell/openPage';
+import { useListShowing, useOpenPage } from '../shell/openPage';
 import { Avatar } from '../ui/Avatar';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
@@ -33,6 +33,7 @@ export function Chats() {
   const { refreshRooms } = useRoomActions();
   const drafts = useDrafts();
   const open = useOpenPage();
+  const showing = useListShowing('chats');
   const [query, setQuery] = useState('');
 
   const rows = useMemo(
@@ -105,7 +106,7 @@ export function Chats() {
       // still shows it (spec 12), and the bar's scroll edge covers it.
       bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice} />}
     >
-      <PushPrompt active={nav.tab === 'chats' && nav.depth === 0} />
+      <PushPrompt active={showing} />
       {rows.length > 0 && (
         <div className="px-[16px] py-[8px]">
           <SearchField value={query} onChange={setQuery} label="ค้นหาแชท" />
