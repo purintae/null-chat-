@@ -1,11 +1,13 @@
 import { Check, Eye, EyeOff } from 'lucide-react';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { Checkbox } from '@/components/liquid-glass/controls/Checkbox';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@/shared/limits';
 import { api } from '../../api';
 import { apiErrorText } from '../../copy';
 import { useNav } from '../../nav/NavProvider';
 import { useSession } from '../../session';
 import { Button } from '../../ui/Button';
+import { controlLabelClass, useGlassControlLook } from '../../ui/glassControl';
 import { Phrases } from '../../ui/Phrases';
 import { Screen } from '../../ui/Screen';
 import { TextField } from '../../ui/TextField';
@@ -16,8 +18,8 @@ const TOO_SHORT = `รหัสผ่านต้องยาวอย่าง�
 
 /**
  * My password, `/more/password` (spec 6.5): set one, or change it. One field (with show/hide, as
- * there is no second field to catch a typo) and "ออกจากระบบเครื่องอื่นทั้งหมด". The checkbox is a
- * plain `<input type="checkbox">` drawn in tokens like the Switch (the kit's needs three.js).
+ * there is no second field to catch a typo) and "ออกจากระบบเครื่องอื่นทั้งหมด", the kit's Checkbox
+ * (Jean's choice, 2026-12-15) with its note as the label's second line.
  * Errors sit under the field (spec 12). A failed read-back of my account after a saved password is
  * a toast with a retry, not a failure of the save.
  */
@@ -30,8 +32,7 @@ export function Password() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const busy = useRef(false);
-  const othersId = useId();
-  const othersNoteId = useId();
+  const look = useGlassControlLook();
 
   async function readBack() {
     try {
@@ -109,23 +110,16 @@ export function Password() {
           }
         />
 
-        <label htmlFor={othersId} className="mt-[12px] flex min-h-[48px] cursor-pointer items-center gap-[12px] text-body text-ink">
-          <span className="relative flex size-[22px] shrink-0">
-            <input
-              id={othersId}
-              type="checkbox"
-              aria-describedby={othersNoteId}
-              checked={logoutOthers}
-              onChange={(event) => setLogoutOthers(event.target.checked)}
-              className="peer size-[22px] cursor-pointer appearance-none rounded-[6px] border-2 border-sub bg-field checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-            />
-            <Check aria-hidden strokeWidth={3} className="pointer-events-none absolute inset-0 m-auto hidden size-[16px] text-on-primary peer-checked:block" />
-          </span>
-          ออกจากระบบเครื่องอื่นทั้งหมด
-        </label>
-        <p id={othersNoteId} className="pl-[34px] text-caption text-sub">
-          <Phrases text="เครื่องอื่นต้องเข้าใหม่ด้วยรหัสผ่านนี้" />
-        </p>
+        <div className={`mt-[12px] flex min-h-[48px] items-center ${controlLabelClass()}`}>
+          <Checkbox
+            label="ออกจากระบบเครื่องอื่นทั้งหมด"
+            description="เครื่องอื่นต้องเข้าใหม่ด้วยรหัสผ่านนี้"
+            checked={logoutOthers}
+            onChange={setLogoutOthers}
+            theme={look.theme}
+            color={look.accent}
+          />
+        </div>
 
         <div className="mt-[24px]">
           <Button
