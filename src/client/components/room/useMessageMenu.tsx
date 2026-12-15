@@ -61,7 +61,6 @@ export function useMessageMenu(o: {
       body: `ข้อความจะหายจากทุกเครื่อง ${o.peerName} จะเห็นว่า "ยกเลิกข้อความแล้ว" แต่แจ้งเตือนที่ไปถึงแล้วอาจยังค้างอยู่`,
       confirmLabel: 'ยกเลิกส่ง',
       cancelLabel: 'เก็บไว้',
-      destructive: 'confirm',
       focus: 'cancel',
     });
     if (answer === true && !o.unsend(id)) toast(FAILED);

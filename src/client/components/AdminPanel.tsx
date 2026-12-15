@@ -158,7 +158,6 @@ export function AdminPanel() {
       body: 'ทุกเครื่องของบัญชีนี้จะถูกออกจากระบบ และเข้าใหม่ไม่ได้',
       confirmLabel: 'ปิดบัญชี',
       cancelLabel: 'ยกเลิก',
-      destructive: 'confirm',
     });
     if (answer !== true) return;
     await run(async () => {
@@ -175,7 +174,6 @@ export function AdminPanel() {
       body: 'ลบแล้วกู้คืนไม่ได้',
       confirmLabel: 'ลบบัญชี',
       cancelLabel: 'ยกเลิก',
-      destructive: 'confirm',
     });
     if (answer !== true) return;
     await run(async () => {

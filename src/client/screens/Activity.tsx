@@ -355,7 +355,6 @@ function FriendActions({ item, describedBy, onAnswered }: { item: ActivityItem; 
       ),
       confirmLabel: 'บล็อก',
       cancelLabel: 'ยกเลิก',
-      destructive: 'confirm',
     });
     if (answer === true) await run('block');
   }

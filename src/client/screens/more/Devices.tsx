@@ -72,7 +72,6 @@ export function Devices() {
       body: 'เครื่องนั้นต้องเข้าบัญชีใหม่ถึงจะใช้ต่อได้',
       confirmLabel: 'ออกจากระบบ',
       cancelLabel: 'ยกเลิก',
-      destructive: 'confirm',
     });
     if (answer === true) await revoke(s);
   }

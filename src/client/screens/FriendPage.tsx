@@ -161,7 +161,6 @@ export function FriendPage({ userId }: { userId: string }) {
             ),
             confirmLabel: 'บล็อก',
             cancelLabel: 'ยกเลิก',
-            destructive: 'confirm',
           });
           if (answer === true) await change(() => api.blockUser(peer.userId), standing);
           break;
