@@ -164,3 +164,5 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - minor (deferred): MF-1 ตอนแผงลอยเปิด Esc ในช่องค้นหารายการแชทปิดแผงแทนการล้างคำค้น (800–1279 px) · MF-2 watchdog ของกรอบวางไฟล์ 250 ms ต่ำกว่าจังหวะ dragover ตาม spec HTML (350±200 ms) อาจกะพริบใน Safari → ให้ Jean ลองบน Mac Safari · MF-3 `reset` ระหว่าง back ธรรมดายังไม่ประสานกัน (มีมาก่อนแผนนี้) · MF-4 effect ตอน mount ครั้งแรกของ shell ยังวิ่งด้วยกติกามือถือหนึ่ง commit (ไม่มีผลตอนนี้)
 - Controller ตรวจซ้ำในเบราว์เซอร์หลัง fix wave (local): 33/33 ผ่าน รวม 6 ข้อใหม่ — `/signin` ที่ 1024 ยังมีปุ่มกลับ, หัวห้องบนคอมไม่มีลูกศร, แผงลอยเปิดอยู่แล้ว Cmd+K เปิดกล่องค้นได้, Esc ปิดกล่องค้นก่อนแล้วจึงปิดแผง ห้องยังอยู่, Alt+↓ ตอนแผงลอยเปิดไปห้องถัดไปและแผงปิด, Alt+↓ ในช่องค้นหาไม่ทำอะไร
 - Final review: clean
+- Step 3 dev deploy (2026-12-15, commit ของ ledger ล่าสุดบน f7c5bc6): `npm run db:migrate:dev` (ไม่มี migration ใหม่) → `npm run build` → `npx wrangler deploy` · **dev version `5c07e9c9`** https://null-chat-dev.purin-tae1997.workers.dev · หน้าแรกตอบ 200 และเสิร์ฟ entry ของ build นี้
+- Step 4: ส่งรายการตรวจบนเครื่องจริงให้ Jean (รอผล)
