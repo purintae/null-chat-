@@ -15,6 +15,7 @@ import {
   useOtherRoomToast,
   usePendingAdd,
   usePreloadPages,
+  useShortcuts,
   Viewer,
 } from './shell/parts';
 import { ConfirmProvider } from './ui/confirm';
@@ -52,6 +53,8 @@ function Frame() {
   useLogoutFailedToast();
   useOtherRoomToast();
   usePreloadPages();
+  // The quick switcher (Cmd/Ctrl+K) arrives with its own task: until then the browser keeps that key.
+  useShortcuts(null);
   const narrow = useLayout() === 'narrow';
   return (
     <>

@@ -4,15 +4,18 @@ import { peerDisplayName } from '../copy';
 import { sendAddLinkRequest } from '../lib/friends';
 import { otherRoomToast } from '../lib/otherRoomToast';
 import { short } from '../lib/room';
+import { roomPreview, sortRooms } from '../lib/roomPreview';
+import { adjacentRoom, shortcutOf } from '../lib/shortcuts';
 import { useNav } from '../nav/NavProvider';
 import type { MorePage, Route, Tab } from '../nav/routes';
 import { Activity, AddFriend, Admin, Blocked, Devices, FriendPage, FriendPicker, Notifications, Password, preloadPages, Profile, Room } from '../pages';
-import { useRoomActions } from '../rooms';
+import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import { Chats } from '../screens/Chats';
 import { Friends } from '../screens/Friends';
 import { More } from '../screens/More';
 import { useSession, type PendingAdd } from '../session';
 import { useConfirm } from '../ui/confirm';
+import { useLayout } from '../ui/layout';
 import { LoadError } from '../ui/LoadError';
 import { Screen } from '../ui/Screen';
 import { TAB_LABEL } from '../ui/TabBar';
@@ -239,4 +242,41 @@ export function useLogoutFailedToast() {
     // One toast however often it fails: a retry that fails again updates it in place.
     if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { id: 'logout-failed', action: { label: 'ลองใหม่', onAction: () => void logout() } });
   }, [logoutFailed, logout]);
+}
+
+/**
+ * Desktop keyboard shortcuts (desktop spec 7.3), registered once on `window` by the frame above the
+ * shell swap. Alt+Up and Alt+Down open the previous or next chat in the order the chats list shows
+ * (from 800 px; the phone has no such key). `onSwitcher` is Cmd/Ctrl+K: while it is a no-op the
+ * browser keeps the key. Nothing fires while an IME is composing; only a handled key is prevented.
+ */
+export function useShortcuts(onSwitcher: (() => void) | null) {
+  const nav = useNav();
+  const { me } = useSession();
+  const { rooms } = useRoomsList();
+  const { states } = useRoomsData();
+  const layout = useLayout();
+  const latest = useRef({ nav, me, rooms, states, layout, onSwitcher });
+  latest.current = { nav, me, rooms, states, layout, onSwitcher };
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = shortcutOf(e);
+      if (!action) return;
+      const { nav, me, rooms, states, layout, onSwitcher } = latest.current;
+      if (action === 'switcher') {
+        if (!onSwitcher) return;
+        e.preventDefault();
+        onSwitcher();
+        return;
+      }
+      if (layout === 'narrow') return;
+      e.preventDefault();
+      const ordered = sortRooms((rooms ?? []).map((room) => ({ id: room.id, ...roomPreview(room, states[room.id], me.id) })));
+      const current = nav.route.name === 'room' ? nav.route.roomId : null;
+      const next = adjacentRoom(ordered.map((r) => r.id), current, action === 'nextRoom' ? 1 : -1);
+      if (next) nav.push({ name: 'room', roomId: next });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 }

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
-import { chatRowLabel, DRAFT_LABEL, draftPreview, previewText, roomPreview } from '../lib/roomPreview';
+import { chatRowLabel, DRAFT_LABEL, draftPreview, previewText, roomPreview, sortRooms } from '../lib/roomPreview';
 import { dismissPushPrompt, pushPromptDismissed, shouldOfferPush } from '../lib/onboarding';
 import { shareMyLink } from '../lib/share';
 import { safeStorage } from '../lib/storage';
@@ -38,9 +38,7 @@ export function Chats() {
 
   const rows = useMemo(
     () =>
-      (rooms ?? [])
-        .map((room) => ({ room, name: room.peer ? peerDisplayName(room.peer) : 'แชท', ...roomPreview(room, states[room.id], me.id) }))
-        .sort((a, b) => (b.lastMessage?.createdAt ?? 0) - (a.lastMessage?.createdAt ?? 0)),
+      sortRooms((rooms ?? []).map((room) => ({ room, name: room.peer ? peerDisplayName(room.peer) : 'แชท', ...roomPreview(room, states[room.id], me.id) }))),
     [rooms, states, me.id],
   );
   const needle = query.trim().toLocaleLowerCase();
