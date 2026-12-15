@@ -35,6 +35,8 @@ export interface Nav {
 }
 
 const NavContext = createContext<Nav | null>(null);
+/** push for a page opened from inside an open page (NavFromPage); the provider's own push is from the list. */
+const PushFromPage = createContext<((r: Route) => void) | null>(null);
 
 /** history.state on entries we write: the historyIndex of the state that entry shows. */
 const KEY = 'nullChatNav';
@@ -136,8 +138,8 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       if (op === 'back') traverseBack();
       else go(next, op);
     };
-    const open = (r: Route) => {
-      if (isWide.current) move(model.openWide(cur.current, r));
+    const open = (r: Route, from: 'list' | 'page' = 'list') => {
+      if (isWide.current) move(model.openWide(cur.current, r, from));
       else if (r.name === 'tab') toTab(r.tab);
       else go(model.push(cur.current, r), 'push');
     };
@@ -148,6 +150,9 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
     };
     const push = (r: Route) => {
       if (pending === undefined) open(r);
+    };
+    const pushFromPage = (r: Route) => {
+      if (pending === undefined) open(r, 'page');
     };
     const replace = (r: Route) => {
       const s = cur.current;
@@ -199,7 +204,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       // The browser already animated an edge swipe; a view transition on top would play twice.
       commit(model.afterPop(cur.current, entryIndex(e.state), location.pathname), !e.hasUAVisualTransition);
     };
-    return { push, replace, switchTab, back, reset, onPop };
+    return { push, pushFromPage, replace, switchTab, back, reset, onPop };
   }, []);
 
   // A layout effect: it runs before any child's useEffect, so a child that navigates as it mounts
@@ -253,6 +258,22 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
     }),
     [state, api],
   );
+  return (
+    <NavContext value={value}>
+      <PushFromPage value={api.pushFromPage}>{children}</PushFromPage>
+    </NavContext>
+  );
+}
+
+/**
+ * Marks its subtree as the inside of a page open in the main area (desktop spec 6): useNav().push
+ * there stacks a page over the open one instead of swapping it, as the list's push does. A room
+ * still opens alone on the chats tab. In the narrow layout every push stacks anyway: nothing changes.
+ */
+export function NavFromPage({ children }: { children: ReactNode }) {
+  const nav = useNav();
+  const pushFromPage = useContext(PushFromPage)!;
+  const value = useMemo<Nav>(() => ({ ...nav, push: pushFromPage }), [nav, pushFromPage]);
   return <NavContext value={value}>{children}</NavContext>;
 }
 

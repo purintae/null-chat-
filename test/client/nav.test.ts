@@ -1,7 +1,7 @@
-import { act, createElement, StrictMode, useEffect } from 'react';
+import { act, createElement, StrictMode, useEffect, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { NavProvider, useNav } from '@/client/nav/NavProvider';
+import { NavFromPage, NavProvider, useNav } from '@/client/nav/NavProvider';
 import { parsePath, TAB_PATH, toPath, type Route } from '@/client/nav/routes';
 import {
   afterPop,
@@ -270,6 +270,18 @@ describe('wide', () => {
   it('a tab route is a tab switch', () => expect(openWide({ tab: 'chats', stack: [room('a')] }, tab('more'))).toEqual({ tab: 'more', stack: [] }));
   it('a tab tap over a page on that same tab closes the page', () =>
     expect(switchTabWide({ tab: 'friends', stack: [friend('u')] }, 'friends')).toEqual(FRIENDS));
+  it('a page opened from an open page stacks over it; a room still opens alone on chats', () => {
+    const notifications: Route = { name: 'more', page: 'notifications' };
+    const onMore: NavState = { tab: 'more', stack: [notifications] };
+    expect(openWide(onMore, { name: 'install' }, 'page')).toEqual({ tab: 'more', stack: [notifications, { name: 'install' }] });
+    expect(openWide(onMore, { name: 'install' }, 'list')).toEqual({ tab: 'more', stack: [{ name: 'install' }] });
+    expect(openWide(onMore, room('a'), 'page')).toEqual({ tab: 'chats', stack: [room('a')] });
+    expect(openWide({ tab: 'friends', stack: [friend('u')] }, room('a'), 'page')).toEqual({ tab: 'chats', stack: [room('a')] });
+    expect(openWide({ tab: 'chats', stack: [room('a')] }, viewer('a', 'x'), 'page')).toEqual({ tab: 'chats', stack: [room('a'), viewer('a', 'x')] });
+    // On a tab root there is no page to open from: the page opens alone, as from the list.
+    expect(openWide({ tab: 'more', stack: [] }, notifications, 'page')).toEqual(onMore);
+    expect(openWide(onMore, notifications, 'page')).toBe(onMore);
+  });
   it('wideHistoryOp: replace when only the top entry changes, push for one more, otherwise rewrite', () => {
     const inRoom = (id: string): NavState => ({ tab: 'chats', stack: [room(id)] });
     expect(wideHistoryOp(inRoom('a'), inRoom('b'))).toBe('replace');
@@ -308,7 +320,7 @@ function Probe() {
  * Opens the app at `path` (a cold start: the entry is not ours yet) under StrictMode, which runs the
  * seeding effect twice. `extra` renders next to the probe (a child that navigates as it mounts).
  */
-function mountAt(path: string, extra?: () => null, wide = false) {
+function mountAt(path: string, extra?: () => ReactElement | null, wide = false) {
   const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const root = createRoot(document.createElement('div'));
   beforeAll(async () => {
@@ -872,5 +884,53 @@ describe('NavProvider: the window crosses the wide edge while open', () => {
     await act(async () => nav.switchTab('friends'));
     expect([location.pathname, nav.tab, nav.depth]).toEqual(['/friends', 'friends', 0]);
     expect(mounts).toBe(before[0]);
+  });
+});
+
+describe('NavProvider wide: a page opened from inside an open page', () => {
+  let pageNav: ReturnType<typeof useNav>;
+  function PageProbe() {
+    pageNav = useNav();
+    return null;
+  }
+  const InPage = () => createElement(NavFromPage, null, createElement(PageProbe));
+  mountAt('/more/notifications', InPage, true);
+
+  it('stacks over the open page with a new history entry, and back returns to that page', async () => {
+    expect([nav.tab, nav.route, nav.depth]).toEqual(['more', { name: 'more', page: 'notifications' }, 1]);
+    const len = history.length;
+    await act(async () => pageNav.push({ name: 'install' }));
+    expect([location.pathname, history.length, nav.tab, nav.depth, history.state]).toEqual(['/install', len + 1, 'more', 2, { nullChatNav: 3 }]);
+    expect(nav.below).toEqual({ name: 'more', page: 'notifications' });
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, nav.route]).toEqual(['/more/notifications', 'more', 1, { name: 'more', page: 'notifications' }]);
+  });
+
+  it('the same push from outside it (the list) replaces the open page', async () => {
+    // Swapped in place: no walk, the same entry index. (history.length is no use here: happy-dom
+    // drops forward entries on replaceState, and the closed /install entry is one.)
+    const go = vi.spyOn(history, 'go');
+    await act(async () => nav.push({ name: 'install' }));
+    expect(go).not.toHaveBeenCalled();
+    go.mockRestore();
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/install', { nullChatNav: 2 }, 'more', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/more', 'more', 0]);
+  });
+});
+
+describe('NavProvider narrow: NavFromPage changes nothing', () => {
+  let pageNav: ReturnType<typeof useNav>;
+  function PageProbe() {
+    pageNav = useNav();
+    return null;
+  }
+  mountAt('/more/notifications', () => createElement(NavFromPage, null, createElement(PageProbe)));
+
+  it('a push inside it stacks as any push does on the phone', async () => {
+    await act(async () => pageNav.push(room('a')));
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/r/a', 'more', 2]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.depth]).toEqual(['/more/notifications', 1]);
   });
 });

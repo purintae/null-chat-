@@ -86,14 +86,15 @@ export function switchTab(s: NavState, tab: Tab): NavState {
 
 /**
  * push for the wide layouts (desktop spec 6), where the tab's list stays on screen beside the open
- * page. A room always opens on the chats tab (its row there is the one highlighted), the viewer
- * stacks over its room as on the phone, and any other page opens on the current tab as its only
- * page: a click in the list swaps the open page instead of stacking another. So the stack is never
- * deeper than one page plus the viewer. The screen already on top returns s.
+ * page. A room always opens on the chats tab (its row there is the one highlighted), and the viewer
+ * stacks over its room as on the phone. Any other page depends on where it was opened `from`: from
+ * the list ('list') it opens on the current tab as its only page, swapping the open page instead of
+ * stacking another; from inside an open page ('page') it stacks over that page, as on the phone, so
+ * it gets a back button (More › การแจ้งเตือน › ดูวิธีติดตั้ง). The screen already on top returns s.
  */
-export function openWide(s: NavState, r: Route): NavState {
+export function openWide(s: NavState, r: Route, from: 'list' | 'page' = 'list'): NavState {
   if (r.name === 'tab') return switchTabWide(s, r.tab);
-  if (r.name === 'viewer') return push(s, r);
+  if (r.name === 'viewer' || (from === 'page' && r.name !== 'room' && s.stack.length)) return push(s, r);
   const next: NavState = { tab: r.name === 'room' ? 'chats' : s.tab, stack: [r] };
   return sameScreens(s, next) ? s : next;
 }
