@@ -11,6 +11,8 @@ export interface Nav {
   tab: Tab;
   /** Stacked pages over the tab root (the tab bar shows only at 0). */
   depth: number;
+  /** The bottom page of the stack (the one opened from the tab's list), null on a tab root. */
+  first: Route | null;
   /**
    * The screen under the top page (another page or the tab root), null on a tab root. Lets a page
    * go back to a screen instead of stacking it again (the friend page's "แชท" from that room).
@@ -81,7 +83,7 @@ function animate(dir: NavDir, update: () => void) {
  *
  * `wide` (the desktop layouts, desktop spec 6) changes only how push and switchTab move: a room
  * opens on the chats tab, a page swaps the open one instead of stacking, and a tab tap also closes
- * an open page. back, replace, reset and popstate are the same in both. It may change while open
+ * an open page. Then only a page stacked over the open one slides (navDirectionWide). back, replace, reset and popstate are the same in both. It may change while open
  * (the window resized): the state stays as it is and the next push or tab tap follows the new rule.
  */
 export function NavProvider({ initial, wide, children }: { initial: Route; wide: boolean; children: ReactNode }) {
@@ -95,7 +97,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
   const api = useMemo(() => {
     const commit = (next: NavState, withTransition = true) => {
       if (next === cur.current) return;
-      const dir = withTransition ? model.navDirection(cur.current, next) : null;
+      const dir = !withTransition ? null : isWide.current ? model.navDirectionWide(cur.current, next) : model.navDirection(cur.current, next);
       cur.current = next;
       // The transition calls back later (after the old view is captured), when another change may
       // have landed: it shows whatever is current then, never the state it was started for.
@@ -249,6 +251,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       route: model.top(state),
       tab: state.tab,
       depth: state.stack.length,
+      first: state.stack[0] ?? null,
       below: model.below(state),
       push: api.push,
       back: api.back,

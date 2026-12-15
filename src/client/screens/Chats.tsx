@@ -13,9 +13,11 @@ import { ENABLE_FAILED, usePushState } from '../push/usePushState';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import { useSession } from '../session';
+import { useOpenPage } from '../shell/openPage';
 import { Avatar } from '../ui/Avatar';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
+import { ROW_CURRENT, ROW_PRESSABLE } from '../ui/ListRow';
 import { LoadError, Loading } from '../ui/LoadError';
 import { Screen } from '../ui/Screen';
 import { SearchField } from '../ui/SearchField';
@@ -30,6 +32,7 @@ export function Chats() {
   const { states } = useRoomsData();
   const { refreshRooms } = useRoomActions();
   const drafts = useDrafts();
+  const open = useOpenPage();
   const [query, setQuery] = useState('');
 
   const rows = useMemo(
@@ -87,6 +90,7 @@ export function Chats() {
               unread={unread}
               muted={room.notify === 'none'}
               onOpen={() => nav.push({ name: 'room', roomId: room.id })}
+              current={open?.name === 'room' && open.roomId === room.id}
             />
           </li>
         ))}
@@ -161,6 +165,7 @@ function PushPrompt({ active }: { active: boolean }) {
  * two lines of the last message, time over the unread count. A draft takes the last message's place
  * (Figma P12): "แบบร่าง:" bold in ink, then the draft in the line's own style; the time and the count
  * stay. The whole row is one button whose label says it all, since a label replaces what is inside.
+ * `current`: the room open beside the list on the desktop layouts (`aria-current`, `chip`).
  */
 function ChatRow(row: {
   name: string;
@@ -173,14 +178,16 @@ function ChatRow(row: {
   unread: number;
   muted: boolean;
   onOpen(): void;
+  current: boolean;
 }) {
-  const { name, avatarId, online, preview, draft, time, unread, muted, onOpen } = row;
+  const { name, avatarId, online, preview, draft, time, unread, muted, onOpen, current } = row;
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-label={chatRowLabel(row)}
-      className="flex min-h-20 w-full cursor-pointer items-start gap-[12px] px-[16px] py-[12px] text-left hover:bg-chip/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink active:bg-chip"
+      aria-current={current ? 'page' : undefined}
+      className={`flex min-h-20 w-full items-start gap-[12px] px-[16px] py-[12px] text-left ${current ? ROW_CURRENT : ROW_PRESSABLE}`}
     >
       <Avatar name={name} avatarId={avatarId} size={56} online={online} />
       <span className="flex min-w-0 flex-1 flex-col gap-[2px]">

@@ -1,0 +1,307 @@
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import type { Message, RoomSummary, ServerMsg } from '@/shared/protocol';
+import type { Peer } from '@/shared/types';
+import type { Nav } from '@/client/nav/NavProvider';
+
+/**
+ * The desktop frame (desktop spec 5–6): the real shell over a fake session and API, in a window the
+ * test sizes. At 1024 px the rail, the tab's list and the main area sit side by side; at 393 px the
+ * phone shell is back, and crossing the edge keeps the open room and its draft.
+ */
+const fake = vi.hoisted(() => ({
+  setActiveRoom: [] as (string | null)[],
+  session: {
+    me: { id: 'me', username: 'jean-aaaaaa', profileName: 'Jean', isAdmin: false, hasPassword: true, avatarId: null },
+    socket: { send: () => {}, sendChat: () => {}, resync: () => {}, setActiveRoom: (_id: string | null) => {} },
+    status: 'open',
+    subscribe: (_fn: (m: ServerMsg) => void) => () => {},
+    subscribeSendFailed: () => () => {},
+    setCursorSource: () => {},
+    connectionFailed: false,
+    reconnect: () => {},
+    pendingAdd: null,
+    clearPendingAdd: () => {},
+    refreshMe: async () => {},
+    passwordSet: () => {},
+    logout: async () => true,
+    logoutFailed: false,
+  },
+}));
+fake.session.socket.setActiveRoom = (id) => void fake.setActiveRoom.push(id);
+vi.mock('@/client/session', () => ({ useSession: () => fake.session }));
+
+const peer = (userId: string, name: string, roomId: string): Peer => ({ userId, username: `${name.toLowerCase()}-aaaaaa`, profileName: name, avatarId: null, online: false, roomId });
+const mint = peer('u2', 'Mint', 'r1');
+const nok = peer('u3', 'Nok', 'r2');
+const msg = (roomId: string, seq: number, senderId: string): Message => ({
+  id: `${roomId}-m${seq}`, roomId, seq, senderId, type: 'text', text: `ข้อความ ${seq}`, entities: [], attachmentIds: [], attachments: [],
+  replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: 1_000 + seq, editedAt: null, deletedAt: null,
+});
+const summary = (id: string, p: Peer, unread: number): RoomSummary => ({
+  id, kind: 'direct', peer: p, lastCursor: 5, lastMessage: msg(id, 5, p.userId), unread, canSend: true, notify: 'all', blockedByMe: false,
+  members: [{ userId: 'me', lastReadSeq: 5 - unread, lastDeliveredSeq: 5, canSend: true }, { userId: p.userId, lastReadSeq: 5, lastDeliveredSeq: 5, canSend: true }],
+});
+vi.mock('@/client/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/client/api')>()),
+  api: {
+    rooms: async () => [summary('r1', mint, 3), summary('r2', nok, 2)],
+    history: async () => [],
+    friends: async () => ({
+      friends: [mint, nok].map((p) => ({ userId: p.userId, username: p.username, profileName: p.profileName, avatarId: null, online: false, roomId: p.roomId })),
+      incoming: [],
+      outgoing: [],
+      blocked: [],
+    }),
+    activity: async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false }),
+    activitySeen: async () => null,
+    sessions: async () => [],
+  },
+}));
+vi.mock('@/client/push/push', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/client/push/push')>()),
+  // iPhone Safari outside the home-screen app: การแจ้งเตือน offers "ดูวิธีติดตั้ง", a page opened from a page.
+  pushSupport: () => 'needs-install',
+  isPushOn: async () => false,
+  setBadge: () => {},
+  closeRoomNotifications: async () => {},
+}));
+
+/** A matchMedia whose window width the test sets, firing `change` like a browser. Other queries never match. */
+const win = { width: 1024, listeners: new Set<() => void>() };
+function matchMedia(query: string): MediaQueryList {
+  const min = /min-width:\s*(\d+)px/.exec(query)?.[1];
+  return {
+    media: query,
+    get matches() {
+      return min !== undefined && win.width >= Number(min);
+    },
+    addEventListener: (_: string, fn: () => void) => win.listeners.add(fn),
+    removeEventListener: (_: string, fn: () => void) => win.listeners.delete(fn),
+    addListener: () => {},
+    removeListener: () => {},
+  } as unknown as MediaQueryList;
+}
+async function resize(width: number) {
+  win.width = width;
+  await act(async () => {
+    for (const fn of [...win.listeners]) fn();
+  });
+}
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+beforeAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+});
+afterAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+let nav: Nav;
+let host: HTMLDivElement;
+let root: Root;
+let closeDrafts: () => void;
+
+async function mount(width: number) {
+  win.width = width;
+  const { AppShell } = await import('@/client/AppShell');
+  const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
+  const { useLayout } = await import('@/client/ui/layout');
+  const { LocalContext } = await import('@/client/local/context');
+  const { DraftStore } = await import('@/client/local/drafts');
+  const { Room } = await import('@/client/pages');
+  await Room.preload();
+  const drafts = new DraftStore(null);
+  closeDrafts = () => drafts.close();
+  function NavProbe() {
+    nav = useNav();
+    return null;
+  }
+  // As main.tsx's LayoutNav: the navigator follows the window's layout.
+  function LayoutNav({ children }: { children: ReactNode }) {
+    return (
+      <NavProvider initial={{ name: 'tab', tab: 'chats' }} wide={useLayout() !== 'narrow'}>
+        {children}
+      </NavProvider>
+    );
+  }
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <LayoutNav>
+        <NavProbe />
+        <LocalContext.Provider value={{ userId: 'me', db: null, drafts, hydrated: { states: {}, rooms: null }, close: () => {} }}>
+          <AppShell />
+        </LocalContext.Provider>
+      </LayoutNav>,
+    ),
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', matchMedia);
+  vi.stubGlobal('requestIdleCallback', () => 0);
+  vi.stubGlobal('cancelIdleCallback', () => {});
+  win.listeners.clear();
+  fake.setActiveRoom.length = 0;
+  history.replaceState(null, '', '/');
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  closeDrafts();
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+const rail = () => host.querySelector<HTMLElement>('nav[aria-label="แท็บหลัก"]');
+const railButton = (label: string) => [...(rail()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.getAttribute('aria-label')?.split(',')[0] === label);
+/** The visible part of the shell (hidden tab roots left out). */
+const shown = (el: Element | null) => !!el && !el.closest('[hidden]');
+/** A visible button outside the rail whose label (or text) starts with `label`: a list row, or a page's button. */
+const row = (label: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => shown(b) && !rail()?.contains(b) && (b.getAttribute('aria-label') ?? b.textContent ?? '').startsWith(label));
+const text = (t: string) => [...host.querySelectorAll<HTMLElement>('p, h1, h2, span')].some((el) => shown(el) && el.textContent === t);
+const composer = () => host.querySelector<HTMLTextAreaElement>('textarea');
+const click = (el: HTMLElement | undefined | null) => act(async () => el!.click());
+function type(area: HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, value);
+  area.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+it('at 1024 px: the rail with the four tabs, the chats list and the empty main area', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  expect(rail()).not.toBeNull();
+  for (const label of ['เพื่อน', 'แชท', 'การแจ้งเตือน', 'เพิ่มเติม']) expect(railButton(label)).toBeDefined();
+  expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(true);
+  // No phone tab bar.
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+});
+
+it('the total unread count is on the rail\'s แชท button', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(railButton('แชท')?.getAttribute('aria-label')).toBe('แชท, ใหม่ 5'));
+  expect(railButton('แชท')?.textContent).toContain('5');
+});
+
+it('a click on Mint\'s row opens the room in the main area beside the list, and marks the row', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  await vi.waitFor(() => expect(composer()).not.toBeNull());
+  // The list is still on screen, Mint's row marked as the open page and Nok's not.
+  expect(row('Mint')?.getAttribute('aria-current')).toBe('page');
+  expect(row('Mint')?.classList.contains('bg-chip')).toBe(true);
+  expect(row('Nok')?.classList.contains('bg-chip')).toBe(false);
+  expect(row('Nok')?.hasAttribute('aria-current')).toBe(false);
+  expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(false);
+  // Another row swaps the room in place: one page, no stack.
+  await click(row('Nok'));
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r2' });
+  expect(nav.depth).toBe(1);
+  expect(row('Nok')?.getAttribute('aria-current')).toBe('page');
+  expect(row('Mint')?.hasAttribute('aria-current')).toBe(false);
+});
+
+it('the rail\'s เพื่อน while a room is open: the friends list, its empty main area, and the room is off screen', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  await vi.waitFor(() => expect(fake.setActiveRoom.at(-1)).toBe('r1'));
+  await click(railButton('เพื่อน'));
+  expect(nav.tab).toBe('friends');
+  expect(nav.depth).toBe(0);
+  expect(text('เลือกเพื่อนเพื่อดูโปรไฟล์')).toBe(true);
+  expect(composer()).toBeNull();
+  // Review Focus 2: the room left "the room on screen", so pushes and unread counts are right.
+  expect(fake.setActiveRoom.at(-1)).toBeNull();
+  // A friend's row opens their page beside the list, marked.
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  expect(nav.route).toEqual({ name: 'friend', userId: 'u2' });
+  expect(row('Mint')?.getAttribute('aria-current')).toBe('page');
+});
+
+it('the more menu marks the row of the page open beside it', async () => {
+  await mount(1024);
+  await click(railButton('เพิ่มเติม'));
+  expect(text('เลือกเมนูทางซ้าย')).toBe(true);
+  await click(row('อุปกรณ์'));
+  expect(nav.route).toEqual({ name: 'more', page: 'devices' });
+  expect(row('อุปกรณ์')?.getAttribute('aria-current')).toBe('page');
+  expect(row('อุปกรณ์')?.classList.contains('bg-chip')).toBe(true);
+  expect(row('รหัสผ่าน')?.classList.contains('bg-chip')).toBe(false);
+  expect(row('รหัสผ่าน')?.hasAttribute('aria-current')).toBe(false);
+  await click(row('ติดตั้งบนหน้าจอโฮม'));
+  expect(nav.route).toEqual({ name: 'install' });
+  expect(row('ติดตั้งบนหน้าจอโฮม')?.getAttribute('aria-current')).toBe('page');
+  expect(row('อุปกรณ์')?.hasAttribute('aria-current')).toBe(false);
+});
+
+it('a page opened from inside the open page stacks over it, with a way back to it', async () => {
+  await mount(1024);
+  await click(railButton('เพิ่มเติม'));
+  await click(row('การแจ้งเตือน'));
+  await vi.waitFor(() => expect(row('ดูวิธีติดตั้ง')).toBeDefined());
+  await click(row('ดูวิธีติดตั้ง'));
+  expect(nav.route).toEqual({ name: 'install' });
+  expect(nav.depth).toBe(2);
+  // The more menu still marks the page the stack started from.
+  expect(row('การแจ้งเตือน')?.getAttribute('aria-current')).toBe('page');
+  await vi.waitFor(() => expect(host.querySelector('.nav-page h1')?.textContent).toContain('ติดตั้ง Null[Chat]'));
+  const back = host.querySelector<HTMLButtonElement>('.nav-page button[aria-label="กลับ"]');
+  expect(back).not.toBeNull();
+});
+
+it('crossing 800 px with a draft typed: the room stays open and the draft stays in the field, both ways', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  await vi.waitFor(() => expect(composer()).not.toBeNull());
+  await act(async () => type(composer()!, 'สวัสดี'));
+  expect(composer()!.value).toBe('สวัสดี');
+
+  await resize(393);
+  expect(rail()).toBeNull();
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  await vi.waitFor(() => expect(composer()?.value).toBe('สวัสดี'));
+
+  await resize(1024);
+  expect(rail()).not.toBeNull();
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  await vi.waitFor(() => expect(composer()?.value).toBe('สวัสดี'));
+  expect(row('Mint')?.getAttribute('aria-current')).toBe('page');
+});
+
+it('at 393 px: the phone shell as before, the tab bar and no rail; rows are never marked', async () => {
+  await mount(393);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  expect(rail()).toBeNull();
+  expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+  expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(false);
+  expect(host.querySelector('.app-shell')).not.toBeNull();
+  await click(row('Mint'));
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  // The list is covered by the page on the phone, and nothing is marked.
+  expect(host.querySelector('[aria-current="page"]')).toBeNull();
+});
+
+it('the rail: one tab stop, arrows move the focus without leaving the open page, and my avatar opens my profile', async () => {
+  await mount(1024);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  await click(row('Mint'));
+  const tabStops = [...rail()!.querySelectorAll('button')].filter((b) => b.tabIndex === 0).map((b) => b.getAttribute('aria-label')?.split(',')[0]);
+  expect(tabStops).toEqual(['แชท', 'โปรไฟล์ของฉัน']);
+  expect(railButton('แชท')?.getAttribute('aria-current')).toBe('true');
+  railButton('แชท')!.focus();
+  await act(async () => railButton('แชท')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  expect(document.activeElement).toBe(railButton('การแจ้งเตือน'));
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  await click(rail()!.querySelector<HTMLButtonElement>('button[aria-label="โปรไฟล์ของฉัน"]'));
+  expect(nav.route).toEqual({ name: 'more', page: 'profile' });
+  expect(nav.depth).toBe(1);
+});

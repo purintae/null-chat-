@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type ReactNode } from 'react';
+import { lazy, memo, useEffect, useRef, type ReactNode } from 'react';
 import { api } from '../api';
 import { peerDisplayName } from '../copy';
 import { sendAddLinkRequest } from '../lib/friends';
@@ -24,6 +24,12 @@ import { Install } from '../wayIn';
  * The pieces both signed-in frames share (the phone's AppShell and the desktop's WideShell): the
  * tab roots, the page on top of the stack and its frame, and the shell's hooks.
  */
+
+/** The viewer is its own chunk: it is only needed once a picture or video is opened. */
+export const Viewer = lazy(() => import('../components/Viewer').then((m) => ({ default: m.Viewer })));
+
+/** Spec 5.1 order; the DOM order of the roots does not matter (one shows at a time). */
+export const ROOT_TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
 
 export const PAGE = 'nav-page absolute inset-0 z-30 bg-bg outline-none';
 

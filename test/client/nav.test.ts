@@ -11,6 +11,7 @@ import {
   historyIndex,
   historyOp,
   navDirection,
+  navDirectionWide,
   openWide,
   pop,
   push,
@@ -205,6 +206,24 @@ describe('stack', () => {
     expect(navDirection(FRIENDS, CHATS)).toBeNull();
     expect(navDirection(r([{ name: 'addLink', username: 'x' }]), FRIENDS)).toBeNull();
     expect(navDirection(r([friend('u')], 'friends'), r([room('x')]))).toBeNull(); // a rebuild onto another tab
+  });
+
+  it('navDirectionWide: pages opened from the list cut; only a page stacked over the open one slides', () => {
+    const r = (stack: Route[], t: NavState['tab'] = 'chats'): NavState => ({ tab: t, stack });
+    const more = (page: 'devices' | 'notifications'): Route => ({ name: 'more', page });
+    const install: Route = { name: 'install' };
+    // From the list: opened, swapped for another, closed back to the empty main area.
+    expect(navDirectionWide(CHATS, r([room('x')]))).toBeNull();
+    expect(navDirectionWide(r([room('x')]), r([room('y')]))).toBeNull();
+    expect(navDirectionWide(r([room('x')]), CHATS)).toBeNull();
+    // From inside the open page: in, and out again on back.
+    expect(navDirectionWide(r([more('notifications')], 'more'), r([more('notifications'), install], 'more'))).toBe('push');
+    expect(navDirectionWide(r([more('notifications'), install], 'more'), r([more('notifications')], 'more'))).toBe('back');
+    // A list row while a page is stacked swaps the whole stack: a cut.
+    expect(navDirectionWide(r([more('notifications'), install], 'more'), r([more('devices')], 'more'))).toBeNull();
+    // The viewer and a tab change cut, as on the phone.
+    expect(navDirectionWide(r([room('x')]), r([room('x'), viewer('x', 'a')]))).toBeNull();
+    expect(navDirectionWide(r([friend('u')], 'friends'), r([room('x')]))).toBeNull();
   });
 
   it('historyIndex counts the chats base, the tab root and the stack', () => {

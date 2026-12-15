@@ -1,25 +1,39 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { ActivityProvider, useActivity } from './activity';
 import { LoginApprovalDialog } from './components/LoginApprovalDialog';
 import { useNav } from './nav/NavProvider';
 import { toPath, type Tab } from './nav/routes';
 import { RoomsProvider, useTotalUnread } from './rooms';
-import { Page, PageFrame, PageState, TabRoot, TabRootFailed, useLogoutFailedToast, useOtherRoomToast, usePendingAdd, usePreloadPages } from './shell/parts';
+import {
+  Page,
+  PageFrame,
+  PageState,
+  ROOT_TABS,
+  TabRoot,
+  TabRootFailed,
+  useLogoutFailedToast,
+  useOtherRoomToast,
+  usePendingAdd,
+  usePreloadPages,
+  Viewer,
+} from './shell/parts';
 import { ConfirmProvider } from './ui/confirm';
+import { useLayout } from './ui/layout';
 import { LoadError, LoadFailed, Loading } from './ui/LoadError';
 import { TabBar } from './ui/TabBar';
 import { AppToaster } from './ui/toast';
+import { WideShell } from './WideShell';
 
-/** The viewer is its own chunk: it is only needed once a picture or video is opened. */
-const Viewer = lazy(() => import('./components/Viewer').then((m) => ({ default: m.Viewer })));
-
-/** Signed-in frame: the four tab roots, the page stacked over them and the tab bar (spec 5.1). */
+/**
+ * Signed-in frame: the four tab roots, the page over them and the tab bar on the phone (spec 5.1);
+ * the rail, the tab's list and the open page side by side from 800 px (WideShell, desktop spec 5).
+ */
 export function AppShell() {
   return (
     <RoomsProvider>
       <ActivityProvider>
         <ConfirmProvider>
-          <Shell />
+          <Frame />
           <AppToaster />
         </ConfirmProvider>
       </ActivityProvider>
@@ -27,8 +41,25 @@ export function AppShell() {
   );
 }
 
-/** Spec 5.1 order; the DOM order of the roots does not matter (one shows at a time). */
-const TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
+/**
+ * The frame for the window's layout. Crossing 800 px swaps the frames, so the open page mounts
+ * again (the navigator keeps the tab and the stack, the draft store keeps the typed text); the
+ * shell's hooks and the login approval question live here, above the swap, so neither runs twice
+ * nor closes when the window is resized.
+ */
+function Frame() {
+  usePendingAdd();
+  useLogoutFailedToast();
+  useOtherRoomToast();
+  usePreloadPages();
+  const narrow = useLayout() === 'narrow';
+  return (
+    <>
+      {narrow ? <Shell /> : <WideShell />}
+      <LoginApprovalDialog />
+    </>
+  );
+}
 
 /**
  * Every tab root stays mounted once opened (hidden, never unmounted), so its scroll position
@@ -36,16 +67,12 @@ const TABS: readonly Tab[] = ['friends', 'chats', 'activity', 'more'];
  * too: the glass kit works from the DOM, so a root left under the page (even invisible) showed its
  * sticky title through the page's clear back button and melted its own glass buttons into the
  * page's. The page transition keeps the root's old picture on screen while a page slides over it.
- * The tab bar shows only on a root. On a wide screen it is one centred column.
+ * The tab bar shows only on a root. Up to 799 px wide it is one centred column.
  */
 function Shell() {
   const nav = useNav();
   const totalUnread = useTotalUnread();
   const { unseen } = useActivity();
-  usePendingAdd();
-  useLogoutFailedToast();
-  useOtherRoomToast();
-  usePreloadPages();
 
   // A root mounts the first time its tab opens (as the old tabs did), then stays.
   const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([nav.tab]));
@@ -75,7 +102,7 @@ function Shell() {
     // overflow-clip, not hidden: the tab bar's glass lens canvas reaches past the bottom edge, and a
     // hidden-overflow box is still a scroll container that focus can scroll (the whole app shifted up).
     <div className="app-shell relative mx-auto w-full max-w-[560px] overflow-clip min-[600px]:border-x min-[600px]:border-line">
-      {TABS.map((t) => (
+      {ROOT_TABS.map((t) => (
         <div
           key={t}
           hidden={t !== nav.tab || page !== null}
@@ -117,7 +144,6 @@ function Shell() {
           <TabBar tab={nav.tab} onChange={nav.switchTab} badges={{ chats: totalUnread, activity: nav.tab === 'activity' ? 0 : unseen }} />
         </div>
       )}
-      <LoginApprovalDialog />
     </div>
   );
 }

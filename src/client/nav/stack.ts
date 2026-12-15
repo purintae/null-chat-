@@ -143,6 +143,18 @@ export function navDirection(from: NavState, to: NavState): NavDir | null {
   return to.stack.length < from.stack.length ? 'back' : 'push';
 }
 
+/**
+ * navDirection for the wide layouts (desktop spec 6): the list stays on screen beside the main area,
+ * so a page opened from it, swapped for another or closed back to the empty main area cuts. Only a
+ * page stacked over the open one (opened from inside it) slides in, and out again on back.
+ */
+export function navDirectionWide(from: NavState, to: NavState): NavDir | null {
+  const a = from.stack[0];
+  const b = to.stack[0];
+  if (!a || !b || toPath(a) !== toPath(b) || (from.stack.length < 2 && to.stack.length < 2)) return null;
+  return navDirection(from, to);
+}
+
 export function top(s: NavState): Route {
   return s.stack.at(-1) ?? { name: 'tab', tab: s.tab };
 }

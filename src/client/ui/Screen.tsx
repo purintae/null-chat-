@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayout } from './layout';
 import { FADE } from './TopBar';
 
 /**
@@ -14,10 +15,13 @@ const PLAIN_END: CSSProperties = { paddingBottom: 'calc(env(safe-area-inset-bott
  * One screen: its only scroll container (spec 14: overscroll contained; the body never scrolls)
  * with the bar (LargeTitleBar or NavBar) sticky over the top, so the list scrolls under its
  * scroll edge. At rest nothing is under the bar yet, so its edge stays hidden (styles.css,
- * `data-scroll-top`) and the first row is not blurred. `tabBar` leaves room for the tab bar.
+ * `data-scroll-top`) and the first row is not blurred. `tabBar` leaves room for the tab bar, which
+ * only the phone layout has (the desktop layouts have the rail instead).
  */
 export function Screen({ bar, children, tabBar = false }: { bar: ReactNode; children: ReactNode; tabBar?: boolean }) {
   const [atTop, setAtTop] = useState(true);
+  const narrow = useLayout() === 'narrow';
+  const overTabBar = tabBar && narrow;
   return (
     <div
       data-scroll-top={atTop ? '' : undefined}
@@ -25,7 +29,7 @@ export function Screen({ bar, children, tabBar = false }: { bar: ReactNode; chil
       className="h-full overflow-y-auto overscroll-contain"
     >
       <div className="sticky top-0 z-10">{bar}</div>
-      <div style={tabBar ? OVER_TAB_BAR : PLAIN_END}>{children}</div>
+      <div style={overTabBar ? OVER_TAB_BAR : PLAIN_END}>{children}</div>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { filterPeople, friendRowLabel, sortPeople } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
 import { usePeerOnline } from '../rooms';
+import { useOpenPage } from '../shell/openPage';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
@@ -21,6 +22,7 @@ import { BarButton, LargeTitleBar } from '../ui/TopBar';
 export function Friends() {
   const nav = useNav();
   const peerOnline = usePeerOnline();
+  const open = useOpenPage();
   const { lists, failed, reload } = useFriendLists();
   const [query, setQuery] = useState('');
 
@@ -63,6 +65,7 @@ export function Friends() {
                     subtitle={p.username}
                     label={friendRowLabel(p, online)}
                     onClick={() => nav.push({ name: 'friend', userId: p.userId })}
+                    current={open?.name === 'friend' && open.userId === p.userId}
                   />
                 </li>
               );
