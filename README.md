@@ -201,7 +201,15 @@ reads is Thai; identifiers and commit messages are English.
   them when it writes, so **never re-run `shadcn add --overwrite`** over the installed files. To add a
   component, take its files from the registry JSON byte for byte and check them against it.
 - `@ui-sdk/core` and `@ui-sdk/react` are pinned to exactly `0.1.0-beta.13` (what the registry
-  declares). No `three` dependency: the kit's Switch, Checkbox and RangeSlider are not installed.
+  declares). The kit's Switch and Checkbox (`controls/`) are installed (they need no `three` any
+  more); RangeSlider is not.
+- Switch and Checkbox are drawn by the kit and take no `className`. `ui/glassControl.ts` gives
+  them what they can't read themselves (the appearance, since they follow `data-theme` / `.dark`
+  and the app follows `prefers-color-scheme`, and `primary` as a colour value) and puts our type
+  on their own `<label>` from the wrapper. Accepted on purpose (Jean, 2026-12-15): their off track
+  is the kit's grey (about 1.5:1 on our surfaces, under WCAG 1.4.11's 3:1), their knob stays
+  white (in dark, on a `primary` track, it barely shows; on/off still reads from the track), and
+  their focus ring is the kit's blue, not `ink`.
 - Glass is for controls only (buttons, the selected tab's lens, dialogs, menus, toasts). Rows,
   bubbles and fields are plain. On glass controls: no `h-*`, `scale-*` or `w-*!`; a control that
   can't be pressed is `disabled`, not faded with `opacity-*`; glass buttons sit at least 8 px apart.

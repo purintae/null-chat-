@@ -64,8 +64,9 @@ const TEXT_PAIRS: [string, string][] = [
 ];
 const GRAPHIC_PAIRS: [string, string][] = [
   ['online', 'bg'],
-  // Switch (src/client/ui/Switch.tsx): the off track's edge on the page and in list groups,
-  // the off knob on the off track's fill, and the on track on the page and in list groups.
+  // The plain Switch these guarded is gone: SwitchRow now draws the kit's Switch, whose off track
+  // and knob are the kit's own colours and are not checked here (accepted, README › Liquid Glass).
+  // The pairs stay for what still uses them: `sub` edges and `primary` on the page and in groups.
   ['sub', 'bg'],
   ['sub', 'surface'],
   ['sub', 'field'],
