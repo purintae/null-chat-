@@ -20,6 +20,7 @@ import type { LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
+import { Avatar } from '../ui/Avatar';
 import { FADE, NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
@@ -377,6 +378,7 @@ export function Room({ roomId }: { roomId: string }) {
           onBack={nav.back}
           title={summary ? (peer ? peerName : 'แชท') : undefined}
           subtitle={subtitle}
+          leading={peer && <Avatar name={peerName} size={40} avatarId={peer.avatarId} />}
           onTitleTap={peer && peer.username !== '' ? () => nav.push({ name: 'friend', userId: peer.userId }) : undefined}
           muted={summary?.notify === 'none'}
           below={below}
