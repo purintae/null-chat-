@@ -16,9 +16,11 @@ export interface Nav {
    * go back to a screen instead of stacking it again (the friend page's "แชท" from that room).
    */
   below: Route | null;
+  /** Opens r over the current screen. Wide: a room on the chats tab, any other page in place of the open one. */
   push(r: Route): void;
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
+  /** Goes to a tab's root: only from a tab root on the phone, from anywhere (closing the page) when wide. */
   switchTab(t: Tab): void;
   /**
    * Swaps the top page for r without a new history entry; on a tab root it opens r like push.
@@ -74,11 +76,19 @@ function animate(dir: NavDir, update: () => void) {
  * back(), push() and switchTab() are ignored while a traversal is pending, and back() does
  * nothing on the chats root, so a double tap can never leave the app and no tap is lost under a back.
  * `initial` is read once, at mount.
+ *
+ * `wide` (the desktop layouts, desktop spec 6) changes only how push and switchTab move: a room
+ * opens on the chats tab, a page swaps the open one instead of stacking, and a tab tap also closes
+ * an open page. back, replace, reset and popstate are the same in both. It may change while open
+ * (the window resized): the state stays as it is and the next push or tab tap follows the new rule.
  */
-export function NavProvider({ initial, children }: { initial: Route; children: ReactNode }) {
+export function NavProvider({ initial, wide, children }: { initial: Route; wide: boolean; children: ReactNode }) {
   const [boot] = useState(() => model.fromRoute(initial));
   const [state, setState] = useState(boot.state);
   const cur = useRef(state);
+  // Read by the handlers below at the time of a tap, so a resize never rebuilds them or the state.
+  const isWide = useRef(wide);
+  isWide.current = wide;
 
   const api = useMemo(() => {
     const commit = (next: NavState, withTransition = true) => {
@@ -109,8 +119,16 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
     const back = () => {
       if (!model.back(cur.current).exit) traverseBack();
     };
+    // The wide layouts: whatever history step leads from the current state to next (wideHistoryOp).
+    const move = (next: NavState) => {
+      if (next === cur.current) return;
+      const op = model.wideHistoryOp(cur.current, next);
+      if (op === 'rewrite') startOver(next);
+      else go(next, op);
+    };
     const toTab = (t: Tab) => {
       const s = cur.current;
+      if (isWide.current) return move(model.switchTabWide(s, t));
       const next = model.switchTab(s, t);
       if (next === s) return;
       const op = model.historyOp(s.tab, t);
@@ -118,7 +136,11 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       if (op === 'back') traverseBack();
       else go(next, op);
     };
-    const open = (r: Route) => (r.name === 'tab' ? toTab(r.tab) : go(model.push(cur.current, r), 'push'));
+    const open = (r: Route) => {
+      if (isWide.current) move(model.openWide(cur.current, r));
+      else if (r.name === 'tab') toTab(r.tab);
+      else go(model.push(cur.current, r), 'push');
+    };
     // A tap while a traversal is in flight is ignored, as a back tap is: its entry would be written
     // under the traversal, whose popstate then undoes it (the tap lost, or a page left half-closed).
     const switchTab = (t: Tab) => {
@@ -141,15 +163,13 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       history.replaceState(entry(0), '', seed[0]);
       seed.slice(1).forEach((path, i) => history.pushState(entry(i + 1), '', path));
     };
-    // A reset's walk back to the base, still in flight: its popstate rewrites history, nothing more.
+    // A walk back to the base (startOver's), still in flight: its popstate rewrites history, nothing more.
     let resetting = false;
-    const reset = (r: Route) => {
+    // Shows next and makes history exactly seedOf(next). The new screen shows at once (no slide: it
+    // is a new start, not a step), and the entries over the base go: walking back first means none
+    // of them is left under the new state. Back taps in the meantime are ignored, as during any traversal.
+    const startOver = (next: NavState) => {
       const s = cur.current;
-      const next = model.fromRoute(r).state;
-      if (model.seedOf(next).join('\n') === model.seedOf(s).join('\n')) return;
-      // The new screen shows at once (no slide: it is a new start, not a step), and the entries
-      // over the base go: walking back first means none of them is left under the new state.
-      // Back taps in the meantime are ignored, as during any traversal.
       commit(next, false);
       const above = model.historyIndex(s);
       if (above === 0) return rewrite(next);
@@ -162,6 +182,10 @@ export function NavProvider({ initial, children }: { initial: Route; children: R
       }, TRAVERSAL_TIMEOUT_MS);
       resetting = true;
       history.go(-above);
+    };
+    const reset = (r: Route) => {
+      const next = model.fromRoute(r).state;
+      if (!model.sameScreens(next, cur.current)) startOver(next);
     };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);

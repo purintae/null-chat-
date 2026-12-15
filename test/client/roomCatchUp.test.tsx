@@ -171,7 +171,7 @@ async function coldStart(roomId: string, states: Record<string, RoomState>, list
     root.render(
       <LocalContext.Provider value={local}>
         <SessionProvider me={ME} pendingAdd={null} clearPendingAdd={() => {}} onSignedOut={() => {}}>
-          <NavProvider initial={{ name: 'room', roomId }}>
+          <NavProvider initial={{ name: 'room', roomId }} wide={false}>
             <AppShell />
           </NavProvider>
         </SessionProvider>

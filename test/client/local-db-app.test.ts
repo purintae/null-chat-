@@ -64,7 +64,7 @@ afterEach(async () => {
   sessionStorage.clear();
 });
 
-const show = () => act(async () => root.render(h(NavProvider, { initial: { name: 'tab', tab: 'chats' }, children: h(App) })));
+const show = () => act(async () => root.render(h(NavProvider, { initial: { name: 'tab', tab: 'chats' }, wide: false, children: h(App) })));
 
 it('a start that fails unexpectedly lands on "เชื่อมต่อไม่ได้", not an endless "กำลังโหลด…"', async () => {
   mocks.boot.mockRejectedValue(new Error('unexpected'));

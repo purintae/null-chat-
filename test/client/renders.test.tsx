@@ -132,7 +132,7 @@ beforeEach(async () => {
   root = createRoot(host);
   await act(async () =>
     root.render(
-      <NavProvider initial={{ name: 'tab', tab: 'chats' }}>
+      <NavProvider initial={{ name: 'tab', tab: 'chats' }} wide={false}>
         <NavProbe />
         <LocalContext.Provider value={local}>
           <AppShell />

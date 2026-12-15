@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { setGlassTempo } from '@/components/liquid-glass/engine';
 import { App } from './App';
@@ -6,7 +6,8 @@ import { settleBoot } from './lib/staleChunk';
 import { safeStorage } from './lib/storage';
 import { followThemeColor } from './lib/themeColor';
 import { NavProvider } from './nav/NavProvider';
-import { parsePath } from './nav/routes';
+import { parsePath, type Route } from './nav/routes';
+import { useLayout } from './ui/layout';
 import './styles.css';
 
 followThemeColor(document, (query) => matchMedia(query));
@@ -17,11 +18,23 @@ followThemeColor(document, (query) => matchMedia(query));
 // kit and do not change.
 setGlassTempo('quick');
 
+/**
+ * The navigator, told whether the window is in a wide layout. A resize across the edge re-renders it
+ * with the new `wide` (same element, so it is not remounted and keeps the open room and tab).
+ */
+function LayoutNav({ initial, children }: { initial: Route; children: ReactNode }) {
+  return (
+    <NavProvider initial={initial} wide={useLayout() !== 'narrow'}>
+      {children}
+    </NavProvider>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <NavProvider initial={parsePath(location.pathname)}>
+    <LayoutNav initial={parsePath(location.pathname)}>
       <App />
-    </NavProvider>
+    </LayoutNav>
   </StrictMode>,
 );
 

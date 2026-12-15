@@ -84,6 +84,46 @@ export function switchTab(s: NavState, tab: Tab): NavState {
   return s.stack.length || s.tab === tab ? s : { tab, stack: [] };
 }
 
+/**
+ * push for the wide layouts (desktop spec 6), where the tab's list stays on screen beside the open
+ * page. A room always opens on the chats tab (its row there is the one highlighted), the viewer
+ * stacks over its room as on the phone, and any other page opens on the current tab as its only
+ * page: a click in the list swaps the open page instead of stacking another. So the stack is never
+ * deeper than one page plus the viewer. The screen already on top returns s.
+ */
+export function openWide(s: NavState, r: Route): NavState {
+  if (r.name === 'tab') return switchTabWide(s, r.tab);
+  if (r.name === 'viewer') return push(s, r);
+  const next: NavState = { tab: r.name === 'room' ? 'chats' : s.tab, stack: [r] };
+  return sameScreens(s, next) ? s : next;
+}
+
+/** switchTab for the wide layouts: the rail is always on screen, so a tab tap also closes any open page. */
+export function switchTabWide(s: NavState, tab: Tab): NavState {
+  const next: NavState = { tab, stack: [] };
+  return sameScreens(s, next) ? s : next;
+}
+
+/** Whether two states show the same screens (the same history paths). */
+export function sameScreens(a: NavState, b: NavState): boolean {
+  return seedOf(a).join('\n') === seedOf(b).join('\n');
+}
+
+/**
+ * How a change in the wide layouts moves history: 'replace' when only the top entry differs (a
+ * room swapped for another), 'push' when one entry is added over the same ones (the viewer, or a
+ * tab's root over the chats base), and 'rewrite' for anything else (a page on another tab, a tab
+ * tap that closes a page): history is then rewritten as seedOf(to), as reset does.
+ */
+export function wideHistoryOp(from: NavState, to: NavState): 'replace' | 'push' | 'rewrite' {
+  const a = seedOf(from);
+  const b = seedOf(to);
+  const sameUpTo = (n: number) => a.slice(0, n).join('\n') === b.slice(0, n).join('\n');
+  if (b.length === a.length && sameUpTo(a.length - 1)) return 'replace';
+  if (b.length === a.length + 1 && sameUpTo(a.length)) return 'push';
+  return 'rewrite';
+}
+
 /** Closes the top page; on another tab's root goes to chats; on the chats root the app exits. */
 export function back(s: NavState): { state: NavState; exit: boolean } {
   if (s.stack.length) return { state: pop(s), exit: false };
