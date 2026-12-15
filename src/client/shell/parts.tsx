@@ -1,0 +1,236 @@
+import { memo, useEffect, useRef, type ReactNode } from 'react';
+import { api } from '../api';
+import { peerDisplayName } from '../copy';
+import { sendAddLinkRequest } from '../lib/friends';
+import { otherRoomToast } from '../lib/otherRoomToast';
+import { short } from '../lib/room';
+import { useNav } from '../nav/NavProvider';
+import type { MorePage, Route, Tab } from '../nav/routes';
+import { Activity, AddFriend, Admin, Blocked, Devices, FriendPage, FriendPicker, Notifications, Password, preloadPages, Profile, Room } from '../pages';
+import { useRoomActions } from '../rooms';
+import { Chats } from '../screens/Chats';
+import { Friends } from '../screens/Friends';
+import { More } from '../screens/More';
+import { useSession, type PendingAdd } from '../session';
+import { useConfirm } from '../ui/confirm';
+import { LoadError } from '../ui/LoadError';
+import { Screen } from '../ui/Screen';
+import { TAB_LABEL } from '../ui/TabBar';
+import { failedToast, toast } from '../ui/toast';
+import { LargeTitleBar, NavBar } from '../ui/TopBar';
+import { Install } from '../wayIn';
+
+/**
+ * The pieces both signed-in frames share (the phone's AppShell and the desktop's WideShell): the
+ * tab roots, the page on top of the stack and its frame, and the shell's hooks.
+ */
+
+export const PAGE = 'nav-page absolute inset-0 z-30 bg-bg outline-none';
+
+/**
+ * A page over the tab root. It mounts together with the page's content (the Suspense boundary is
+ * outside it), and then focuses the page's title (or the page), so keyboard and screen reader users
+ * start there: for a lazy page that is its own title, never the "กำลังโหลด…" shown before it.
+ */
+export function PageFrame({ inert, children }: { inert: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const target = el?.querySelector<HTMLElement>('h1') ?? el;
+    if (target && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+    target?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={ref} inert={inert} className={PAGE}>
+      {children}
+    </div>
+  );
+}
+
+/** In place of a tab root whose code could not load: its large title, and "โหลดไม่สำเร็จ" with ลองใหม่ (a reload). */
+export function TabRootFailed({ tab }: { tab: Tab }) {
+  return (
+    <Screen tabBar bar={<LargeTitleBar title={TAB_LABEL[tab]} />}>
+      <LoadError title="โหลดไม่สำเร็จ" onRetry={() => location.reload()} />
+    </Screen>
+  );
+}
+
+/** In place of a page whose code is still loading, or could not load: a bar to go back with, and what happened. */
+export function PageState({ children }: { children: ReactNode }) {
+  const nav = useNav();
+  return (
+    <div className={PAGE}>
+      <Screen bar={<NavBar onBack={nav.back} />}>{children}</Screen>
+    </div>
+  );
+}
+
+/**
+ * A tab root. Memoized: the shell re-renders with the chats tab's count and every navigation, and a
+ * root that is not on screen (or one that is) has nothing to draw again for those; each reads what it
+ * shows from its own contexts.
+ */
+export const TabRoot = memo(function TabRoot({ tab }: { tab: Tab }) {
+  switch (tab) {
+    case 'chats':
+      return <Chats />;
+    case 'friends':
+      return <Friends />;
+    case 'activity':
+      return <Activity />;
+    case 'more':
+      return <More />;
+  }
+});
+
+const MORE_PAGE: Record<MorePage, () => ReactNode> = {
+  profile: () => <Profile />,
+  password: () => <Password />,
+  devices: () => <Devices />,
+  blocked: () => <Blocked />,
+  admin: () => <Admin />,
+  notifications: () => <Notifications />,
+};
+
+/** The page on top of the stack. Signed-out routes (/add/, /signin) have none here: the shell leaves them. */
+export function Page({ route }: { route: Route }) {
+  switch (route.name) {
+    case 'room':
+      return <Room key={route.roomId} roomId={route.roomId} />;
+    case 'newChat':
+      return <FriendPicker />;
+    case 'addFriend':
+      return <AddFriend />;
+    // The same page from a friends-tab row and from a room's title.
+    case 'friend':
+      return <FriendPage key={route.userId} userId={route.userId} />;
+    case 'more':
+      return MORE_PAGE[route.page]();
+    // From เพิ่มเติม: the guide as a page, without "ใช้ใน Safari ต่อ" (spec 6.1, 14).
+    case 'install':
+      return <InstallPage />;
+    default:
+      return null;
+  }
+}
+
+/** The install guide is in the way-in chunk (wayIn.ts): the shell's page boundary shows "กำลังโหลด…" until it is in. */
+function InstallPage() {
+  const nav = useNav();
+  return <Install reader="signedIn" onBack={nav.back} />;
+}
+
+const ADD_LINK_TOAST = 'add-link';
+
+/**
+ * A `/add/:username` link (spec 6.3): the friends tab replaces the link's page at once, so no
+ * stale /add/ URL is left behind. A user who was already signed in confirms first (false or a
+ * dismissed dialog sends nothing); one who signed up from the link sends at once. Any answer from
+ * the server reads the same "ส่งคำขอแล้ว", so nobody can probe which usernames exist; only a request
+ * that got no answer (offline, a server error, rate limited) says so, with ลองใหม่.
+ * A signed-out screen's URL while signed in (/signin, a stale /add/) goes back to the chats list.
+ */
+export function usePendingAdd() {
+  const { replace, back, route } = useNav();
+  const confirm = useConfirm();
+  const { pendingAdd, clearPendingAdd } = useSession();
+  const handled = useRef<PendingAdd | null>(null);
+
+  useEffect(() => {
+    if (!pendingAdd || handled.current === pendingAdd) return;
+    handled.current = pendingAdd;
+    const { username } = pendingAdd;
+    replace({ name: 'tab', tab: 'friends' });
+    void (async () => {
+      if (pendingAdd.confirm) {
+        const answer = await confirm({ title: `ส่งคำขอเป็นเพื่อนถึง ${username}?`, confirmLabel: 'ส่งคำขอ', cancelLabel: 'ยกเลิก' });
+        if (answer !== true) {
+          clearPendingAdd();
+          return;
+        }
+      }
+      // The retry keeps the username; one toast for the link, updated in place by a retry.
+      await sendAddLinkRequest(() => api.requestFriend(username), {
+        sent: () => toast('ส่งคำขอแล้ว', { id: ADD_LINK_TOAST }),
+        failed: (err, retry) => failedToast(err, ADD_LINK_TOAST, () => void retry()),
+      });
+      clearPendingAdd();
+    })();
+  }, [pendingAdd, clearPendingAdd, confirm, replace]);
+
+  // By name: /signin/wait pops to /signin, which must go back once more.
+  const routeName = route.name;
+  useEffect(() => {
+    if ((routeName === 'addLink' || routeName === 'signin' || routeName === 'signinWait') && !pendingAdd) back();
+  }, [routeName, pendingAdd, back]);
+}
+
+/**
+ * A new message in another room (spec 7.2): a toast at the top with the sender's name, one line of
+ * the message and "เปิด", which opens that room (the toast itself is not the button: a press on the
+ * kit's pile opens the list). `otherRoomToast` decides when; one toast per room, updated in place
+ * while it shows.
+ */
+export function useOtherRoomToast() {
+  const nav = useNav();
+  const { me, subscribe } = useSession();
+  // The rooms list is read as each frame arrives: the shell does not re-render with the list.
+  const { currentRooms } = useRoomActions();
+  const latest = useRef({ nav });
+  useEffect(() => {
+    latest.current = { nav };
+  });
+
+  const meId = me.id;
+  useEffect(
+    () =>
+      subscribe((m) => {
+        if (m.t !== 'events') return;
+        const { nav } = latest.current;
+        const room = currentRooms()?.find((r) => r.id === m.roomId);
+        const message = otherRoomToast({
+          events: m.events,
+          roomId: m.roomId,
+          meId,
+          openRoomId: nav.route.name === 'room' || nav.route.name === 'viewer' ? nav.route.roomId : null,
+          chatsRootShowing: nav.depth === 0 && nav.tab === 'chats',
+          room,
+          visible: document.visibilityState === 'visible',
+        });
+        if (!message || !room?.peer) return;
+        const roomId = m.roomId;
+        toast(peerDisplayName(room.peer), {
+          id: `room:${roomId}`,
+          // One line (spec 7.2), cut where the toast ends, not at a character count.
+          description: <span className="line-clamp-1 [overflow-wrap:anywhere]">{short(message.text, 120)}</span>,
+          action: { label: 'เปิด', onAction: () => latest.current.nav.push({ name: 'room', roomId }) },
+        });
+      }),
+    [subscribe, meId, currentRooms],
+  );
+}
+
+/**
+ * Once the shell is on screen, the pages in their own chunks (pages.ts) are fetched while the browser
+ * is idle, so opening one later renders it at once. Without requestIdleCallback (Safari): a short timer.
+ */
+export function usePreloadPages() {
+  useEffect(() => {
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(preloadPages, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const timer = setTimeout(preloadPages, 500);
+    return () => clearTimeout(timer);
+  }, []);
+}
+
+/** Spec 12: a failed sign-out is a toast with a retry (it used to be a strip under the old header). */
+export function useLogoutFailedToast() {
+  const { logoutFailed, logout } = useSession();
+  useEffect(() => {
+    // One toast however often it fails: a retry that fails again updates it in place.
+    if (logoutFailed) toast('ออกจากระบบไม่สำเร็จ', { id: 'logout-failed', action: { label: 'ลองใหม่', onAction: () => void logout() } });
+  }, [logoutFailed, logout]);
+}
