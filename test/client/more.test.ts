@@ -64,8 +64,8 @@ describe('LOGOUT_QUESTION', () => {
       focus: 'confirm',
     });
   });
-  it('plain question: "ออกจากระบบ" confirms (destructive), "ยกเลิก" cancels, focus starts on the way out', () => {
-    expect(LOGOUT_QUESTION.plain).toEqual({ title: 'ออกจากระบบเครื่องนี้?', confirmLabel: 'ออกจากระบบ', cancelLabel: 'ยกเลิก', destructive: 'confirm' });
+  it('plain question: "ออกจากระบบ" confirms (the main answer: the visitor chose it), "ยกเลิก" cancels, focus starts on the way out', () => {
+    expect(LOGOUT_QUESTION.plain).toEqual({ title: 'ออกจากระบบเครื่องนี้?', confirmLabel: 'ออกจากระบบ', cancelLabel: 'ยกเลิก' });
   });
 });
 

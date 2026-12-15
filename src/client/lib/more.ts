@@ -45,7 +45,6 @@ export const LOGOUT_QUESTION: Record<LogoutAsk, ConfirmOptions> = {
     title: 'ออกจากระบบเครื่องนี้?',
     confirmLabel: 'ออกจากระบบ',
     cancelLabel: 'ยกเลิก',
-    destructive: 'confirm',
   },
 };
 
