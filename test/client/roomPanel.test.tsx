@@ -21,6 +21,8 @@ const fake = vi.hoisted(() => ({
   roomsGate: Promise.resolve(),
   activityPage: { items: [] as unknown[], seenAt: 0, unseen: 0, hasMore: false },
   seen: 0,
+  /** What api.history answers for r1 (empty unless a test needs a message). */
+  messages: [] as unknown[],
   /** What api.sessions answers (my signed-in devices). */
   sessions: [] as { id: string; deviceLabel: string; lastSeenAt: number; current: boolean }[],
   session: {
@@ -61,7 +63,7 @@ vi.mock('@/client/api', async (importOriginal) => ({
       await fake.roomsGate;
       return [summary('r1', mint, 3), summary('r2', nok, 2)];
     },
-    history: async () => [],
+    history: async (roomId: string) => (roomId === 'r1' ? fake.messages : []),
     friends: async () => ({
       friends: [mint, nok].map((p) => ({ userId: p.userId, username: p.username, profileName: p.profileName, avatarId: null, online: false, roomId: p.roomId })),
       incoming: [],
@@ -164,6 +166,7 @@ beforeEach(() => {
   fake.roomsGate = Promise.resolve();
   fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
   fake.seen = 0;
+  fake.messages = [];
   fake.sessions = [];
   history.replaceState(null, '', '/');
 });
@@ -489,4 +492,78 @@ it('1024 px, floating panel open: Alt+ArrowDown opens the next chat and the pane
   await vi.waitFor(() => expect(nav.route).toEqual({ name: 'room', roomId: 'r2' }));
   await vi.waitFor(() => expect(titleButton()?.textContent).toContain('Nok'));
   expect(panel()).toBeNull();
+});
+
+// F-M6: Esc closes the floating panel from anywhere in the room (spec 5.4, 7.3), after a menu or the switcher.
+it('1024 px: Esc with the focus in the composer closes the floating panel, not the room; focus goes to the button', async () => {
+  await openRoom(1024);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+  composer()!.focus();
+  const e = keyOn(composer()!, { key: 'Escape' });
+  expect(e.defaultPrevented).toBe(true);
+  expect(panel()).toBeNull();
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  expect(document.activeElement).toBe(panelButton());
+});
+
+it('1024 px: with the reply bar and the floating panel open, Esc closes the panel first, then (from the composer) the reply bar', async () => {
+  fake.messages = [msg('r1', 5, 'u2')];
+  await openRoom(1024);
+  const reply = await vi.waitFor(() => {
+    const el = host.querySelector<HTMLButtonElement>('button[aria-label="ตอบกลับ"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+  await click(reply);
+  const replying = () => composer()!.hasAttribute('aria-describedby');
+  await vi.waitFor(() => expect(replying()).toBe(true));
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+
+  composer()!.focus();
+  keyOn(composer()!, { key: 'Escape' });
+  expect(panel()).toBeNull();
+  expect(replying()).toBe(true);
+
+  composer()!.focus();
+  keyOn(composer()!, { key: 'Escape' });
+  await vi.waitFor(() => expect(replying()).toBe(false));
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+});
+
+it('1024 px: Esc while an IME is composing leaves the floating panel open', async () => {
+  await openRoom(1024);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+  composer()!.focus();
+  const e = keyOn(composer()!, { key: 'Escape', isComposing: true });
+  expect(e.defaultPrevented).toBe(false);
+  expect(panel()).not.toBeNull();
+});
+
+it('1024 px: with a menu open over the floating panel, Esc is the menu\'s and the panel stays', async () => {
+  await openRoom(1024);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  document.body.append(menu);
+  keyOn(menu, { key: 'Escape' });
+  expect(panel()).not.toBeNull();
+  menu.remove();
+  keyOn(document.body, { key: 'Escape' });
+  expect(panel()).toBeNull();
+});
+
+it('docked at 1440 px, then the window shrinks to 1024 px: the now floating panel closes with Esc from anywhere', async () => {
+  await openRoom(1440);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()?.getAttribute('data-room-panel')).toBe('dock'));
+  await resize(1024);
+  await vi.waitFor(() => expect(panel()?.getAttribute('data-room-panel')).toBe('float'));
+  (document.activeElement as HTMLElement | null)?.blur();
+  keyOn(document.body, { key: 'Escape' });
+  expect(panel()).toBeNull();
+  expect(document.activeElement).toBe(panelButton());
 });

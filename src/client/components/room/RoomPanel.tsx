@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useId, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { RoomSummary } from '@/shared/protocol';
 import { FriendProfile } from '../FriendProfile';
 import { FOCUS_RING } from '../../ui/Button';
@@ -10,6 +10,13 @@ export const PANEL_HEADING = 'ข้อมูลแชท';
 export const PANEL_BUTTON = `flex size-[40px] shrink-0 cursor-pointer items-center justify-center rounded-full text-ink hover:bg-chip ${FOCUS_RING}`;
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Layers over the floating panel that take an Esc before it (desktop spec 7.3: menu, then the
+ * Cmd/Ctrl+K box, then the floating panel), and anything modal over the room (a dialog, a sheet, the
+ * viewer). The panel itself is `role="dialog"` too, so it is left out by its `data-room-panel`.
+ */
+const OVER_PANEL = '[role="menu"], [data-quick-switcher], [role="dialog"]:not([data-room-panel]), [aria-modal="true"]:not([data-room-panel]), [role="alertdialog"]';
 
 /**
  * What the panel shows for the room, by its kind (desktop spec 5.4, 9): a two-person room has the
@@ -28,22 +35,36 @@ function content(room: RoomSummary): ReactNode {
 /**
  * The room's right panel (desktop spec 5.4, Figma draft 2 image 3): 320 px of solid `bg`, a `line`
  * on its left, a 64 px header with "ข้อมูลแชท" and ×, then the room's content. `dock` (from
- * 1280 px) is a column beside the room; `float` (800–1279 px) lies over the room from its right
- * edge with a soft shadow and no scrim, keeps Tab inside it, and Esc closes it. The heading takes
- * focus when the reader opens the panel (the room does that, as it alone knows it was opened).
+ * 1280 px) is a column beside the room and Esc leaves it be; `float` (800–1279 px) lies over the room
+ * from its right edge with a soft shadow and no scrim, keeps Tab inside it, and Esc closes it from
+ * anywhere in the window (the composer included, before its reply bar: spec 7.3's order), unless a
+ * menu, the Cmd/Ctrl+K box or a dialog is over it, or an IME is composing. The heading takes focus
+ * when the reader opens the panel (the room does that, as it alone knows it was opened).
  */
 export function RoomPanel({ room, mode, onClose }: { room: RoomSummary; mode: 'dock' | 'float'; onClose(): void }) {
   const headingId = useId();
   const float = mode === 'float';
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+
+  // On the window, in the capture phase: before the composer's own Esc (its reply bar) and wherever
+  // the focus is, also once a docked panel has floated with the window made narrower.
+  useEffect(() => {
+    if (!float) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || document.querySelector(OVER_PANEL)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [float]);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    if (!float || event.nativeEvent.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
-      return;
-    }
-    if (event.key !== 'Tab') return;
+    if (!float || event.nativeEvent.isComposing || event.key !== 'Tab') return;
     const stops = [...event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (stops.length === 0) return;
     const first = stops[0];
