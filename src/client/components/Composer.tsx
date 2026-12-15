@@ -1,5 +1,5 @@
 import { ArrowUp, Check } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { PreparedFile } from '../files/resize';
 import { refusalToasts, type Refused } from '../lib/media';
@@ -28,6 +28,8 @@ interface Props {
   /** Ends the reply or the edit (✕ on the bar, or Escape in the field). */
   onCancel(): void;
   onTyping(): void;
+  /** Filled with the tray's add while the composer is mounted, so a file dropped on the room joins the tray shown here. */
+  addFiles?: MutableRefObject<((files: File[]) => void) | null>;
 }
 
 /** A touch that moves farther than this (px) between down and up is a drag, not a tap. */
@@ -48,7 +50,7 @@ function finePointer(): boolean {
  * comes back once the edit is saved or cancelled. A reply keeps what is typed.
  * The + button picks files into a tray over the field (Figma P1); what is typed goes with them as their caption.
  */
-export function Composer({ roomId, disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onEdit, onCancel, onTyping }: Props) {
+export function Composer({ roomId, disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onEdit, onCancel, onTyping, addFiles }: Props) {
   const [draft, setDraft, clearDraft] = useDraft(roomId);
   // While editing, the field holds the message's text instead of the draft.
   const [editText, setEditText] = useState('');
@@ -56,6 +58,14 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
   const setText = editing ? setEditText : setDraft;
   const [error, setError] = useState<string | null>(null);
   const tray = useTray();
+  const trayAdd = tray.add;
+  useEffect(() => {
+    if (!addFiles) return;
+    addFiles.current = (picked) => void trayAdd(picked, false);
+    return () => {
+      addFiles.current = null;
+    };
+  }, [addFiles, trayAdd]);
   const area = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
 

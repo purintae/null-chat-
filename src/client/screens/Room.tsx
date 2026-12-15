@@ -2,6 +2,7 @@ import { PanelRight } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
+import { DropOverlay } from '../components/room/DropOverlay';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
 import { usePasswordNudge } from '../components/room/PasswordNudge';
@@ -13,6 +14,7 @@ import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
 import { usePanel } from '../components/room/usePanel';
 import { peerDisplayName } from '../copy';
+import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
 import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
@@ -85,6 +87,9 @@ export function Room({ roomId }: { roomId: string }) {
   const [sinceId, setSinceId] = useState<string | null>(null);
 
   const root = useRef<HTMLDivElement>(null);
+  // Files dropped on the room join the composer's tray (desktop spec 7.4); a room without a composer takes none.
+  const addFiles = useRef<((files: File[]) => void) | null>(null);
+  const drop = useFileDrop(root, slot === 'composer', (files) => addFiles.current?.(files));
   const topBar = useRef<HTMLDivElement>(null);
   const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -522,6 +527,7 @@ export function Room({ roomId }: { roomId: string }) {
               }}
               onCancel={target.clear}
               onTyping={() => typing(roomId)}
+              addFiles={addFiles}
             />
           )}
         </div>
@@ -541,6 +547,7 @@ export function Room({ roomId }: { roomId: string }) {
       )}
 
       {menu.overlay}
+      {drop.over && <DropOverlay name={peerName} />}
     </div>
   );
 
