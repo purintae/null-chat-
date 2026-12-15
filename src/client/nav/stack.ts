@@ -111,18 +111,17 @@ export function sameScreens(a: NavState, b: NavState): boolean {
 }
 
 /**
- * How a change in the wide layouts moves history: 'replace' when only the top entry differs (a
- * room swapped for another), 'push' when one entry is added over the same ones (the viewer, or a
- * tab's root over the chats base), and 'rewrite' for anything else (a page on another tab, a tab
- * tap that closes a page): history is then rewritten as seedOf(to), as reset does.
+ * How a change in the wide layouts moves history: 'replace' on the same tab at the same history
+ * index (a room swapped for another), 'push' for one more entry on the same tab (the viewer, a page
+ * over the chats base, a page opened from an open page), and 'rewrite' for anything else, every tab
+ * change included: history is then rewritten as seedOf(to), as reset does. A tab change rewrites
+ * even at the same index, because the rewrite's pushState drops forward entries (a closed viewer's,
+ * say) that an in-place replaceState would leave for the browser's forward to land on.
  */
 export function wideHistoryOp(from: NavState, to: NavState): 'replace' | 'push' | 'rewrite' {
-  const a = seedOf(from);
-  const b = seedOf(to);
-  const sameUpTo = (n: number) => a.slice(0, n).join('\n') === b.slice(0, n).join('\n');
-  if (b.length === a.length && sameUpTo(a.length - 1)) return 'replace';
-  if (b.length === a.length + 1 && sameUpTo(a.length)) return 'push';
-  return 'rewrite';
+  if (from.tab !== to.tab) return 'rewrite';
+  const step = historyIndex(to) - historyIndex(from);
+  return step === 0 ? 'replace' : step === 1 ? 'push' : 'rewrite';
 }
 
 /** Closes the top page; on another tab's root goes to chats; on the chats root the app exits. */

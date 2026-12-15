@@ -282,18 +282,23 @@ describe('wide', () => {
     expect(openWide({ tab: 'more', stack: [] }, notifications, 'page')).toEqual(onMore);
     expect(openWide(onMore, notifications, 'page')).toBe(onMore);
   });
-  it('wideHistoryOp: replace when only the top entry changes, push for one more, otherwise rewrite', () => {
+  it('wideHistoryOp: replace on the same tab and index, push for one more on the same tab, otherwise rewrite', () => {
     const inRoom = (id: string): NavState => ({ tab: 'chats', stack: [room(id)] });
+    const onMore: NavState = { tab: 'more', stack: [{ name: 'more', page: 'notifications' }] };
     expect(wideHistoryOp(inRoom('a'), inRoom('b'))).toBe('replace');
-    expect(wideHistoryOp(inRoom('a'), FRIENDS)).toBe('replace'); // '/', '/r/a' → '/', '/friends'
-    expect(wideHistoryOp(FRIENDS, { tab: 'activity', stack: [] })).toBe('replace');
+    expect(wideHistoryOp(onMore, { tab: 'more', stack: [{ name: 'install' }] })).toBe('replace');
     expect(wideHistoryOp(inRoom('a'), { tab: 'chats', stack: [room('a'), viewer('a', 'x')] })).toBe('push');
     expect(wideHistoryOp(CHATS, inRoom('a'))).toBe('push');
-    expect(wideHistoryOp(CHATS, FRIENDS)).toBe('push');
-    expect(wideHistoryOp(FRIENDS, inRoom('a'))).toBe('replace');
+    expect(wideHistoryOp(onMore, { tab: 'more', stack: [...onMore.stack, { name: 'install' }] })).toBe('push');
+    // Every tab change rewrites, even at the same index: its pushState drops any forward entry
+    // (a closed viewer's, say) that an in-place replaceState would leave behind.
+    expect(wideHistoryOp(inRoom('a'), FRIENDS)).toBe('rewrite');
+    expect(wideHistoryOp(FRIENDS, { tab: 'activity', stack: [] })).toBe('rewrite');
+    expect(wideHistoryOp(FRIENDS, inRoom('a'))).toBe('rewrite');
+    expect(wideHistoryOp(CHATS, FRIENDS)).toBe('rewrite');
+    expect(wideHistoryOp(FRIENDS, CHATS)).toBe('rewrite');
     expect(wideHistoryOp({ tab: 'friends', stack: [friend('u')] }, inRoom('a'))).toBe('rewrite');
     expect(wideHistoryOp({ tab: 'friends', stack: [friend('u')] }, FRIENDS)).toBe('rewrite');
-    expect(wideHistoryOp(FRIENDS, CHATS)).toBe('rewrite');
     expect(wideHistoryOp({ tab: 'chats', stack: [room('a'), viewer('a', 'x')] }, inRoom('b'))).toBe('rewrite');
   });
 });
@@ -932,5 +937,39 @@ describe('NavProvider narrow: NavFromPage changes nothing', () => {
     expect([location.pathname, nav.tab, nav.depth]).toEqual(['/r/a', 'more', 2]);
     await act(async () => nav.back());
     expect([location.pathname, nav.depth]).toEqual(['/more/notifications', 1]);
+  });
+});
+
+describe('NavProvider wide: which history call each change makes', () => {
+  mountAt('/', undefined, true);
+  /** Spies (calling through) on the three ways history can move, around one change. */
+  async function calls(change: () => void) {
+    const replace = vi.spyOn(history, 'replaceState');
+    const push = vi.spyOn(history, 'pushState');
+    const go = vi.spyOn(history, 'go');
+    await act(async () => change());
+    const out = { replace: replace.mock.calls.map((c) => c[2]), push: push.mock.calls.map((c) => c[2]), go: go.mock.calls.map((c) => c[0]) };
+    replace.mockRestore();
+    push.mockRestore();
+    go.mockRestore();
+    return out;
+  }
+
+  it('room a → room b on chats is one replaceState', async () => {
+    await act(async () => nav.push(room('a')));
+    expect(await calls(() => nav.push(room('b')))).toEqual({ replace: ['/r/b'], push: [], go: [] });
+  });
+
+  it('a tab tap over an open room walks to the base and rewrites (no in-place replaceState)', async () => {
+    expect(await calls(() => nav.switchTab('friends'))).toEqual({ replace: ['/'], push: ['/friends'], go: [-1] });
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/friends', 'friends', 0, { nullChatNav: 1 }]);
+  });
+
+  it('one tab root to another walks to the base and rewrites too', async () => {
+    await act(async () => nav.switchTab('activity'));
+    expect(await calls(() => nav.switchTab('friends'))).toEqual({ replace: ['/'], push: ['/friends'], go: [-1] });
+    expect([location.pathname, nav.tab, history.state]).toEqual(['/friends', 'friends', { nullChatNav: 1 }]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, history.state]).toEqual(['/', 'chats', { nullChatNav: 0 }]);
   });
 });
