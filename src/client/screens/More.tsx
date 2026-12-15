@@ -5,7 +5,7 @@ import { copyText } from '../lib/clipboard';
 import { blockedValue, devicesValue, LOGOUT_QUESTION, logoutAsk, logoutStep, otherDeviceCount, passwordValue } from '../lib/more';
 import { isStandalone } from '../lib/platform';
 import { useNav } from '../nav/NavProvider';
-import type { MorePage } from '../nav/routes';
+import { toPath, type MorePage } from '../nav/routes';
 import { useSession } from '../session';
 import { useListShowing, useOpenPage } from '../shell/openPage';
 import { useFriendLists } from '../useFriendLists';
@@ -30,7 +30,9 @@ function openedStandalone(): boolean {
  * The more tab's root (spec 6.5, Figma 07): my profile card, the password nudge until a password is
  * set, then the groups: account and security, the app, admin (admins only), and sign out at the
  * bottom, always asked first. The device and block counts load again each time the root comes back
- * on screen, so a device signed out on the devices page, or an unblock, shows at once.
+ * on screen, so a device signed out on the devices page, or an unblock, shows at once. On the desktop
+ * layouts the menu stays on screen beside the page it opened, so they also load again whenever that
+ * page changes or closes.
  */
 export function More() {
   const nav = useNav();
@@ -57,6 +59,10 @@ export function More() {
     }
   }, []);
 
+  // The page beside the menu (desktop only; always null on the phone): another page, or none, is a
+  // return to the menu for the counts.
+  const beside = openPage ? toPath(openPage) : null;
+
   // useFriendLists loads by itself when it mounts: only a return to the root reloads it here.
   const shownBefore = useRef(false);
   useEffect(() => {
@@ -64,7 +70,7 @@ export function More() {
     void loadSessions();
     if (shownBefore.current) void reloadLists();
     shownBefore.current = true;
-  }, [showing, loadSessions, reloadLists]);
+  }, [showing, beside, loadSessions, reloadLists]);
 
   const open = (page: MorePage) => nav.push({ name: 'more', page });
 

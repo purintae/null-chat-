@@ -17,6 +17,8 @@ const fake = vi.hoisted(() => ({
   activityGate: Promise.resolve(),
   activityPage: { items: [] as unknown[], seenAt: 0, unseen: 0, hasMore: false },
   seen: 0,
+  /** What api.sessions answers (my signed-in devices). */
+  sessions: [] as { id: string; deviceLabel: string; lastSeenAt: number; current: boolean }[],
   session: {
     me: { id: 'me', username: 'jean-aaaaaa', profileName: 'Jean', isAdmin: false, hasPassword: true, avatarId: null },
     socket: { send: () => {}, sendChat: () => {}, resync: () => {}, setActiveRoom: (_id: string | null) => {} },
@@ -67,7 +69,7 @@ vi.mock('@/client/api', async (importOriginal) => ({
       fake.seen++;
       return null;
     },
-    sessions: async () => [],
+    sessions: async () => fake.sessions,
   },
 }));
 vi.mock('@/client/push/push', async (importOriginal) => ({
@@ -161,6 +163,7 @@ beforeEach(() => {
   fake.activityGate = Promise.resolve();
   fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
   fake.seen = 0;
+  fake.sessions = [];
   history.replaceState(null, '', '/');
 });
 afterEach(async () => {
@@ -379,4 +382,23 @@ it('phone: the activity list covered by a page does not mark itself seen (as bef
   expect(fake.seen).toBe(0);
   await act(async () => nav.back());
   await vi.waitFor(() => expect(fake.seen).toBe(1));
+});
+
+it('desktop: the more menu\'s counts load again when the page beside it changes or closes', async () => {
+  const device = (id: string, current = false) => ({ id, deviceLabel: `Mac ${id}`, lastSeenAt: Date.now(), current });
+  fake.sessions = [device('a', true), device('b'), device('c')];
+  await mount(1024, { name: 'tab', tab: 'more' });
+  const devicesRow = () => row('อุปกรณ์')?.textContent;
+  await vi.waitFor(() => expect(devicesRow()).toContain('3 เครื่อง'));
+  await click(row('อุปกรณ์'));
+  expect(nav.route).toEqual({ name: 'more', page: 'devices' });
+  // A device signed out on the devices page; the menu beside it shows it once that page goes.
+  fake.sessions = [device('a', true), device('b')];
+  await click(row('บัญชีที่บล็อก'));
+  expect(nav.route).toEqual({ name: 'more', page: 'blocked' });
+  await vi.waitFor(() => expect(devicesRow()).toContain('2 เครื่อง'));
+  fake.sessions = [device('a', true)];
+  await act(async () => nav.back());
+  await vi.waitFor(() => expect(nav.depth).toBe(0));
+  await vi.waitFor(() => expect(devicesRow()).toContain('1 เครื่อง'));
 });
