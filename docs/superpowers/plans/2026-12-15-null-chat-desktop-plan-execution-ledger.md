@@ -167,4 +167,6 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - Step 3 dev deploy (2026-12-15, commit ของ ledger ล่าสุดบน f7c5bc6): `npm run db:migrate:dev` (ไม่มี migration ใหม่) → `npm run build` → `npx wrangler deploy` · **dev version `5c07e9c9`** https://null-chat-dev.purin-tae1997.workers.dev · หน้าแรกตอบ 200 และเสิร์ฟ entry ของ build นี้
 - Step 4: ส่งรายการตรวจบนเครื่องจริงให้ Jean (Mac Safari/Chrome, iPad สองแนว, iPhone, push) → **Jean ตอบในแชท 2026-12-15: "All pass"** ไม่มีข้อแก้
 - Step 6 (ส่วน spec): spec UI ข้อ 2 และข้อ 5.3 ชี้มาที่ spec บนคอมแล้ว
-- Step 5: รอ Jean อนุมัติขึ้น prod ในแชท
+- Step 5 prod (Jean อนุมัติในแชท 2026-12-15: "Deploy to prod"): D1 bookmark ก่อน deploy `0000002d-00000000-00005142-14155d7d4ef867b2c7bb3ce0e11302af` · `npm run db:migrate:prod` (ไม่มี migration ใหม่) · `CLOUDFLARE_ENV=production npm run build` (start JS 224.44 KB) · `npx wrangler deploy` → **prod version `e32b94b4`** ที่ chatbynull.site ตอบ 200 และเสิร์ฟ entry เดียวกับ dev · ย้อนได้ที่ `14f9f8bc` · build dev ใหม่หลัง deploy ตาม README
+- Step 6: README เพิ่มแถวประวัติ deploy และเป้าย้อน
+- Task 11: complete

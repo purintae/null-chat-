@@ -85,8 +85,9 @@ Prod deploys so far (the plan-2 ledger has every command and bookmark):
 | 2026-12-15 | `8d80b2ea` | deployed 11:51 (+07), just after `d6709b8` (password sheet); not recorded at the time | none |
 | 2026-12-15 | `534c2083` | Liquid Glass audit: kit menus for "…" and attach, kit upgraded to the registry, kit Switch / Checkbox, solid confirm on chosen deletions, list room past the scroll edge's fade, quick glass tempo | none |
 | 2026-12-15 | `14f9f8bc` | scroll edge fade back to 28 px (the wash under the room's header took too much of the messages) | none |
+| 2026-12-15 | `e32b94b4` | desktop layout from 800 px: rail, list column, main area, room panel (docked from 1280 px, floating below), Cmd/Ctrl+K, Alt+Up/Down, reply on hover, drop files on a room | none |
 
-Rollback target for the 28 px fade deploy is `534c2083` (D1 bookmark before it `0000002b-00000000-00005142-7410fc065578798da1582ad5011d4b87`). Rollback target for the 2026-12-15 audit deploy is `8d80b2ea` (`npx wrangler rollback 8d80b2ea --env production`; D1 bookmark before it `0000002a-00000000-00005142-4cb50081a6d1a64a151a73f8cf4f4b98`, no migrations). Rollback target for round 2 is `92585313` (`npx wrangler rollback 92585313 --env production`). D1 only ever
+Rollback target for the desktop deploy is `14f9f8bc` (`npx wrangler rollback 14f9f8bc --env production`; D1 bookmark before it `0000002d-00000000-00005142-14155d7d4ef867b2c7bb3ce0e11302af`, no migrations). Rollback target for the 28 px fade deploy is `534c2083` (D1 bookmark before it `0000002b-00000000-00005142-7410fc065578798da1582ad5011d4b87`). Rollback target for the 2026-12-15 audit deploy is `8d80b2ea` (`npx wrangler rollback 8d80b2ea --env production`; D1 bookmark before it `0000002a-00000000-00005142-4cb50081a6d1a64a151a73f8cf4f4b98`, no migrations). Rollback target for round 2 is `92585313` (`npx wrangler rollback 92585313 --env production`). D1 only ever
 gains columns and tables, so the older Worker runs on the newer schema. With the old code, profile photos
 show as initials, and unsending no longer removes link-preview cards or their pictures.
 
