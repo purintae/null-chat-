@@ -83,3 +83,10 @@ Baseline (8933aa9): ดูหัวข้อ "Baseline" ด้านล่าง
 - minor (deferred): M4-1 ไม่มีเทสต์รวมว่าเปิดจากรายการแล้วไม่เลื่อน (มีแค่ unit ของ `navDirectionWide`) · M4-2 เปิดหน้าจากแถวแล้วโฟกัสย้ายไปพื้นที่หลักทุกครั้ง ผู้ใช้คีย์บอร์ดหลุดจากรายการ (ดูต่อใน Task 8/9) · M4-3 `PageState` ตอนโหลดหรือโหลดไม่สำเร็จมีปุ่มกลับเสมอ (Task 5 ต้องครอบ) · M4-4 ลูกศรซ้ายขวาก็เลื่อนในแถบซ้ายได้ · M4-5 `shell/parts.tsx` ไม่มีบรรทัดว่างท้ายไฟล์
 - Task 4: fix round 1/5 (2 addressed, 0 open — I4-1 ตัวเลขในเมนูเพิ่มเติมโหลดใหม่เมื่อหน้าข้าง ๆ เปลี่ยนหรือปิด, M4-5 บรรทัดว่างท้ายไฟล์; commits 80ad8b3..18faa35) · re-review: sonnet · client 934/934
 - Task 4: complete (commits 3a4e717..18faa35, review clean after 1 fix round)
+
+### Task 5 — หัวหน้าบนคอม
+- implementer: sonnet · review: sonnet · commit 47901c7 · client 941/941
+- review รอบแรก: spec ❌ (I5-1 บรรทัดรองบนคอม 13 px แทน 14 px) · ⚠️ ห้องวัดความสูงแถบหัวเพื่อเว้นที่ในรายการข้อความหรือไม่ → controller ยืนยันเป็นงานที่ต้องเช็ก (I5-2) รวมกับ minor ที่ว่าหัวห้องหายตอนโหลดแล้วโผล่มาทีหลัง (ห้องเปิดบ่อย จึงยกเป็น Important)
+- minor (deferred): M5-1 `useNav()` ใน try/catch (ปลอดภัยแต่ `useOptionalNav()` สะอาดกว่า) · M5-3 เทสต์ยังไม่ครอบ wide ไม่มี NavProvider, `leading` ของ Room, `onTitleTap` และเครื่องหมายปิดแจ้งเตือนบนแถบกว้าง · M5-4 ลำดับ import ใน Room · M5-5 `below` บนคอมไม่มีเส้นคั่น
+- Task 5: fix round 1/5 (3 addressed, 0 open — I5-1 บรรทัดรอง 14/18 px, I5-2a ห้องเว้นที่ตามแถบหัวผ่าน `--bar-top` อยู่แล้ว, I5-2b หัวห้องอยู่ตั้งแต่เฟรมแรก; commits 47901c7..b3ba323) · re-review: sonnet · client 942/942
+- Task 5: complete (commits 39d398b..b3ba323, review clean after 1 fix round)
