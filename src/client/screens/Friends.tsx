@@ -1,5 +1,7 @@
-import { Plus, Users } from 'lucide-react';
+import { ChevronRight, Plus, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { usernameFromInput, isUsernameFormat } from '@/shared/names';
+import { FriendOverlay } from '../components/FriendOverlay';
 import { filterPeople, friendRowLabel, sortPeople } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
 import { usePeerOnline } from '../rooms';
@@ -16,7 +18,7 @@ import { BarButton, LargeTitleBar } from '../ui/TopBar';
 
 /**
  * The friends tab's root (spec 6.4, Figma 04, D15): my friends by name, filtered on this device.
- * A row opens the friend's page, where mute, remove and block live. Friend requests are not here:
+ * A row opens the friend's page, where mute, remove and block live. Incoming requests are not here:
  * they arrive in the activity tab (Task 12).
  */
 export function Friends() {
@@ -28,6 +30,10 @@ export function Friends() {
 
   const friends = useMemo(() => sortPeople(lists?.friends ?? []), [lists]);
   const shown = filterPeople(friends, query);
+
+  const prefill = usernameFromInput(query);
+  const complete = isUsernameFormat(prefill);
+  const pending = lists?.outgoing ?? [];
 
   let body;
   if (lists === null) {
@@ -46,11 +52,15 @@ export function Friends() {
   } else {
     body = (
       <section aria-labelledby="friends-count">
-        <h2 id="friends-count" className="px-[16px] pt-[12px] pb-[4px] text-caption font-bold text-sub">
-          เพื่อน {friends.length} คน
+        <h2 id="friends-count" className={shown.length ? 'px-[16px] pt-[12px] pb-[4px] text-caption font-bold text-sub' : 'sr-only'}>
+          {query.trim() ? 'พบ ' + shown.length + ' จาก ' + friends.length + ' คน' : 'เพื่อน ' + friends.length + ' คน'}
         </h2>
         {shown.length === 0 ? (
-          <p className="px-[32px] py-[48px] text-center text-secondary text-sub">ไม่พบเพื่อนที่ตรงกับคำค้นหา</p>
+          <div className="flex flex-col items-center gap-4 px-4 py-12">
+            <p className="text-secondary text-sub">ไม่พบในรายชื่อเพื่อน</p>
+            <Button label={complete ? 'เพิ่มเพื่อนคนนี้' : 'เพิ่มเพื่อน'}
+              onClick={() => nav.push({ name: 'addFriend', prefill: complete ? prefill : query.trim(), focus: !complete })} />
+          </div>
         ) : (
           <ul>
             {shown.map((p) => {
@@ -83,7 +93,18 @@ export function Friends() {
           <SearchField value={query} onChange={setQuery} label="ค้นหาเพื่อน" />
         </div>
       )}
+      {!nav.wide && pending.length > 0 && !query.trim() && (
+        <div className="mx-4 my-2 overflow-hidden rounded-2xl bg-surface">
+          <ListRow leading={<Users aria-hidden />} title="คำขอที่ส่งไปแล้ว"
+            trailing={<>{pending.length}<ChevronRight aria-hidden /></>}
+            onClick={() => nav.push({ name: 'addFriend', pending: true })} />
+        </div>
+      )}
       {body}
+      <FriendOverlay tab="friends" outgoing={pending} onSent={() => {
+        setQuery('');
+        void reload();
+      }} />
     </Screen>
   );
 }

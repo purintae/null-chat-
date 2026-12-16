@@ -1,5 +1,6 @@
 import { Bell, BellOff, MessageCircle, Plus, Share, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { FriendOverlay } from '../components/FriendOverlay';
 import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
@@ -55,18 +56,19 @@ export function Chats() {
         <EmptyState
           icon={MessageCircle}
           title="ยังไม่มีแชท"
-          body="ส่งลิงก์ของคุณให้เพื่อน พอเพื่อนรับคำขอ ห้องแชทจะขึ้นที่นี่"
+          body="ส่งลิงก์ให้เพื่อน แล้วรับคำขอของเพื่อน ที่แท็บการแจ้งเตือน"
           actions={
             <div className="flex flex-col items-center gap-[12px]">
               <Button
                 icon={Share}
                 label="แชร์ลิงก์ของฉัน"
                 onClick={async () => {
-                  // 'failed' is also a cancelled share sheet: stay quiet then.
-                  if ((await shareMyLink(me.username, location.origin, navigator)) === 'copied') toast('คัดลอกแล้ว');
+                  const result = await shareMyLink(me.username, location.origin, navigator);
+                  if (result === 'copied') toast('คัดลอกแล้ว');
+                  if (result === 'failed') toast('แชร์ไม่ได้ ลองอีกครั้งหรือเพิ่มด้วย username');
                 }}
               />
-              <Button kind="ghost" label="เพิ่มด้วย username" onClick={() => nav.push({ name: 'addFriend' })} />
+              <Button kind="ghost" label="เพิ่มด้วย username" onClick={() => nav.push({ name: 'addFriend', focus: true })} />
             </div>
           }
         />
@@ -111,6 +113,7 @@ export function Chats() {
         </div>
       )}
       {body}
+      <FriendOverlay tab="chats" />
     </Screen>
   );
 }

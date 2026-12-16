@@ -3,7 +3,7 @@ export async function shareMyLink(
   username: string,
   origin: string,
   nav: Pick<Navigator, 'share' | 'clipboard'>,
-): Promise<'shared' | 'copied' | 'failed'> {
+): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
   const text = `แอดฉันใน Null[Chat]: ${username}`;
   const url = `${origin}/add/${username}`;
   try {
@@ -13,7 +13,8 @@ export async function shareMyLink(
     }
     await nav.clipboard.writeText(`${text} ${url}`);
     return 'copied';
-  } catch {
+  } catch (err) {
+    if (typeof nav.share === 'function' && err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
     return 'failed';
   }
 }

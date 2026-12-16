@@ -1,3 +1,4 @@
+import { usernameFromInput } from '@/shared/names';
 import type { RoomSummary } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { ApiError, type FriendLists } from '../api';
@@ -14,7 +15,7 @@ export function sortPeople(people: readonly Peer[]): Peer[] {
 export function filterPeople(people: readonly Peer[], query: string): readonly Peer[] {
   const needle = query.trim().toLocaleLowerCase();
   if (!needle) return people;
-  const handle = needle.replace(/^@/, '');
+  const handle = usernameFromInput(query);
   return people.filter((p) => p.profileName.toLocaleLowerCase().includes(needle) || (handle !== '' && p.username.includes(handle)));
 }
 

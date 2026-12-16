@@ -138,6 +138,7 @@ export function back(s: NavState): { state: NavState; exit: boolean } {
 export type NavDir = 'push' | 'back';
 export function navDirection(from: NavState, to: NavState): NavDir | null {
   // The viewer cuts in and out: it is an overlay on a room that stays where it is, not a page.
+  if (top(from).name === 'addFriend' || top(to).name === 'addFriend') return null;
   if (top(from).name === 'viewer' || top(to).name === 'viewer') return null;
   if (from.tab !== to.tab || (!from.stack.length && !to.stack.length)) return null;
   return to.stack.length < from.stack.length ? 'back' : 'push';

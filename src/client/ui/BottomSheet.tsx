@@ -17,6 +17,7 @@ export function BottomSheet({
   onClose,
   title,
   busy = false,
+  driver,
   initialFocus,
   finalFocus,
   children,
@@ -25,6 +26,8 @@ export function BottomSheet({
   onClose(): void;
   title: string;
   busy?: boolean;
+  /** Use pointer for sheets whose height changes during validation or keyboard entry. */
+  driver?: 'auto' | 'pointer';
   initialFocus?: Focus;
   /** Where focus goes once it has closed (default: back to what opened it). */
   finalFocus?: Focus;
@@ -33,6 +36,7 @@ export function BottomSheet({
   return (
     <Drawer
       open={open}
+      driver={driver}
       dismissible={!busy}
       onOpenChange={(next) => {
         if (!next) onClose();

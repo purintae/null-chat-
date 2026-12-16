@@ -95,7 +95,8 @@ function Shell() {
   // A viewer is no page: the room it opened from stays where it is (mounted, scrolled, its tile in
   // place) and the viewer lies over it. The page under it is then the one that counts for focus too.
   const viewer = nav.route.name === 'viewer' ? nav.route : null;
-  const pageRoute = viewer ? nav.below : nav.route;
+  const friendSheet = nav.route.name === 'addFriend' && (nav.tab === 'friends' || nav.tab === 'chats');
+  const pageRoute = friendSheet ? null : viewer ? nav.below : nav.route;
   const page = nav.depth > 0 && pageRoute ? <Page route={pageRoute} /> : null;
   const pageKey = nav.depth > 0 && pageRoute ? toPath(pageRoute) : null;
   const lastFocus = useRef<Partial<Record<Tab, HTMLElement>>>({});
@@ -151,7 +152,7 @@ function Shell() {
           <Viewer key={viewer.roomId} roomId={viewer.roomId} attachmentId={viewer.attachmentId} />
         </Suspense>
       )}
-      {nav.depth === 0 && (
+      {(nav.depth === 0 || friendSheet) && (
         <div className="absolute inset-x-0 bottom-0 z-20">
           {/* On its own tab the activity list is on screen and marks itself seen: no count there
               (it would flash between an item arriving and the seen mark). */}

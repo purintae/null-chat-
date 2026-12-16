@@ -12,10 +12,10 @@ describe('shareMyLink', () => {
     expect(await shareMyLink('jean-k3x9pq', 'https://x', { clipboard: { writeText } as never } as never)).toBe('copied');
     expect(writeText).toHaveBeenCalledWith('แอดฉันใน Null[Chat]: jean-k3x9pq https://x/add/jean-k3x9pq');
   });
-  it('is failed on AbortError, without falling back to the clipboard', async () => {
+  it('is cancelled on AbortError, without falling back to the clipboard', async () => {
     const writeText = vi.fn();
     const share = vi.fn().mockRejectedValue(new DOMException('cancel', 'AbortError'));
-    expect(await shareMyLink('a', 'https://x', { share, clipboard: { writeText } as never })).toBe('failed');
+    expect(await shareMyLink('a', 'https://x', { share, clipboard: { writeText } as never })).toBe('cancelled');
     expect(writeText).not.toHaveBeenCalled();
   });
   it('is failed on other share errors and on clipboard errors', async () => {
