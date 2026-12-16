@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isUsernameFormat, usernameFromInput } from '@/shared/names';
 import type { Peer } from '@/shared/types';
 import { api } from '../api';
 import { apiErrorText } from '../copy';
 import { requestLooksSent, sortPeople } from '../lib/friends';
+import type { Route } from '../nav/routes';
 import { useNav } from '../nav/NavProvider';
 import { Avatar } from '../ui/Avatar';
 import { BottomSheet } from '../ui/BottomSheet';
@@ -16,7 +17,7 @@ import { MyLink } from './MyLink';
 export function PendingRequests({ people }: { people: Peer[] }) {
   const outgoing = useMemo(() => sortPeople(people), [people]);
   return outgoing.length ? (
-    <ul className="min-h-0 overflow-y-auto overscroll-contain">
+    <ul>
       {outgoing.map((p) => (
         <li key={p.userId}>
           <ListRow leading={<Avatar name={p.profileName} avatarId={p.avatarId} size={48} />}
@@ -27,21 +28,25 @@ export function PendingRequests({ people }: { people: Peer[] }) {
   ) : <p className="text-secondary text-sub">ไม่มีคำขอที่รอตอบ</p>;
 }
 
-export function FriendSheets({ outgoing, onSent }: { outgoing?: Peer[]; onSent?(): void }) {
+type SheetProps = { open: boolean; onClosed(): void };
+
+export function FriendSheets({ route, outgoing, onSent, ...sheet }: SheetProps & {
+  route: Extract<Route, { name: 'addFriend' }>;
+  outgoing?: Peer[];
+  onSent?(): void;
+}) {
   const nav = useNav();
-  const route = nav.route;
-  if (route.name !== 'addFriend') return null;
   if (route.pending) {
     return (
-      <BottomSheet open driver="pointer" title="คำขอที่ส่งไปแล้ว" onClose={nav.back}>
+      <BottomSheet {...sheet} title="คำขอที่ส่งไปแล้ว" onClose={nav.back}>
         <PendingRequests people={outgoing ?? []} />
       </BottomSheet>
     );
   }
-  return <RequestSheet initial={route.prefill ?? ''} focus={!!route.focus} onSent={onSent} />;
+  return <RequestSheet {...sheet} initial={route.prefill ?? ''} focus={!!route.focus} onSent={onSent} />;
 }
 
-function RequestSheet({ initial, focus, onSent }: { initial: string; focus: boolean; onSent?(): void }) {
+function RequestSheet({ initial, focus, onSent, ...sheet }: SheetProps & { initial: string; focus: boolean; onSent?(): void }) {
   const nav = useNav();
   const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initial);
@@ -50,10 +55,14 @@ function RequestSheet({ initial, focus, onSent }: { initial: string; focus: bool
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
   // System back can unmount this sheet while the server is answering.
-  const form = useRef<HTMLFormElement>(null);
+  const open = useRef(sheet.open);
+  useLayoutEffect(() => {
+    open.current = sheet.open;
+    return () => { open.current = false; };
+  }, [sheet.open]);
 
   async function send() {
-    if (sending.current || !value.trim()) return;
+    if (!sheet.open || sending.current || !value.trim()) return;
     const username = usernameFromInput(value);
     if (!isUsernameFormat(username)) {
       setError('ใส่ username ให้ครบ หรือวางลิงก์ของเพื่อน เช่น ton-p2v8wd');
@@ -75,7 +84,7 @@ function RequestSheet({ initial, focus, onSent }: { initial: string; focus: bool
         return;
       }
     }
-    if (form.current?.isConnected) {
+    if (open.current) {
       input.current?.blur();
       onSent?.();
       nav.back();
@@ -84,10 +93,10 @@ function RequestSheet({ initial, focus, onSent }: { initial: string; focus: bool
   }
 
   return (
-    <BottomSheet open driver="pointer" title="เพิ่มเพื่อน" busy={busy} onClose={nav.back}
+    <BottomSheet {...sheet} title="เพิ่มเพื่อน" busy={busy} onClose={nav.back}
       initialFocus={focus ? () => input.current : undefined}>
-      <div className="min-h-0 overflow-y-auto overscroll-contain px-1 pb-1">
-        <form ref={form} noValidate className="flex flex-col gap-3" onSubmit={(event) => {
+      <div className="px-1 pb-1">
+        <form noValidate className="flex flex-col gap-3" onSubmit={(event) => {
           event.preventDefault();
           void send();
         }}>

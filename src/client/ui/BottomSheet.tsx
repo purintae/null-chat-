@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from '@ui-sdk/react/drawer';
 import { Button } from './Button';
 
@@ -17,7 +17,7 @@ export function BottomSheet({
   onClose,
   title,
   busy = false,
-  driver,
+  onClosed,
   initialFocus,
   finalFocus,
   children,
@@ -26,20 +26,27 @@ export function BottomSheet({
   onClose(): void;
   title: string;
   busy?: boolean;
-  /** Use pointer for sheets whose height changes during validation or keyboard entry. */
-  driver?: 'auto' | 'pointer';
+  onClosed?(): void;
   initialFocus?: Focus;
   /** Where focus goes once it has closed (default: back to what opened it). */
   finalFocus?: Focus;
   children: ReactNode;
 }) {
+  // A drawer mounted already open skips its entrance. Start closed even on a direct route.
+  const [mounted, setMounted] = useState(false);
+  useLayoutEffect(() => setMounted(true), []);
+
   return (
     <Drawer
-      open={open}
-      driver={driver}
+      open={mounted && open}
+      driver="pointer"
+      physics={{ response: open ? 0.24 : 0.18, dampingRatio: 0.96 }}
+      onOpenChangeComplete={(shown) => {
+        if (!shown && !open) onClosed?.();
+      }}
       dismissible={!busy}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next && open) onClose();
       }}
     >
       <DrawerBackdrop className="fixed inset-0 bg-black/30" />
@@ -47,14 +54,17 @@ export function BottomSheet({
         initialFocus={initialFocus}
         finalFocus={finalFocus}
         // The bottom safe area is for the home indicator; the keyboard covers it while it is up.
-        className="mx-auto flex w-full max-w-[560px] flex-col gap-[16px] rounded-t-[28px] bg-bg px-[16px] pt-[8px] pb-[calc(env(safe-area-inset-bottom)_+_16px)] text-ink shadow-[0_-4px_24px_rgb(0_0_0/0.12)] outline-none in-data-keyboard:pb-[16px]"
+        className="mx-auto flex max-h-[calc(100%_-_16px_-_env(safe-area-inset-top))] w-full max-w-[560px] flex-col gap-[16px] rounded-t-[28px] bg-bg px-[16px] pt-[8px] pb-[calc(env(safe-area-inset-bottom)_+_16px)] text-ink shadow-[0_-4px_24px_rgb(0_0_0/0.12)] outline-none in-data-keyboard:pb-[16px]"
       >
         <div aria-hidden className="mx-auto h-[5px] w-[36px] shrink-0 rounded-full bg-sub/40" />
-        <div className="flex items-center justify-between gap-[12px]">
+        <div className="flex shrink-0 items-center justify-between gap-[12px]">
           <DrawerTitle className="text-title font-bold">{title}</DrawerTitle>
-          <Button kind="secondary" size="md" iconOnly icon={X} label="ปิด" disabled={busy} onClick={onClose} />
+          <Button kind="secondary" size="md" iconOnly icon={X} label="ปิด" disabled={busy || !open} onClick={onClose} />
         </div>
-        {children}
+        {/* Keep the header fixed. Clip glass canvases before they create phantom scroll range. */}
+        <div className="-mx-1 -mt-[8px] -mb-1 min-h-0 overflow-y-auto overscroll-contain">
+          <div className="overflow-clip px-1 pt-[8px] pb-1">{children}</div>
+        </div>
       </DrawerContent>
     </Drawer>
   );

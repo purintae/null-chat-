@@ -509,3 +509,16 @@ it('mobile friend search prefills without sending and keeps the username on a fa
   expect(fake.requestFriend.mock.calls).toEqual([['ton-p2v8wd'], ['ton-p2v8wd']]);
   expect(search.value).toBe('');
 });
+
+it('Back dismisses the mobile sheet and the next opening starts with a fresh form', async () => {
+  await mount(393, { name: 'tab', tab: 'friends' });
+  await (await import('@/client/pages')).FriendSheets.preload();
+  await act(async () => nav.push({ name: 'addFriend', prefill: 'ton-p2v8wd' }));
+  const field = () => document.querySelector<HTMLInputElement>('#add-friend-username');
+  expect(field()?.value).toBe('ton-p2v8wd');
+  await act(async () => nav.back());
+  await vi.waitFor(() => expect(field()).toBeNull());
+  await click(row('เพิ่มเพื่อน'));
+  expect(field()?.value).toBe('');
+  expect(fake.requestFriend).not.toHaveBeenCalled();
+});
