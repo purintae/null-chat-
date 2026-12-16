@@ -10,7 +10,7 @@ storage and R2 for files.
 npm install
 npm run db:migrate:local   # required once on a fresh checkout (local D1), otherwise signup fails
 npm run dev                # Vite + the Worker on http://localhost:5173
-npm run typecheck          # two passes: tsconfig.json (worker) and tsconfig.client.json (browser)
+npm run typecheck          # worker, browser and service worker
 npm run build
 npm test                   # worker tests (workerd), then client tests (happy-dom)
 ```
@@ -129,7 +129,18 @@ show as initials, and unsending no longer removes link-preview cards or their pi
   - **Not cached:** `/api/*`, `/sw.js`, other origins and non-GET requests are never handled. So the SW
     never holds anyone's messages or files.
 - **Offline data:** it lives in IndexedDB, one database per account (`nullchat:<userId>`).
-  - **Contents:** me, the rooms list, each room's last 200 messages, drafts and thumbs.
+  - **Contents:** me, the rooms list, each room's last 200 messages, drafts, thumbs and pending text
+    messages (IndexedDB v2 upgrades existing accounts in place).
+  - **Text and replies:** a send moves the draft into the account's outbox in one transaction. The
+    current session retries with the same ID. After a reload, `POST /api/rooms/:id/sent-texts`
+    checks those IDs first. Only confirmed misses offer manual retry. A failed check waits for
+    another check. Uploads and captions stay in the in-memory file queue. Without working
+    IndexedDB, chat still works but pending texts cannot be recovered across reloads.
+  - **Partial refresh:** `GET /api/rooms?membership=1` returns D1 membership independently of live
+    summaries. Keep cached entries for unavailable rooms, retry quietly once after 1 s, then offer
+    manual refresh. Only lost membership prunes a room. Legacy clients get 503 on a partial list.
+  - **Viewer:** delivery continues behind full-screen media. The room stays at its reading position,
+    shows the new-message divider and measures visible messages again when the viewer closes.
   - **Wipe:** the database is deleted on sign-out, on a remote sign-out (close 4001) and on a 401.
   - **Cold start:** a room opened from the cache waits for its catch-up from the socket (or 3 s) before it
     places the "ข้อความใหม่" line and marks anything read.

@@ -110,6 +110,7 @@ export function Timeline(p: {
                 editing={p.editingId === m.id}
                 tabStop={stop === m.id}
                 upload={p.outbox[m.id]}
+                retryDisabled={!p.roomOpen}
                 onRetry={() => p.onRetry(m.id)}
                 onCancel={() => p.onCancel(m.id)}
                 onOpenMedia={p.onOpenMedia}

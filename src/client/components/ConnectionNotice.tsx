@@ -7,6 +7,15 @@ import { Button } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
 import { useConnBanner } from '../useConnBanner';
 
+/** A quiet retry has already failed. The cached content remains usable. */
+export function RefreshNotice({ onRetry }: { onRetry(): Promise<void> }) {
+  return (
+    <Banner action={<Button kind="secondary" size="sm" label="ลองใหม่" onClick={onRetry} />}>
+      <Phrases text="โหลดข้อมูลแชทล่าสุดไม่ได้" />
+    </Banner>
+  );
+}
+
 /**
  * The connection notice under a header (spec 12, Figma D16/D17), one at a time: offline, then
  * can't connect (with retry), then "connecting" (after 1 s, so it doesn't flash). Each is its own

@@ -94,7 +94,7 @@ export function messageGap(groupStart: boolean): 12 | 4 {
  */
 export function showsStatusLine(m: Pick<LocalMessage, 'id' | 'status' | 'deletedAt'>, lastStatusId: string | null): boolean {
   if (m.deletedAt !== null) return false;
-  return m.status === 'failed' || m.id === lastStatusId;
+  return m.status === 'failed' || m.status === 'checking' || m.id === lastStatusId;
 }
 
 /**

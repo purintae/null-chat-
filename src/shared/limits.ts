@@ -35,6 +35,8 @@ export const LOGIN_CODE_TTL_MS = 15 * 60 * 1000;
 
 /** Friend requests a user may send per window. */
 export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;
+/** Bound a recovery lookup independently of the length of the chat history. */
+export const RECOVERY_BATCH = 32;
 export const MESSAGE_MAX = 4000;
 
 /** A device further behind than this many room events reloads instead of replaying. */

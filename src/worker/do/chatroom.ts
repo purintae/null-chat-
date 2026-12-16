@@ -395,6 +395,16 @@ export class ChatRoom extends DurableObject<Env> {
     };
   }
 
+  /** Only the sender's copies, including later edits and tombstones. Never advances a cursor. */
+  async sentTexts(userId: string, ids: string[]): Promise<Message[]> {
+    const { roomId } = this.requireMember(userId);
+    const slots = ids.map(() => '?').join(',');
+    return this.ctx.storage.sql
+      .exec<FullMessageRow>(`SELECT * FROM messages WHERE sender_id = ? AND id IN (${slots}) ORDER BY seq`, userId, ...ids)
+      .toArray()
+      .map(row => this.toMessage(roomId, row));
+  }
+
   /**
    * A page of messages, ascending by seq. `before` pages backwards, `around`
    * returns half the page before that seq and half from it onwards, and with

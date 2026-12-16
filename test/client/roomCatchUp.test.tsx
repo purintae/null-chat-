@@ -42,6 +42,7 @@ const { SessionProvider } = await import('@/client/session');
 const { emptyRoom, loadInitial } = await import('@/client/store');
 // The room's code is in before each start, so no test's clock runs while it loads.
 await (await import('@/client/pages')).Room.preload();
+await import('@/client/components/Viewer');
 
 /** A WebSocket the test drives. */
 class FakeWS {
@@ -308,4 +309,33 @@ it('a room that is not in the cache loads over HTTP and opens at its line withou
   await vi.waitFor(() => expect(divider()).not.toBeNull());
   expect(divider()!.nextElementSibling?.querySelector('#msg-r2-m6')).not.toBeNull();
   expect(divider()!.getBoundingClientRect().top).toBe(padTop());
+});
+
+it.each([1, 18])('does not read behind the viewer, restores the original position and measures visible rows after closing (%i new)', async count => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['x']), { status: 200 })));
+  const s = cached(2, 2);
+  const m = s.messages.get('r1-m2')!;
+  m.type = 'attachment';
+  m.attachmentIds = ['pic'];
+  m.attachments = [{ id: 'pic', kind: 'image', mime: 'image/jpeg', size: 500, name: null, width: 80, height: 80, durationMs: null, placeholder: null, hasThumb: false }];
+  const ws = await coldStart('r1', { r1: s }, [summary('r1', 2, 2)]);
+  await act(async () => ws.open());
+  await act(async () => ws.receive({ t: 'events', roomId: 'r1', events: [] }));
+  await settle();
+  const originalTop = scrollTop;
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-attachment-id="pic"]')!.click());
+  await act(async () => { await import('@/client/components/Viewer'); });
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  const seqs = range(3, count + 2);
+  await act(async () => ws.receive({ t: 'events', roomId: 'r1', events: created(seqs) }));
+  await settle();
+  expect(reads(ws)).toEqual([]);
+  expect(ws.sent.map(f => f === 'ping' ? null : JSON.parse(f))).toContainEqual({ t: 'delivered', roomId: 'r1', seq: count + 2 });
+  expect(scrollTop).toBe(originalTop);
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="ปิด"]')!.click());
+  await settle();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(scrollTop).toBe(originalTop);
+  expect(divider()?.nextElementSibling?.querySelector('#msg-r1-m3')).toBeTruthy();
+  expect(Math.max(...reads(ws))).toBe(lastAboveComposer(seqs));
 });

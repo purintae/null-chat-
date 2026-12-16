@@ -33,7 +33,8 @@ const push = vi.hoisted(() => ({
 vi.mock('@/client/push/push', () => push);
 const apiMock = vi.hoisted(() => ({
   me: vi.fn<() => Promise<{ user: Me }>>(),
-  rooms: vi.fn<() => Promise<RoomSummary[]>>(),
+  rooms: vi.fn<() => Promise<(RoomSummary | { id: string; unavailable: true })[]>>(),
+  sentTexts: vi.fn<(roomId: string, ids: string[]) => Promise<Message[]>>(),
   history: vi.fn<(roomId: string, q: unknown) => Promise<Message[]>>(),
   logout: vi.fn<() => Promise<unknown>>(),
 }));
@@ -161,6 +162,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', FakeWS);
   onSignedOut.mockReset();
   apiMock.me.mockReset();
+  apiMock.sentTexts.mockReset().mockResolvedValue([]);
   apiMock.rooms.mockReset().mockResolvedValue([summary('r1')]);
   apiMock.history.mockReset().mockResolvedValue([]);
   apiMock.logout.mockReset().mockResolvedValue({});
@@ -739,4 +741,145 @@ describe('boot', () => {
     ]);
     warn.mockRestore();
   });
+});
+
+describe('partial room refresh', () => {
+  it('keeps a member’s draft and snapshot, retries silently, surfaces continued failure and clears it on success', async () => {
+    const seed = await enterAccount(me('A'));
+    await saveRoomList(seed.db!, [summary('r1'), summary('r2')]);
+    await saveRoomSnapshot(seed.db!, 'r2', roomWith([msg(1, { roomId: 'r2' })], 1));
+    seed.drafts.set('r2', 'keep me');
+    seed.drafts.flush();
+    await ticks();
+    seed.close();
+    const local = await openLocalAccount('A');
+    apiMock.rooms.mockResolvedValue([summary('r1', { unread: 4 }), { id: 'r2', unavailable: true }]);
+    await mount(local, me('A'));
+    expect(local.drafts.get('r2')).toBe('keep me');
+    expect(rooms.rooms?.map(r => r.id)).toEqual(['r1', 'r2']);
+    expect(rooms.rooms?.[0]?.unread).toBe(4);
+    expect(rooms.staleRooms).toEqual([]);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(apiMock.rooms).toHaveBeenCalledTimes(2);
+    expect(rooms.staleRooms).toEqual(['r2']);
+    apiMock.rooms.mockResolvedValue([summary('r1'), summary('r2')]);
+    await act(async () => rooms.refreshRooms());
+    expect(rooms.staleRooms).toEqual([]);
+    const reopened = await openLocalAccount('A');
+    expect(reopened.drafts.get('r2')).toBe('keep me');
+    expect(reopened.hydrated.states.r2?.order).toEqual(['m1']);
+  });
+});
+
+describe('text recovery', () => {
+  it('reopens with no auto-send, reconciles lost acks and retries only a missing message with the original id and reply', async () => {
+    const local = await enterAccount(me('A'));
+    const ws = await mount(local, me('A'));
+    await act(async () => ws.open());
+    await act(async () => rooms.openRoom('r1'));
+    await act(async () => {
+      rooms.send('r1', 'accepted');
+      rooms.send('r1', 'lost', 'parent');
+      await ticks();
+    });
+    const [a, b] = rooms.states.r1!.order;
+    expect(ws.frames().filter(f => f.t === 'send')).toHaveLength(1);
+    local.drafts.set('r1', 'a newer draft');
+    local.drafts.flush();
+    await act(async () => root.render(null));
+    local.close();
+    const reopened = await openLocalAccount('A');
+    expect(reopened.drafts.get('r1')).toBe('a newer draft');
+    apiMock.sentTexts.mockResolvedValue([msg(2, { id: a!, senderId: 'A', text: 'accepted' })]);
+    const next = await mount(reopened, me('A'));
+    await act(async () => { next.open(); await ticks(); });
+    expect(apiMock.sentTexts).toHaveBeenCalledWith('r1', [a, b]);
+    expect(next.frames().filter(f => f.t === 'send')).toEqual([]);
+    expect(rooms.states.r1!.messages.get(a!)?.status).toBe('sent');
+    expect(rooms.states.r1!.messages.get(b!)?.status).toBe('failed');
+    await act(async () => rooms.retry('r1', b!));
+    expect(next.frames().filter(f => f.t === 'send')).toEqual([{ t: 'send', roomId: 'r1', id: b, text: 'lost', replyToId: 'parent' }]);
+    await act(async () => next.receive({ t: 'ack', id: b!, seq: 3, createdAt: 123 }));
+    expect(await reopened.db!.run('verify', d => d.getAll('outbox'))).toEqual([]);
+    expect(await storedDrafts(reopened)).toEqual({ r1: 'a newer draft' });
+  });
+});
+
+it('does not offer retry on an unknown send result, reconciles on reconnect, and does not check again on every list refresh', async () => {
+  const seed = await enterAccount(me('A'));
+  await saveRoomList(seed.db!, [summary('r1')]);
+  seed.drafts.set('r1', 'pending');
+  seed.drafts.flush();
+  await seed.drafts.stage({ id: 'pending', roomId: 'r1', text: 'pending', createdAt: 100 });
+  expect(await storedDrafts(seed)).toEqual({});
+  seed.close();
+  const local = await openLocalAccount('A');
+  apiMock.sentTexts.mockRejectedValue(new TypeError('network'));
+  const ws = await mount(local, me('A'));
+  await act(async () => ws.open());
+  expect(rooms.states.r1!.messages.get('pending')?.status).toBe('checking');
+  await act(async () => rooms.retry('r1', 'pending'));
+  expect(ws.frames().some(f => f.t === 'send')).toBe(false);
+  await act(async () => ws.drop(1006));
+  apiMock.sentTexts.mockResolvedValue([]);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  const next = FakeWS.last;
+  await act(async () => next.open());
+  expect(rooms.states.r1!.messages.get('pending')?.status).toBe('failed');
+  expect(next.frames().some(f => f.t === 'send')).toBe(false);
+  const calls = apiMock.sentTexts.mock.calls.length;
+  await act(async () => rooms.refreshRooms());
+  expect(apiMock.sentTexts).toHaveBeenCalledTimes(calls);
+  apiMock.rooms.mockResolvedValue([]);
+  await act(async () => rooms.refreshRooms());
+  expect(rooms.states.r1).toBeUndefined();
+  expect(await local.db!.run('check', d => d.getAll('outbox'))).toEqual([]);
+});
+
+it('upgrades a v1 account without discarding drafts and isolates pending texts across accounts and logout', async () => {
+  const { openDB } = await import('idb');
+  const legacy = await openDB('nullchat:A', 1, {
+    upgrade(db) {
+      db.createObjectStore('drafts');
+      db.createObjectStore('rooms', { keyPath: 'roomId' });
+      db.createObjectStore('messages', { keyPath: ['roomId', 'seq'] });
+      db.createObjectStore('meta');
+      db.createObjectStore('thumbs', { keyPath: 'id' }).createIndex('roomId', 'roomId');
+    },
+  });
+  await legacy.put('drafts', 'keep', 'r1');
+  legacy.close();
+  const upgraded = await openLocalAccount('A');
+  expect(upgraded.drafts.get('r1')).toBe('keep');
+  await upgraded.drafts.stage({ roomId: 'r1', id: 'test', text: 'keep', createdAt: 1 });
+  expect((await openLocalAccount('B')).pendingTexts).toEqual([]);
+  await signOutLocal(upgraded);
+  expect((await openLocalAccount('A')).pendingTexts).toEqual([]);
+});
+
+it('keeps outbox and draft for a room with no cached summary, then recovers silently', async () => {
+  const local = await enterAccount(me('A'));
+  await local.drafts.stage({ roomId: 'r1', id: 'test', text: 'pending', createdAt: 1 });
+  local.drafts.set('r1', 'draft');
+  local.drafts.flush();
+  apiMock.rooms.mockResolvedValueOnce([{ id: 'r1', unavailable: true }]);
+  await mount(local, me('A'));
+  expect(rooms.rooms).toBeNull();
+  expect(rooms.staleRooms).toEqual([]);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(rooms.staleRooms).toEqual([]);
+  expect(rooms.rooms?.[0]?.id).toBe('r1');
+  const restored = await openLocalAccount('A');
+  expect(restored.pendingTexts).toHaveLength(1);
+  expect(restored.drafts.get('r1')).toBe('draft');
+});
+
+it('treats membership as authoritative even with missing or stale summaries, never a legacy array', async () => {
+  const { api } = await vi.importActual<typeof import('@/client/api')>('@/client/api');
+  const fetchRooms = vi.fn()
+    .mockResolvedValueOnce(Response.json({ memberRoomIds: ['r1', 'r2'], rooms: [summary('r1'), summary('removed')] }))
+    .mockResolvedValueOnce(Response.json([summary('r1')]));
+  vi.stubGlobal('fetch', fetchRooms);
+  expect(await api.rooms()).toEqual([summary('r1'), { id: 'r2', unavailable: true }]);
+  await expect(api.rooms()).rejects.toThrow('missing_membership');
 });

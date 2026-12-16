@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
 import { DropOverlay } from '../components/room/DropOverlay';
-import { useConnectionNotice } from '../components/ConnectionNotice';
+import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
 import { usePasswordNudge } from '../components/room/PasswordNudge';
 import { useComposerTarget } from '../components/room/useComposerTarget';
@@ -54,11 +54,15 @@ export const LIST_SPACE: CSSProperties = {
  */
 export function Room({ roomId }: { roomId: string }) {
   const nav = useNav();
+  // Keep presence in this room (no extra push) and continue sending delivery receipts.
+  // Only the visible timeline may advance read receipts or follow new messages.
+  const covered = nav.route.name === 'viewer';
   const { me } = useSession();
-  const { rooms, roomsError, isOnline } = useRoomsList();
+  const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
   const { refreshRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
-  const { banner, notice } = useConnectionNotice(OFFLINE_TEXT);
+  const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
+  const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
 
   const state = states[roomId];
@@ -142,8 +146,28 @@ export function Room({ roomId }: { roomId: string }) {
 
   const pinToBottom = useCallback(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, []);
+    if (!covered && el) el.scrollTop = el.scrollHeight;
+  }, [covered]);
+
+  const paused = useRef<{ top: number; seq: number; lastId: string | null } | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !didInitialScroll.current) return;
+    if (covered) {
+      // Snapshot once. The divider must be in the layout before measuring on return.
+      paused.current ??= { top: el.scrollTop, seq: sent.at(-1)?.seq ?? 0, lastId: last?.id ?? null };
+      const read = state?.members[me.id]?.lastReadSeq ?? 0;
+      const first = firstUnreadSeq(sent, me.id, Math.max(paused.current.seq, read));
+      if (first !== null) setAnchor(first);
+    } else if (paused.current) {
+      const { top, lastId } = paused.current;
+      paused.current = null;
+      el.scrollTop = top;
+      syncScroll(lastId);
+      // Do not snap back to the bottom on a resize if even one row is below the fold.
+      if (el.scrollHeight > el.scrollTop + el.clientHeight + 1) nearBottom.current = false;
+    }
+  }, [covered, sent, last, state, me.id, syncScroll]);
 
   // Read is what has scrolled into view above the composer (spec 7.2), from the first scroll on: a
   // reader scrolled up to older messages leaves the new ones unread. A scroll asks again, and so does
@@ -153,7 +177,7 @@ export function Room({ roomId }: { roomId: string }) {
     roomId,
     sent,
     readSeq: state?.members[me.id]?.lastReadSeq ?? 0,
-    started: ready && anchor !== undefined,
+    started: !covered && ready && anchor !== undefined,
     bar: bottomBar,
     markRead,
   });
@@ -229,10 +253,11 @@ export function Room({ roomId }: { roomId: string }) {
     if (last && last.id !== prevLast.current) {
       const before = prevLast.current ?? null;
       prevLast.current = last.id;
+      if (covered) return;
       if (nearBottom.current || last.senderId === me.id) el.scrollTop = el.scrollHeight;
       syncScroll(before);
     }
-  }, [firstId, last, messages.length, me.id, syncScroll]);
+  }, [firstId, last, messages.length, me.id, syncScroll, covered]);
 
   const fetchOlder = useCallback(
     (byHand: boolean) => {
@@ -258,6 +283,7 @@ export function Room({ roomId }: { roomId: string }) {
   );
 
   function onScroll() {
+    if (covered) return;
     const el = scroller.current;
     if (!el) return;
     // A resize (window, rotation) fires a scroll event that moved nothing, often before the list's

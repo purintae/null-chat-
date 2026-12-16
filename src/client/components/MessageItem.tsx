@@ -45,6 +45,7 @@ interface Props {
   tabStop: boolean;
   /** What its files are doing (my pending message with files); undefined once it is confirmed. */
   upload: OutboxStatus | undefined;
+  retryDisabled?: boolean;
   onRetry(): void;
   /** ✕ on a file still being prepared or uploaded. */
   onCancel(): void;
@@ -331,12 +332,13 @@ export function MessageItem(p: Props) {
       {mine && p.showStatus && failed && !(hasFiles && p.upload) && (
         <button
           type="button"
+          disabled={p.retryDisabled}
           onClick={p.onRetry}
           // A text line to the eye, a 32 px target to the finger (spec 13).
           className={`flex min-h-[32px] cursor-pointer items-center gap-[6px] rounded-full text-meta text-danger ${FOCUS_RING}`}
         >
           <RefreshCw aria-hidden className="size-[14px] shrink-0" />
-          ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง
+          {p.retryDisabled ? 'ส่งไม่สำเร็จ' : 'ส่งไม่สำเร็จ · แตะเพื่อส่งอีกครั้ง'}
         </button>
       )}
       {mine && p.showStatus && !failed && p.status && !(hasFiles && p.upload) && (

@@ -9,7 +9,7 @@ import type { LocalMessage, RoomState } from '../store';
  * another account on the same device never opens it. Signing out (or being signed out) deletes it.
  */
 export const DB_PREFIX = 'nullchat:';
-const VERSION = 1;
+const VERSION = 2;
 /** The user ids that have (or may have) a database on this device: read where `indexedDB.databases()` is missing. */
 export const ACCOUNTS_KEY = 'nc.accounts';
 /** The account signed in here, whose cached Me an offline start opens. */
@@ -32,7 +32,17 @@ export interface StoredThumb {
   data: ArrayBuffer;
 }
 
+/** Only text and replies. Upload bytes and file captions belong to the upload queue. */
+export interface PendingText {
+  id: string;
+  roomId: string;
+  text: string;
+  createdAt: number;
+  replyToId?: string;
+}
+
 export interface LocalSchema extends DBSchema {
+  outbox: { key: string; value: PendingText; indexes: { roomId: string } };
   rooms: { key: string; value: StoredRoom };
   messages: { key: [string, number]; value: StoredMessage };
   drafts: { key: string; value: string };
@@ -169,7 +179,9 @@ export async function openAccountDb(userId: string): Promise<AccountDb> {
   let account: AccountDb | null = null;
   let leave = false;
   const opening = openDB<LocalSchema>(dbName(userId), VERSION, {
-    upgrade(db) {
+    upgrade(db, oldVersion) {
+      db.createObjectStore('outbox', { keyPath: 'id' }).createIndex('roomId', 'roomId');
+      if (oldVersion >= 1) return;
       db.createObjectStore('rooms', { keyPath: 'roomId' });
       db.createObjectStore('messages', { keyPath: ['roomId', 'seq'] });
       db.createObjectStore('drafts');
