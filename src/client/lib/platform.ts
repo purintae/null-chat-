@@ -26,6 +26,21 @@ export interface Platform {
   inApp: ReturnType<typeof inAppBrowser>;
 }
 
+/**
+ * Whether the keyboard's command key is Cmd (a Mac, an iPad or an iPhone with a keyboard), from
+ * `navigator.userAgentData.platform` ('macOS') or `navigator.platform` ('MacIntel', 'iPad'). Elsewhere
+ * it is Ctrl (desktop spec 7.2 "Cmd/Ctrl+K", R24).
+ */
+export function macKeyboard(platform: string): boolean {
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
+/** This browser's keyboard: Cmd (true) or Ctrl (false) as the command key. */
+export function currentMacKeyboard(): boolean {
+  const data = (navigator as { userAgentData?: { platform?: string } | null }).userAgentData;
+  return macKeyboard(data?.platform || navigator.platform || '');
+}
+
 /** This browser, read once by the screens that need it (the answers don't change while a page is open). */
 export function currentPlatform(): Platform {
   const ua = navigator.userAgent;

@@ -6,8 +6,8 @@ import type { Tab } from '@/client/nav/routes';
 import { FOCUS_RING } from './Button';
 import { useBarChrome } from './TopBar';
 
-/** Order from Jean's wireframe (spec 5.1). */
-const TABS: readonly { tab: Tab; label: string; Icon: LucideIcon }[] = [
+/** Order from Jean's wireframe (spec 5.1); the desktop rail (Rail.tsx) shows the same tabs. */
+export const TABS: readonly { tab: Tab; label: string; Icon: LucideIcon }[] = [
   { tab: 'friends', label: 'เพื่อน', Icon: Users },
   { tab: 'chats', label: 'แชท', Icon: MessageCircle },
   { tab: 'activity', label: 'การแจ้งเตือน', Icon: Bell },

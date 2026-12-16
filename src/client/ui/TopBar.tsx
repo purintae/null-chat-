@@ -1,7 +1,9 @@
 import { BellOff, ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { useNav } from '../nav/NavProvider';
 import { FOCUS_RING, GLASS_FOCUS_RING } from './Button';
+import { useLayout } from './layout';
 
 /**
  * How the bars (TopBar's two, the TabBar's region, later the composer) sit over scrolling
@@ -144,9 +146,16 @@ export function LargeTitleBar({ title, action, below }: { title: string; action?
 
 /**
  * A stacked page's header: back (GlassButton lg), the title in the middle and a line under it.
- * With `onTitleTap` the title is a button with a chevron (the room's name opens the friend).
+ * With `onTitleTap` the title is a button with a chevron on the phone (the room's name opens the
+ * friend); on the desktop it has none (it toggles the room's panel).
  * The subtitle is a polite live region, so "กำลังพิมพ์…" is announced as it comes and goes.
  * `below` (the room's connection notice, the password nudge) sits under it, on the same scroll edge.
+ *
+ * Not on the phone (desktop spec 5.3): a solid 64 px bar with a `line` under it, `leading` (the room's
+ * picture) and the title on the left and `trailing` on the right. The back button is only for a page
+ * stacked over another (depth 2+); a bar with nothing to show (the first page, no title, no leading
+ * or trailing) is not drawn, so the page starts at the top. Before sign-in (the navigator's phone rules,
+ * desktop spec 8) and without a navigator it is the phone's bar at any width.
  */
 export function NavBar({
   onBack,
@@ -155,6 +164,8 @@ export function NavBar({
   onTitleTap,
   muted = false,
   below,
+  leading,
+  trailing,
 }: {
   onBack(): void;
   title?: ReactNode;
@@ -162,8 +173,24 @@ export function NavBar({
   onTitleTap?(): void;
   muted?: boolean;
   below?: ReactNode;
+  /** Wide only: before the title (the room's picture). */
+  leading?: ReactNode;
+  /** Wide only: pinned to the right. */
+  trailing?: ReactNode;
 }) {
   const bar = useBarChrome('top');
+  const layout = useLayout();
+  // The desktop bar only where the navigator follows the desktop rules: in the signed-in shell of a
+  // wide window. The screens before sign-in (and a bar with no navigator) keep the phone's bar.
+  let depth = Infinity;
+  let desktopNav = false;
+  try {
+    ({ depth, wide: desktopNav } = useNav());
+  } catch {
+    // no <NavProvider>
+  }
+  const wide = desktopNav && layout !== 'narrow';
+  const hasTitle = title !== undefined && title !== null;
   const mutedMark = muted && (
     <>
       {/* 14 px exactly (the root font is 17 px, so size-3.5 would be ~15) */}
@@ -171,6 +198,40 @@ export function NavBar({
       <span className="sr-only">ปิดแจ้งเตือนอยู่</span>
     </>
   );
+  if (wide) {
+    const showBack = depth > 1;
+    const empty = !showBack && !hasTitle && !leading && !trailing;
+    return (
+      <>
+        {!empty && (
+          <header className="relative flex h-[64px] items-center gap-[12px] border-b border-line bg-bg px-[20px]">
+            {showBack && <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />}
+            {leading}
+            <div className="flex min-w-0 flex-1 flex-col justify-center">
+              {hasTitle && (
+                <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-semibold text-ink">
+                  {/* No chevron here: the title toggles the room's panel, it opens no page (BR-1, Figma). */}
+                  {onTitleTap ? (
+                    <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center rounded-[8px] ${FOCUS_RING}`}>
+                      <span className="truncate">{title}</span>
+                    </button>
+                  ) : (
+                    <span className="truncate">{title}</span>
+                  )}
+                  {mutedMark}
+                </h1>
+              )}
+              <p aria-live="polite" className="max-w-full truncate text-[14px] leading-[18px] text-sub">
+                {subtitle}
+              </p>
+            </div>
+            {trailing}
+          </header>
+        )}
+        {below && <div className="bg-bg px-[20px] py-[8px]">{below}</div>}
+      </>
+    );
+  }
   return (
     <header className={`relative px-[16px] pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[8px] ${bar.className}`}>
       {bar.backdrop}

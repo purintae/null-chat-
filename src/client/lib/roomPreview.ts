@@ -96,3 +96,8 @@ export function chatRowLabel(row: { name: string; online: boolean; unread: numbe
     .filter((part): part is string => typeof part === 'string' && part !== '')
     .join(', ');
 }
+
+/** The chat list's order: newest last message first, a room without messages last. */
+export function sortRooms<T extends { lastMessage?: { createdAt: number } | null }>(rooms: T[]): T[] {
+  return [...rooms].sort((a, b) => (b.lastMessage?.createdAt ?? 0) - (a.lastMessage?.createdAt ?? 0));
+}

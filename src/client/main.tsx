@@ -5,7 +5,7 @@ import { App } from './App';
 import { settleBoot } from './lib/staleChunk';
 import { safeStorage } from './lib/storage';
 import { followThemeColor } from './lib/themeColor';
-import { NavProvider } from './nav/NavProvider';
+import { LayoutNav } from './nav/LayoutNav';
 import { parsePath } from './nav/routes';
 import './styles.css';
 
@@ -19,9 +19,9 @@ setGlassTempo('quick');
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <NavProvider initial={parsePath(location.pathname)}>
+    <LayoutNav initial={parsePath(location.pathname)}>
       <App />
-    </NavProvider>
+    </LayoutNav>
   </StrictMode>,
 );
 

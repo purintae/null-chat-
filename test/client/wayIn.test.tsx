@@ -81,7 +81,7 @@ describe('App: when the way in (or the page opened) loads', () => {
     const { NavProvider } = await import('@/client/nav/NavProvider');
     await act(async () =>
       root.render(
-        <NavProvider initial={initial}>
+        <NavProvider initial={initial} wide={false}>
           <App />
         </NavProvider>,
       ),

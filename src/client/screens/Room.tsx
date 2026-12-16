@@ -1,15 +1,20 @@
+import { PanelRight } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
+import { DropOverlay } from '../components/room/DropOverlay';
 import { useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
 import { usePasswordNudge } from '../components/room/PasswordNudge';
 import { useComposerTarget } from '../components/room/useComposerTarget';
+import { PANEL_BUTTON, PANEL_HEADING, RoomPanel } from '../components/room/RoomPanel';
 import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
 import { Timeline } from '../components/room/Timeline';
 import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
+import { usePanel } from '../components/room/usePanel';
 import { peerDisplayName } from '../copy';
+import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
 import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
@@ -20,6 +25,8 @@ import type { LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
+import { Avatar } from '../ui/Avatar';
+import { useLayout } from '../ui/layout';
 import { FADE, NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
@@ -80,6 +87,7 @@ export function Room({ roomId }: { roomId: string }) {
   const [sinceId, setSinceId] = useState<string | null>(null);
 
   const root = useRef<HTMLDivElement>(null);
+  const addFiles = useRef<((files: File[]) => void) | null>(null);
   const topBar = useRef<HTMLDivElement>(null);
   const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -92,6 +100,20 @@ export function Room({ roomId }: { roomId: string }) {
   const loadingOlder = useRef(false);
   /** An older page failed: scrolling to the top stops asking again until the reader retries. */
   const olderFailed = useRef(false);
+
+  // The right panel (desktop spec 5.4): not on the phone, where the title opens the friend's page.
+  const layout = useLayout();
+  const desktop = layout !== 'narrow';
+  const panel = usePanel(layout, roomId);
+  const panelOpen = desktop && panel.open && summary !== undefined;
+  const frame = useRef<HTMLDivElement>(null);
+  const panelButton = useRef<HTMLButtonElement>(null);
+  /** Where focus goes back when the panel closes: the control that opened it. */
+  const panelOpener = useRef<HTMLElement | null>(null);
+  /** The reader opened the panel: its heading takes focus once it is on screen (not when a kept panel opens with the room). */
+  const focusPanel = useRef(false);
+  /** This click toggled the panel, so the room's own "a click on the room closes it" leaves it be. */
+  const toggledNow = useRef(false);
 
   useEffect(() => {
     void openRoom(roomId);
@@ -291,6 +313,9 @@ export function Room({ roomId }: { roomId: string }) {
 
   const target = useComposerTarget(state?.messages, roomOpen);
   const { replyId, editing } = target;
+  // Files dropped on the room join the composer's tray (desktop spec 7.4), when the attach menu would work:
+  // the composer is there, its summary is known (`waiting`) and no message is being edited.
+  const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null, (files) => addFiles.current?.(files));
   const menu = useMessageMenu({
     messages: state?.messages ?? NO_MESSAGES,
     meId: me.id,
@@ -318,6 +343,34 @@ export function Room({ roomId }: { roomId: string }) {
   }, [outboxStatus, state?.messages]);
   const typingNow = typingUsers(roomId).length > 0;
   const replyTarget = replyId ? state?.messages.get(replyId) : undefined;
+
+  function closePanel(restoreFocus: boolean) {
+    panel.close();
+    if (!restoreFocus) return;
+    const back = panelOpener.current?.isConnected ? panelOpener.current : panelButton.current;
+    back?.focus({ preventScroll: true });
+  }
+
+  /** The bar's button, the title and the picture (R3): each opens the panel, or closes it. */
+  function togglePanel() {
+    toggledNow.current = true;
+    if (panelOpen) {
+      closePanel(true);
+      return;
+    }
+    // Focus comes back to what opened it; the picture is out of the tab order, so it hands over to the button.
+    const at = document.activeElement;
+    const fromBar = at instanceof HTMLElement && topBar.current?.contains(at) && !at.closest('[aria-hidden="true"]');
+    panelOpener.current = fromBar ? at : panelButton.current;
+    focusPanel.current = true;
+    if (!panel.open) panel.toggle();
+  }
+
+  useEffect(() => {
+    if (!panelOpen || !focusPanel.current) return;
+    focusPanel.current = false;
+    frame.current?.querySelector<HTMLElement>('[data-room-panel] h2')?.focus({ preventScroll: true });
+  }, [panelOpen]);
 
   let subtitle: string | undefined;
   if (summary && !closed) subtitle = typingNow ? 'กำลังพิมพ์…' : peer && isOnline(peer) ? 'ออนไลน์' : undefined;
@@ -368,16 +421,56 @@ export function Room({ roomId }: { roomId: string }) {
     );
   }
 
-  return (
+  const view = (
     // overflow-clip, not hidden: a hidden-overflow box is still a scroll container that iOS can
     // scroll to show the focused composer, which would shift the whole room up.
-    <div ref={root} data-scroll-top={atTop ? '' : undefined} className="relative h-full overflow-clip">
+    <div
+      ref={root}
+      data-scroll-top={atTop ? '' : undefined}
+      className={`relative h-full overflow-clip${desktop ? ' min-w-0 flex-1' : ''}`}
+      // Desktop, 800–1279 px: a click on the room closes the floating panel (not the click that opened it).
+      onClickCapture={desktop ? () => void (toggledNow.current = false) : undefined}
+      onClick={desktop ? () => void (!toggledNow.current && panelOpen && layout === 'wide' && closePanel(false)) : undefined}
+    >
       <div ref={topBar} className="absolute inset-x-0 z-10" style={{ top: 'var(--vv-top, 0px)' }}>
         <NavBar
           onBack={nav.back}
           title={summary ? (peer ? peerName : 'แชท') : undefined}
           subtitle={subtitle}
-          onTitleTap={peer && peer.username !== '' ? () => nav.push({ name: 'friend', userId: peer.userId }) : undefined}
+          // Desktop: the 40 px slot is there from the first frame, so the bar does not appear when the room's summary arrives.
+          // The picture toggles the panel as the title does (R3); for the mouse only, the title being the same control.
+          leading={
+            peer ? (
+              <button type="button" tabIndex={-1} aria-hidden data-panel-avatar onClick={togglePanel} className="shrink-0 cursor-pointer rounded-full">
+                <Avatar name={peerName} size={40} avatarId={peer.avatarId} />
+              </button>
+            ) : (
+              <span aria-hidden className="size-[40px] shrink-0" />
+            )
+          }
+          trailing={
+            desktop && (
+              <button
+                ref={panelButton}
+                type="button"
+                aria-label={PANEL_HEADING}
+                aria-pressed={panelOpen}
+                onClick={togglePanel}
+                className={`${PANEL_BUTTON}${panelOpen ? ' bg-chip' : ''}`}
+              >
+                <PanelRight aria-hidden className="size-[20px]" />
+              </button>
+            )
+          }
+          onTitleTap={
+            desktop
+              ? summary
+                ? togglePanel
+                : undefined
+              : peer && peer.username !== ''
+                ? () => nav.push({ name: 'friend', userId: peer.userId })
+                : undefined
+          }
           muted={summary?.notify === 'none'}
           below={below}
         />
@@ -435,6 +528,7 @@ export function Room({ roomId }: { roomId: string }) {
               }}
               onCancel={target.clear}
               onTyping={() => typing(roomId)}
+              addFiles={addFiles}
             />
           )}
         </div>
@@ -454,6 +548,17 @@ export function Room({ roomId }: { roomId: string }) {
       )}
 
       {menu.overlay}
+      {drop.over && <DropOverlay name={peerName} />}
+    </div>
+  );
+
+  if (!desktop) return view;
+  // Desktop: the room and its panel side by side (dock), or the panel over the room's right edge
+  // (float). One frame for both, so crossing 1280 px moves the panel without mounting it again.
+  return (
+    <div ref={frame} className="relative flex h-full">
+      {view}
+      {panelOpen && <RoomPanel room={summary} mode={layout === 'dock' ? 'dock' : 'float'} onClose={() => closePanel(true)} />}
     </div>
   );
 }

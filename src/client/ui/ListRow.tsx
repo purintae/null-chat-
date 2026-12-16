@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 export const ROW_BOX = 'flex min-h-[52px] w-full items-center gap-[12px] px-[16px] py-[12px] text-left';
 /** A pressable row. The outline is drawn inside the row: a group with rounded corners clips what is outside. */
 export const ROW_PRESSABLE = 'cursor-pointer hover:bg-chip/60 active:bg-chip focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink';
+/** A pressable row whose page is the one open beside the list (desktop spec 5.3): `chip`, with no hover change. */
+export const ROW_CURRENT = 'cursor-pointer bg-chip focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ink';
 /** The leading slot: an avatar, or a 20 px icon. */
 export const ROW_LEADING = 'flex shrink-0 items-center [&>svg]:size-[20px]';
 
@@ -16,6 +18,8 @@ export const ROW_LEADING = 'flex shrink-0 items-center [&>svg]:size-[20px]';
  * Rows are transparent: the group around them (`bg-surface rounded-2xl`, `line` separators) is the screen's.
  * `label` (a row with `onClick` only) is what a screen reader says for the whole row instead of its
  * contents in DOM order, e.g. the name before the avatar's "ออนไลน์".
+ * `current` (a row with `onClick` only) marks the row whose page is open beside the list on the
+ * desktop layouts: `aria-current="page"` and a `chip` background.
  */
 export function ListRow({
   leading,
@@ -25,6 +29,7 @@ export function ListRow({
   onClick,
   danger = false,
   label,
+  current = false,
 }: {
   leading?: ReactNode;
   title: ReactNode;
@@ -33,6 +38,7 @@ export function ListRow({
   onClick?(): void;
   danger?: boolean;
   label?: string;
+  current?: boolean;
 }) {
   const hasSubtitle = subtitle !== undefined && subtitle !== null && subtitle !== '';
   const body = (
@@ -52,7 +58,8 @@ export function ListRow({
       type="button"
       onClick={onClick}
       aria-label={label}
-      className={`${look} ${ROW_PRESSABLE}`}
+      aria-current={current ? 'page' : undefined}
+      className={`${look} ${current ? ROW_CURRENT : ROW_PRESSABLE}`}
     >
       {body}
     </button>

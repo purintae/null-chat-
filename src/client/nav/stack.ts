@@ -84,6 +84,46 @@ export function switchTab(s: NavState, tab: Tab): NavState {
   return s.stack.length || s.tab === tab ? s : { tab, stack: [] };
 }
 
+/**
+ * push for the wide layouts (desktop spec 6), where the tab's list stays on screen beside the open
+ * page. A room always opens on the chats tab (its row there is the one highlighted), and the viewer
+ * stacks over its room as on the phone. Any other page depends on where it was opened `from`: from
+ * the list ('list') it opens on the current tab as its only page, swapping the open page instead of
+ * stacking another; from inside an open page ('page') it stacks over that page, as on the phone, so
+ * it gets a back button (More › การแจ้งเตือน › ดูวิธีติดตั้ง). The screen already on top returns s.
+ */
+export function openWide(s: NavState, r: Route, from: 'list' | 'page' = 'list'): NavState {
+  if (r.name === 'tab') return switchTabWide(s, r.tab);
+  if (r.name === 'viewer' || (from === 'page' && r.name !== 'room' && s.stack.length)) return push(s, r);
+  const next: NavState = { tab: r.name === 'room' ? 'chats' : s.tab, stack: [r] };
+  return sameScreens(s, next) ? s : next;
+}
+
+/** switchTab for the wide layouts: the rail is always on screen, so a tab tap also closes any open page. */
+export function switchTabWide(s: NavState, tab: Tab): NavState {
+  const next: NavState = { tab, stack: [] };
+  return sameScreens(s, next) ? s : next;
+}
+
+/** Whether two states show the same screens (the same history paths). */
+export function sameScreens(a: NavState, b: NavState): boolean {
+  return seedOf(a).join('\n') === seedOf(b).join('\n');
+}
+
+/**
+ * How a change in the wide layouts moves history: 'replace' on the same tab at the same history
+ * index (a room swapped for another), 'push' for one more entry on the same tab (the viewer, a page
+ * over the chats base, a page opened from an open page), and 'rewrite' for anything else, every tab
+ * change included: history is then rewritten as seedOf(to), as reset does. A tab change rewrites
+ * even at the same index, because the rewrite's pushState drops forward entries (a closed viewer's,
+ * say) that an in-place replaceState would leave for the browser's forward to land on.
+ */
+export function wideHistoryOp(from: NavState, to: NavState): 'replace' | 'push' | 'rewrite' {
+  if (from.tab !== to.tab) return 'rewrite';
+  const step = historyIndex(to) - historyIndex(from);
+  return step === 0 ? 'replace' : step === 1 ? 'push' : 'rewrite';
+}
+
 /** Closes the top page; on another tab's root goes to chats; on the chats root the app exits. */
 export function back(s: NavState): { state: NavState; exit: boolean } {
   if (s.stack.length) return { state: pop(s), exit: false };
@@ -101,6 +141,18 @@ export function navDirection(from: NavState, to: NavState): NavDir | null {
   if (top(from).name === 'viewer' || top(to).name === 'viewer') return null;
   if (from.tab !== to.tab || (!from.stack.length && !to.stack.length)) return null;
   return to.stack.length < from.stack.length ? 'back' : 'push';
+}
+
+/**
+ * navDirection for the wide layouts (desktop spec 6): the list stays on screen beside the main area,
+ * so a page opened from it, swapped for another or closed back to the empty main area cuts. Only a
+ * page stacked over the open one (opened from inside it) slides in, and out again on back.
+ */
+export function navDirectionWide(from: NavState, to: NavState): NavDir | null {
+  const a = from.stack[0];
+  const b = to.stack[0];
+  if (!a || !b || toPath(a) !== toPath(b) || (from.stack.length < 2 && to.stack.length < 2)) return null;
+  return navDirection(from, to);
 }
 
 export function top(s: NavState): Route {

@@ -5,8 +5,9 @@ import { copyText } from '../lib/clipboard';
 import { blockedValue, devicesValue, LOGOUT_QUESTION, logoutAsk, logoutStep, otherDeviceCount, passwordValue } from '../lib/more';
 import { isStandalone } from '../lib/platform';
 import { useNav } from '../nav/NavProvider';
-import type { MorePage } from '../nav/routes';
+import { toPath, type MorePage } from '../nav/routes';
 import { useSession } from '../session';
+import { useListShowing, useOpenPage } from '../shell/openPage';
 import { useFriendLists } from '../useFriendLists';
 import { Avatar } from '../ui/Avatar';
 import { Banner } from '../ui/Banner';
@@ -29,7 +30,9 @@ function openedStandalone(): boolean {
  * The more tab's root (spec 6.5, Figma 07): my profile card, the password nudge until a password is
  * set, then the groups: account and security, the app, admin (admins only), and sign out at the
  * bottom, always asked first. The device and block counts load again each time the root comes back
- * on screen, so a device signed out on the devices page, or an unblock, shows at once.
+ * on screen, so a device signed out on the devices page, or an unblock, shows at once. On the desktop
+ * layouts the menu stays on screen beside the page it opened, so they also load again whenever that
+ * page changes or closes.
  */
 export function More() {
   const nav = useNav();
@@ -37,7 +40,10 @@ export function More() {
   const confirm = useConfirm();
   const { lists, reload: reloadLists } = useFriendLists();
   const [standalone] = useState(openedStandalone);
-  const showing = nav.tab === 'more' && nav.depth === 0;
+  const showing = useListShowing('more');
+  // The page open beside the menu on the desktop layouts: its row is marked.
+  const openPage = useOpenPage();
+  const isOpen = (page: MorePage) => openPage?.name === 'more' && openPage.page === page;
 
   // The last good list (a failed reload keeps it); each call answers with its own result, or null.
   const [sessions, setSessions] = useState<SessionInfo[] | null>(null);
@@ -53,6 +59,10 @@ export function More() {
     }
   }, []);
 
+  // The page beside the menu (desktop only; always null on the phone): another page, or none, is a
+  // return to the menu for the counts.
+  const beside = openPage ? toPath(openPage) : null;
+
   // useFriendLists loads by itself when it mounts: only a return to the root reloads it here.
   const shownBefore = useRef(false);
   useEffect(() => {
@@ -60,7 +70,7 @@ export function More() {
     void loadSessions();
     if (shownBefore.current) void reloadLists();
     shownBefore.current = true;
-  }, [showing, loadSessions, reloadLists]);
+  }, [showing, beside, loadSessions, reloadLists]);
 
   const open = (page: MorePage) => nav.push({ name: 'more', page });
 
@@ -89,7 +99,7 @@ export function More() {
 
   return (
     <Screen tabBar bar={<LargeTitleBar title="เพิ่มเติม" />}>
-      <ProfileCard name={me.profileName} avatarId={me.avatarId} username={me.username} onOpen={() => open('profile')} />
+      <ProfileCard name={me.profileName} avatarId={me.avatarId} username={me.username} onOpen={() => open('profile')} current={isOpen('profile')} />
 
       {!me.hasPassword && (
         <div className="px-[16px] pt-[8px]">
@@ -104,24 +114,24 @@ export function More() {
 
       <ListGroup title="บัญชีและความปลอดภัย" className="pt-[16px]">
         <li>
-          <ListRow leading={<KeyRound aria-hidden />} title="รหัสผ่าน" trailing={<Value text={passwordValue(me.hasPassword)} />} onClick={() => open('password')} />
+          <ListRow leading={<KeyRound aria-hidden />} title="รหัสผ่าน" trailing={<Value text={passwordValue(me.hasPassword)} />} onClick={() => open('password')} current={isOpen('password')} />
         </li>
         <li>
-          <ListRow leading={<Smartphone aria-hidden />} title="อุปกรณ์" trailing={<Value text={devicesValue(sessions?.length ?? null)} />} onClick={() => open('devices')} />
+          <ListRow leading={<Smartphone aria-hidden />} title="อุปกรณ์" trailing={<Value text={devicesValue(sessions?.length ?? null)} />} onClick={() => open('devices')} current={isOpen('devices')} />
         </li>
         <li>
           {/* The block confirms point here by this name: "เพิ่มเติม › บัญชีที่บล็อก". */}
-          <ListRow leading={<ShieldBan aria-hidden />} title="บัญชีที่บล็อก" trailing={<Value text={blockedValue(lists?.blocked.length ?? null)} />} onClick={() => open('blocked')} />
+          <ListRow leading={<ShieldBan aria-hidden />} title="บัญชีที่บล็อก" trailing={<Value text={blockedValue(lists?.blocked.length ?? null)} />} onClick={() => open('blocked')} current={isOpen('blocked')} />
         </li>
       </ListGroup>
 
       <ListGroup title="แอป" className="pt-[16px]">
         <li>
-          <ListRow leading={<Bell aria-hidden />} title="การแจ้งเตือน" trailing={<Value />} onClick={() => open('notifications')} />
+          <ListRow leading={<Bell aria-hidden />} title="การแจ้งเตือน" trailing={<Value />} onClick={() => open('notifications')} current={isOpen('notifications')} />
         </li>
         {!standalone && (
           <li>
-            <ListRow leading={<SquarePlus aria-hidden />} title="ติดตั้งบนหน้าจอโฮม" trailing={<Value />} onClick={() => nav.push({ name: 'install' })} />
+            <ListRow leading={<SquarePlus aria-hidden />} title="ติดตั้งบนหน้าจอโฮม" trailing={<Value />} onClick={() => nav.push({ name: 'install' })} current={openPage?.name === 'install'} />
           </li>
         )}
       </ListGroup>
@@ -129,7 +139,7 @@ export function More() {
       {me.isAdmin && (
         <ListGroup title="admin" className="pt-[16px]">
           <li>
-            <ListRow leading={<Wrench aria-hidden />} title="เครื่องมือ admin" trailing={<Value />} onClick={() => open('admin')} />
+            <ListRow leading={<Wrench aria-hidden />} title="เครื่องมือ admin" trailing={<Value />} onClick={() => open('admin')} current={isOpen('admin')} />
           </li>
         </ListGroup>
       )}
@@ -157,9 +167,9 @@ function Value({ text }: { text?: string }) {
  * My card at the top (Figma 07): avatar 56, name, username. The card opens my profile page; the
  * username is its own button, which copies it. Two buttons can't nest, so the name's button
  * stretches over the whole card (its ::after) and the rest of the card lets presses through to it;
- * the username button sits above.
+ * the username button sits above. `current`: my profile is open beside the menu (desktop layouts).
  */
-function ProfileCard({ name, avatarId, username, onOpen }: { name: string; avatarId: string | null; username: string; onOpen(): void }) {
+function ProfileCard({ name, avatarId, username, onOpen, current }: { name: string; avatarId: string | null; username: string; onOpen(): void; current: boolean }) {
   async function copyUsername() {
     toast((await copyText(username)) ? 'คัดลอกแล้ว' : 'ทำไม่สำเร็จ ลองอีกครั้ง');
   }
@@ -172,7 +182,8 @@ function ProfileCard({ name, avatarId, username, onOpen }: { name: string; avata
         <button
           type="button"
           onClick={onOpen}
-          className="pointer-events-auto max-w-full cursor-pointer truncate text-left text-title font-bold text-ink outline-none after:absolute after:inset-0 after:-z-10 after:content-[''] hover:after:bg-chip/60 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink active:after:bg-chip"
+          aria-current={current ? 'page' : undefined}
+          className={`pointer-events-auto max-w-full cursor-pointer truncate text-left text-title font-bold text-ink outline-none after:absolute after:inset-0 after:-z-10 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ink ${current ? 'after:bg-chip' : 'hover:after:bg-chip/60 active:after:bg-chip'}`}
         >
           {name}
           <span className="sr-only"> แก้ไขโปรไฟล์</span>

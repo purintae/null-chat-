@@ -10,6 +10,7 @@ import { statusText } from '../lib/messageStatus';
 import { messageGap } from '../lib/room';
 import type { LocalMessage } from '../store';
 import { FOCUS_RING } from '../ui/Button';
+import { useLayout } from '../ui/layout';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { AttachmentBody, TimePill, UploadLine, type OpenMedia } from './AttachmentBubble';
 
@@ -54,6 +55,8 @@ interface Props {
   onOpenMenu(anchor: HTMLElement): void;
   /** Swiped to reply (D9). */
   onSwipeReply(): void;
+  /** The hover "ตอบกลับ" button (desktop): the same reply as the swipe. */
+  onReply?(): void;
   /** The bubble (or the quote in it) took focus: it becomes the list's tab stop. */
   onFocused(): void;
 }
@@ -80,6 +83,9 @@ function reducedMotion(): boolean {
  */
 export function MessageItem(p: Props) {
   const { message, mine, actions } = p;
+  // Off the phone the bubble may be narrower than the room is wide (desktop spec 5.3).
+  const narrow = useLayout() === 'narrow';
+  const capWidth = narrow ? 'max-w-[75%]' : 'max-w-[min(65%,480px)]';
   const deleted = message.deletedAt !== null;
   const failed = message.status === 'failed';
   const menuable = hasActions(actions);
@@ -206,10 +212,10 @@ export function MessageItem(p: Props) {
   return (
     <div
       id={`msg-${message.id}`}
-      className={`group/msg flex flex-col ${mine ? 'items-end' : 'items-start'}`}
+      className={`group/msg flex flex-col rounded-[12px] pointer-fine:hover:bg-surface ${mine ? 'items-end' : 'items-start'}`}
       style={{ marginTop: messageGap(p.groupStart) }}
     >
-      <div className="relative flex max-w-[75%] min-w-0">
+      <div className={`relative flex ${capWidth} min-w-0`}>
         {/* Revealed as the bubble slides right (D9): a chip with the reply arrow, filled once letting go replies. */}
         {sliding && (
           <span
@@ -288,19 +294,34 @@ export function MessageItem(p: Props) {
         </div>
         {/* Where there is a mouse, "…" shows beside the bubble on hover (spec 4.4 A). Out of the tab order
             (Enter on the bubble does the same); still there for a screen reader's touch navigation. */}
-        {menuable && !p.lifted && (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="ตัวเลือกข้อความ"
-            aria-haspopup="menu"
-            onClick={() => bubbleRef.current && p.onOpenMenu(bubbleRef.current)}
-            className={`pointer-events-none absolute top-1/2 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100 ${
-              mine ? 'right-full mr-1' : 'left-full ml-1'
-            }`}
-          >
-            <Ellipsis aria-hidden className="size-5" />
-          </button>
+        {(menuable || (actions.reply && p.onReply && !narrow)) && !p.lifted && (
+          <div className={`pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center ${mine ? 'right-full mr-1 flex-row' : 'left-full ml-1 flex-row'}`}>
+            {/* The hover reply is the desktop's (R25): on the phone width it is not there at all, so the
+                phone's accessibility tree is as before; the swipe and the menu reply there. */}
+            {actions.reply && p.onReply && !narrow && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="ตอบกลับ"
+                onClick={p.onReply}
+                className="pointer-events-none flex size-8 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100"
+              >
+                <Reply aria-hidden className="size-5" />
+              </button>
+            )}
+            {menuable && (
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="ตัวเลือกข้อความ"
+                aria-haspopup="menu"
+                onClick={() => bubbleRef.current && p.onOpenMenu(bubbleRef.current)}
+                className="pointer-events-none flex size-8 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100"
+              >
+                <Ellipsis aria-hidden className="size-5" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 

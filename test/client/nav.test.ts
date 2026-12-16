@@ -1,7 +1,7 @@
-import { act, createElement, StrictMode, useEffect } from 'react';
+import { act, createElement, StrictMode, useEffect, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { NavProvider, useNav } from '@/client/nav/NavProvider';
+import { NavFromPage, NavProvider, useNav } from '@/client/nav/NavProvider';
 import { parsePath, TAB_PATH, toPath, type Route } from '@/client/nav/routes';
 import {
   afterPop,
@@ -11,12 +11,16 @@ import {
   historyIndex,
   historyOp,
   navDirection,
+  navDirectionWide,
+  openWide,
   pop,
   push,
   replace,
   seedOf,
   switchTab,
+  switchTabWide,
   top,
+  wideHistoryOp,
   type NavState,
 } from '@/client/nav/stack';
 
@@ -204,6 +208,24 @@ describe('stack', () => {
     expect(navDirection(r([friend('u')], 'friends'), r([room('x')]))).toBeNull(); // a rebuild onto another tab
   });
 
+  it('navDirectionWide: pages opened from the list cut; only a page stacked over the open one slides', () => {
+    const r = (stack: Route[], t: NavState['tab'] = 'chats'): NavState => ({ tab: t, stack });
+    const more = (page: 'devices' | 'notifications'): Route => ({ name: 'more', page });
+    const install: Route = { name: 'install' };
+    // From the list: opened, swapped for another, closed back to the empty main area.
+    expect(navDirectionWide(CHATS, r([room('x')]))).toBeNull();
+    expect(navDirectionWide(r([room('x')]), r([room('y')]))).toBeNull();
+    expect(navDirectionWide(r([room('x')]), CHATS)).toBeNull();
+    // From inside the open page: in, and out again on back.
+    expect(navDirectionWide(r([more('notifications')], 'more'), r([more('notifications'), install], 'more'))).toBe('push');
+    expect(navDirectionWide(r([more('notifications'), install], 'more'), r([more('notifications')], 'more'))).toBe('back');
+    // A list row while a page is stacked swaps the whole stack: a cut.
+    expect(navDirectionWide(r([more('notifications'), install], 'more'), r([more('devices')], 'more'))).toBeNull();
+    // The viewer and a tab change cut, as on the phone.
+    expect(navDirectionWide(r([room('x')]), r([room('x'), viewer('x', 'a')]))).toBeNull();
+    expect(navDirectionWide(r([friend('u')], 'friends'), r([room('x')]))).toBeNull();
+  });
+
   it('historyIndex counts the chats base, the tab root and the stack', () => {
     expect(historyIndex(CHATS)).toBe(0);
     expect(historyIndex(FRIENDS)).toBe(1);
@@ -242,6 +264,64 @@ describe('viewer on the stack', () => {
     expect(afterPop(open, 1, '/r/x')).toEqual(inRoom));
 });
 
+describe('wide', () => {
+  it('opens a room on the chats tab, replacing whatever page was open', () => {
+    expect(openWide(CHATS, room('a'))).toEqual({ tab: 'chats', stack: [room('a')] });
+    expect(openWide({ tab: 'chats', stack: [room('a')] }, room('b'))).toEqual({ tab: 'chats', stack: [room('b')] });
+    expect(openWide({ tab: 'friends', stack: [friend('u')] }, room('a'))).toEqual({ tab: 'chats', stack: [room('a')] });
+  });
+  it('opens other pages on the current tab as its only page', () => {
+    expect(openWide(FRIENDS, friend('u'))).toEqual({ tab: 'friends', stack: [friend('u')] });
+    expect(openWide({ tab: 'activity', stack: [] }, { name: 'more', page: 'devices' })).toEqual({ tab: 'activity', stack: [{ name: 'more', page: 'devices' }] });
+  });
+  it('stacks the viewer over its room', () => {
+    expect(openWide({ tab: 'chats', stack: [room('a')] }, viewer('a', 'x'))).toEqual({ tab: 'chats', stack: [room('a'), viewer('a', 'x')] });
+  });
+  it('switches tab even over an open page, closing it', () => {
+    expect(switchTabWide({ tab: 'chats', stack: [room('a')] }, 'friends')).toEqual(FRIENDS);
+  });
+  it('the screen already shown, or the tab already open, returns the same state', () => {
+    const inRoom: NavState = { tab: 'chats', stack: [room('a')] };
+    expect(openWide(inRoom, room('a'))).toBe(inRoom);
+    expect(openWide(FRIENDS, tab('friends'))).toBe(FRIENDS);
+    expect(switchTabWide(FRIENDS, 'friends')).toBe(FRIENDS);
+  });
+  it('a tab route is a tab switch', () => expect(openWide({ tab: 'chats', stack: [room('a')] }, tab('more'))).toEqual({ tab: 'more', stack: [] }));
+  it('a tab tap over a page on that same tab closes the page', () =>
+    expect(switchTabWide({ tab: 'friends', stack: [friend('u')] }, 'friends')).toEqual(FRIENDS));
+  it('a page opened from an open page stacks over it; a room still opens alone on chats', () => {
+    const notifications: Route = { name: 'more', page: 'notifications' };
+    const onMore: NavState = { tab: 'more', stack: [notifications] };
+    expect(openWide(onMore, { name: 'install' }, 'page')).toEqual({ tab: 'more', stack: [notifications, { name: 'install' }] });
+    expect(openWide(onMore, { name: 'install' }, 'list')).toEqual({ tab: 'more', stack: [{ name: 'install' }] });
+    expect(openWide(onMore, room('a'), 'page')).toEqual({ tab: 'chats', stack: [room('a')] });
+    expect(openWide({ tab: 'friends', stack: [friend('u')] }, room('a'), 'page')).toEqual({ tab: 'chats', stack: [room('a')] });
+    expect(openWide({ tab: 'chats', stack: [room('a')] }, viewer('a', 'x'), 'page')).toEqual({ tab: 'chats', stack: [room('a'), viewer('a', 'x')] });
+    // On a tab root there is no page to open from: the page opens alone, as from the list.
+    expect(openWide({ tab: 'more', stack: [] }, notifications, 'page')).toEqual(onMore);
+    expect(openWide(onMore, notifications, 'page')).toBe(onMore);
+  });
+  it('wideHistoryOp: replace on the same tab and index, push for one more on the same tab, otherwise rewrite', () => {
+    const inRoom = (id: string): NavState => ({ tab: 'chats', stack: [room(id)] });
+    const onMore: NavState = { tab: 'more', stack: [{ name: 'more', page: 'notifications' }] };
+    expect(wideHistoryOp(inRoom('a'), inRoom('b'))).toBe('replace');
+    expect(wideHistoryOp(onMore, { tab: 'more', stack: [{ name: 'install' }] })).toBe('replace');
+    expect(wideHistoryOp(inRoom('a'), { tab: 'chats', stack: [room('a'), viewer('a', 'x')] })).toBe('push');
+    expect(wideHistoryOp(CHATS, inRoom('a'))).toBe('push');
+    expect(wideHistoryOp(onMore, { tab: 'more', stack: [...onMore.stack, { name: 'install' }] })).toBe('push');
+    // Every tab change rewrites, even at the same index: its pushState drops any forward entry
+    // (a closed viewer's, say) that an in-place replaceState would leave behind.
+    expect(wideHistoryOp(inRoom('a'), FRIENDS)).toBe('rewrite');
+    expect(wideHistoryOp(FRIENDS, { tab: 'activity', stack: [] })).toBe('rewrite');
+    expect(wideHistoryOp(FRIENDS, inRoom('a'))).toBe('rewrite');
+    expect(wideHistoryOp(CHATS, FRIENDS)).toBe('rewrite');
+    expect(wideHistoryOp(FRIENDS, CHATS)).toBe('rewrite');
+    expect(wideHistoryOp({ tab: 'friends', stack: [friend('u')] }, inRoom('a'))).toBe('rewrite');
+    expect(wideHistoryOp({ tab: 'friends', stack: [friend('u')] }, FRIENDS)).toBe('rewrite');
+    expect(wideHistoryOp({ tab: 'chats', stack: [room('a'), viewer('a', 'x')] }, inRoom('b'))).toBe('rewrite');
+  });
+});
+
 describe('afterPop', () => {
   it('one step back pops the stack', () => expect(afterPop({ tab: 'chats', stack: [room('x')] }, 0, '/')).toEqual(CHATS));
   it('one step back from another tab root lands on chats', () => expect(afterPop({ tab: 'activity', stack: [] }, 0, '/')).toEqual(CHATS));
@@ -264,14 +344,14 @@ function Probe() {
  * Opens the app at `path` (a cold start: the entry is not ours yet) under StrictMode, which runs the
  * seeding effect twice. `extra` renders next to the probe (a child that navigates as it mounts).
  */
-function mountAt(path: string, extra?: () => null) {
+function mountAt(path: string, extra?: () => ReactElement | null, wide = false) {
   const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const root = createRoot(document.createElement('div'));
   beforeAll(async () => {
     g.IS_REACT_ACT_ENVIRONMENT = true;
     history.replaceState(null, '', path);
     const children = [createElement(Probe, { key: 'probe' }), ...(extra ? [createElement(extra, { key: 'extra' })] : [])];
-    const app = createElement(NavProvider, { initial: parsePath(path), children });
+    const app = createElement(NavProvider, { initial: parsePath(path), wide, children });
     await act(async () => root.render(createElement(StrictMode, null, app)));
   });
   afterAll(async () => {
@@ -571,6 +651,29 @@ describe('NavProvider reset (signing in or out starts over)', () => {
     expect([location.pathname, nav.tab]).toEqual(['/', 'chats']);
   });
 
+  it('a second reset before the first walk\'s popstate: still one walk, and history ends as the second one\'s (F-M5)', async () => {
+    await act(async () => nav.switchTab('activity'));
+    await act(async () => nav.push({ name: 'more', page: 'devices' }));
+    expect([history.state, nav.tab, nav.depth]).toEqual([{ nullChatNav: 2 }, 'activity', 1]);
+    // Hold the walk back, as a real browser does until its popstate (the rail's tab, then its avatar, in a quick pair).
+    const real = history.go.bind(history);
+    const held: number[] = [];
+    const spy = vi.spyOn(history, 'go').mockImplementation((d?: number) => void held.push(d ?? 0));
+    await act(async () => {
+      nav.reset({ name: 'more', page: 'profile' });
+      nav.reset({ name: 'friend', userId: 'u9' });
+    });
+    expect(held).toEqual([-2]);
+    expect(nav.route).toEqual({ name: 'friend', userId: 'u9' });
+    spy.mockRestore();
+    await act(async () => real(held[0]));
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/u/u9', { nullChatNav: 2 }, 'friends', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/friends', { nullChatNav: 1 }, 'friends', 0]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab]).toEqual(['/', 'chats']);
+  });
+
   it('from the base to another screen: history is rewritten in place, no walk', async () => {
     expect([nav.tab, nav.depth, history.state]).toEqual(['chats', 0, { nullChatNav: 0 }]);
     const spy = vi.spyOn(history, 'go');
@@ -691,7 +794,7 @@ describe('NavProvider: a reload on a viewer URL', () => {
     history.pushState({ nullChatNav: 1 }, '', '/r/x');
     history.pushState({ nullChatNav: 2 }, '', '/r/x/v/a');
     len = history.length;
-    const app = createElement(NavProvider, { initial: parsePath('/r/x/v/a'), children: createElement(Probe) });
+    const app = createElement(NavProvider, { initial: parsePath('/r/x/v/a'), wide: false, children: createElement(Probe) });
     await act(async () => root.render(createElement(StrictMode, null, app)));
   });
   afterAll(async () => {
@@ -706,5 +809,209 @@ describe('NavProvider: a reload on a viewer URL', () => {
     await act(async () => nav.back());
     expect([location.pathname, nav.tab, nav.depth]).toEqual(['/', 'chats', 0]);
     expect(history.state).toEqual({ nullChatNav: 0 });
+  });
+});
+
+describe('NavProvider wide', () => {
+  mountAt('/', undefined, true);
+
+  it('opening room a then room b swaps the room in place, and back lands on the chats list', async () => {
+    await act(async () => nav.push(room('a')));
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/r/a', 'chats', 1]);
+    const len = history.length;
+    await act(async () => nav.push(room('b')));
+    expect([location.pathname, history.length, nav.route, nav.depth]).toEqual(['/r/b', len, room('b'), 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+
+  it('a room opened from a friend page goes to the chats tab, and back lands on the chats list', async () => {
+    await act(async () => nav.switchTab('friends'));
+    await act(async () => nav.push(friend('u')));
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/u/u', 'friends', 1]);
+    await act(async () => nav.push(room('a')));
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/r/a', 'chats', 1, { nullChatNav: 1 }]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+
+  it('a tab tap over an open room closes it and opens that tab, and back lands on chats', async () => {
+    await act(async () => nav.push(room('a')));
+    await act(async () => nav.switchTab('friends'));
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/friends', 'friends', 0, { nullChatNav: 1 }]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+
+  it('a page opened from another tab root replaces the page open there, on that tab', async () => {
+    await act(async () => nav.switchTab('activity'));
+    await act(async () => nav.push(friend('u')));
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/u/u', 'activity', 1, { nullChatNav: 2 }]);
+    const len = history.length;
+    await act(async () => nav.push({ name: 'more', page: 'devices' }));
+    expect([location.pathname, history.length, nav.tab, nav.depth]).toEqual(['/more/devices', len, 'activity', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/activity', 'activity', 0]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+
+  it('the viewer stacks over its room, and back closes only the viewer', async () => {
+    await act(async () => nav.push(room('a')));
+    const len = history.length;
+    await act(async () => nav.push(viewer('a', 'x')));
+    expect([location.pathname, history.length, nav.depth]).toEqual(['/r/a/v/x', len + 1, 2]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.route, nav.depth]).toEqual(['/r/a', room('a'), 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.depth]).toEqual(['/', 0]);
+  });
+});
+
+describe('NavProvider wide: a deep-linked room', () => {
+  mountAt('/r/a', undefined, true);
+
+  it('opens on the chats tab, and back lands on the chats list', async () => {
+    expect([location.pathname, nav.tab, nav.route]).toEqual(['/r/a', 'chats', room('a')]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+});
+
+describe('NavProvider wide: a notification tap while another tab is open', () => {
+  mountAt('/', undefined, true);
+
+  it('reset to a room from the activity tab lands on the chats tab with the room, and back on the chats list', async () => {
+    await act(async () => nav.switchTab('activity'));
+    await act(async () => nav.reset(room('a')));
+    expect([location.pathname, nav.tab, nav.route, history.state]).toEqual(['/r/a', 'chats', room('a'), { nullChatNav: 1 }]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/', 'chats', 0, { nullChatNav: 0 }]);
+  });
+});
+
+describe('NavProvider: the window crosses the wide edge while open', () => {
+  const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const root = createRoot(document.createElement('div'));
+  let mounts = 0;
+  function Counter() {
+    useEffect(() => void mounts++, []);
+    return null;
+  }
+  const render = (wide: boolean) =>
+    act(async () =>
+      root.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(NavProvider, { initial: parsePath('/'), wide, children: [createElement(Probe, { key: 'p' }), createElement(Counter, { key: 'c' })] }),
+        ),
+      ),
+    );
+  beforeAll(async () => {
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+    history.replaceState(null, '', '/');
+    await render(true);
+  });
+  afterAll(async () => {
+    await act(async () => root.unmount());
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  it('keeps the open room and tab, does not remount, and follows the new width\'s rules', async () => {
+    await act(async () => nav.push(room('a')));
+    const before = [mounts, history.length, history.state];
+    await render(false);
+    expect([location.pathname, nav.tab, nav.route, nav.depth]).toEqual(['/r/a', 'chats', room('a'), 1]);
+    expect([mounts, history.length, history.state]).toEqual(before);
+    // Narrow: the tab bar is hidden over a page, so a tab switch is refused, as on the phone.
+    await act(async () => nav.switchTab('friends'));
+    expect([location.pathname, nav.route]).toEqual(['/r/a', room('a')]);
+    await render(true);
+    await act(async () => nav.switchTab('friends'));
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/friends', 'friends', 0]);
+    expect(mounts).toBe(before[0]);
+  });
+});
+
+describe('NavProvider wide: a page opened from inside an open page', () => {
+  let pageNav: ReturnType<typeof useNav>;
+  function PageProbe() {
+    pageNav = useNav();
+    return null;
+  }
+  const InPage = () => createElement(NavFromPage, null, createElement(PageProbe));
+  mountAt('/more/notifications', InPage, true);
+
+  it('stacks over the open page with a new history entry, and back returns to that page', async () => {
+    expect([nav.tab, nav.route, nav.depth]).toEqual(['more', { name: 'more', page: 'notifications' }, 1]);
+    const len = history.length;
+    await act(async () => pageNav.push({ name: 'install' }));
+    expect([location.pathname, history.length, nav.tab, nav.depth, history.state]).toEqual(['/install', len + 1, 'more', 2, { nullChatNav: 3 }]);
+    expect(nav.below).toEqual({ name: 'more', page: 'notifications' });
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth, nav.route]).toEqual(['/more/notifications', 'more', 1, { name: 'more', page: 'notifications' }]);
+  });
+
+  it('the same push from outside it (the list) replaces the open page', async () => {
+    // Swapped in place: no walk, the same entry index. (history.length is no use here: happy-dom
+    // drops forward entries on replaceState, and the closed /install entry is one.)
+    const go = vi.spyOn(history, 'go');
+    await act(async () => nav.push({ name: 'install' }));
+    expect(go).not.toHaveBeenCalled();
+    go.mockRestore();
+    expect([location.pathname, history.state, nav.tab, nav.depth]).toEqual(['/install', { nullChatNav: 2 }, 'more', 1]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/more', 'more', 0]);
+  });
+});
+
+describe('NavProvider narrow: NavFromPage changes nothing', () => {
+  let pageNav: ReturnType<typeof useNav>;
+  function PageProbe() {
+    pageNav = useNav();
+    return null;
+  }
+  mountAt('/more/notifications', () => createElement(NavFromPage, null, createElement(PageProbe)));
+
+  it('a push inside it stacks as any push does on the phone', async () => {
+    await act(async () => pageNav.push(room('a')));
+    expect([location.pathname, nav.tab, nav.depth]).toEqual(['/r/a', 'more', 2]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.depth]).toEqual(['/more/notifications', 1]);
+  });
+});
+
+describe('NavProvider wide: which history call each change makes', () => {
+  mountAt('/', undefined, true);
+  /** Spies (calling through) on the three ways history can move, around one change. */
+  async function calls(change: () => void) {
+    const replace = vi.spyOn(history, 'replaceState');
+    const push = vi.spyOn(history, 'pushState');
+    const go = vi.spyOn(history, 'go');
+    await act(async () => change());
+    const out = { replace: replace.mock.calls.map((c) => c[2]), push: push.mock.calls.map((c) => c[2]), go: go.mock.calls.map((c) => c[0]) };
+    replace.mockRestore();
+    push.mockRestore();
+    go.mockRestore();
+    return out;
+  }
+
+  it('room a → room b on chats is one replaceState', async () => {
+    await act(async () => nav.push(room('a')));
+    expect(await calls(() => nav.push(room('b')))).toEqual({ replace: ['/r/b'], push: [], go: [] });
+  });
+
+  it('a tab tap over an open room walks to the base and rewrites (no in-place replaceState)', async () => {
+    expect(await calls(() => nav.switchTab('friends'))).toEqual({ replace: ['/'], push: ['/friends'], go: [-1] });
+    expect([location.pathname, nav.tab, nav.depth, history.state]).toEqual(['/friends', 'friends', 0, { nullChatNav: 1 }]);
+  });
+
+  it('one tab root to another walks to the base and rewrites too', async () => {
+    await act(async () => nav.switchTab('activity'));
+    expect(await calls(() => nav.switchTab('friends'))).toEqual({ replace: ['/'], push: ['/friends'], go: [-1] });
+    expect([location.pathname, nav.tab, history.state]).toEqual(['/friends', 'friends', { nullChatNav: 1 }]);
+    await act(async () => nav.back());
+    expect([location.pathname, nav.tab, history.state]).toEqual(['/', 'chats', { nullChatNav: 0 }]);
   });
 });
