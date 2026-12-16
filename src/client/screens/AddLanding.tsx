@@ -36,10 +36,10 @@ export function AddLanding({ username, onInstall, onContinue }: { username: stri
       <h1 className="text-caption font-bold text-sub">แอดเพื่อนใน Null[Chat]</h1>
       <p className="mt-[8px] text-title-lg font-bold text-ink select-text [overflow-wrap:anywhere]">{username}</p>
       <div className="mt-[8px]">
-        <Button kind="secondary" size="md" icon={Copy} label="คัดลอก" aria-label={`คัดลอก ${username}`} onClick={copy} />
+        <Button kind="secondary" size="md" icon={Copy} label="คัดลอก username" aria-label={`คัดลอก ${username}`} onClick={copy} />
       </div>
       <p className="mt-[12px] text-body text-ink">
-        <Phrases text="มีแอปบนหน้าจอโฮมแล้ว? คัดลอก username นี้ไปวางในแท็บเพื่อน" />
+        <Phrases text="มีแอปบนหน้าจอโฮมแล้ว? คัดลอก username แล้วเปิดแอป ไปที่แท็บเพื่อน กด + แล้ววางในช่องเพิ่มเพื่อน" />
       </p>
     </AuthScreen>
   );

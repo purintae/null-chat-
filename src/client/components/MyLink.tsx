@@ -14,13 +14,14 @@ export const SECTION_TITLE = 'text-caption font-bold text-sub';
  * "ลิงก์ของฉัน" (spec 6.3, 6.5, Figma 06): my username, large, and the two ways to hand it out,
  * the share sheet or a copy. On "เพิ่มเพื่อน" and on my profile page.
  */
-export function MyLink() {
+export function MyLink({ compact = false }: { compact?: boolean }) {
   const { me } = useSession();
   const id = useId();
 
   async function share() {
-    // 'failed' is also a cancelled share sheet: stay quiet then.
-    if ((await shareMyLink(me.username, location.origin, navigator)) === 'copied') toast('คัดลอกแล้ว');
+    const result = await shareMyLink(me.username, location.origin, navigator);
+    if (result === 'copied') toast('คัดลอกแล้ว');
+    if (result === 'failed') toast('แชร์ไม่ได้ ลองคัดลอกลิงก์แทน');
   }
 
   async function copyLink() {
@@ -29,17 +30,17 @@ export function MyLink() {
   }
 
   return (
-    <section aria-labelledby={id} className="px-[16px] pt-[16px] pb-[8px]">
+    <section aria-labelledby={id} className={compact ? undefined : "px-[16px] pt-[16px] pb-[8px]"}>
       <h2 id={id} className={SECTION_TITLE}>
         ลิงก์ของฉัน
       </h2>
-      <p className="mt-[8px] text-title-lg font-bold text-ink select-text [overflow-wrap:anywhere]">{me.username}</p>
-      <p className="mt-[8px] text-caption text-sub">
+      <p className={`mt-[8px] ${compact ? 'text-title' : 'text-title-lg'} font-bold text-ink select-text [overflow-wrap:anywhere]`}>{me.username}</p>
+      {!compact && <p className="mt-[8px] text-caption text-sub">
         <Phrases text="ส่ง username หรือลิงก์นี้ให้เพื่อน เพื่อนวางในแอปได้ทั้งสองแบบ" />
-      </p>
+      </p>}
       <div className="mt-[12px] flex flex-wrap gap-[8px]">
-        <Button icon={Share} label="แชร์ลิงก์" onClick={share} />
-        <Button kind="secondary" icon={Copy} label="คัดลอก" onClick={copyLink} />
+        <Button icon={Share} className={compact ? "flex-1" : ""} label="แชร์ลิงก์" onClick={share} />
+        <Button kind="secondary" icon={Copy} className={compact ? "flex-1" : ""} label="คัดลอกลิงก์" onClick={copyLink} />
       </div>
     </section>
   );

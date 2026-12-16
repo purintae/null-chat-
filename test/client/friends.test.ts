@@ -58,6 +58,10 @@ describe('filterPeople (friends tab search)', () => {
     expect(filterPeople(all, '@ploy-a8').map((p) => p.userId)).toEqual(['u2']);
     expect(filterPeople(all, ' MINT-K3 ').map((p) => p.userId)).toEqual(['u1']);
   });
+  it('finds existing friends from a pasted invite before offering a request', () => {
+    expect(filterPeople(all, 'https://example.test/add/MINT-k3x9pq?from=test')).toEqual([mint]);
+    expect(filterPeople(all, 'https://example.test/add/')).toEqual([]);
+  });
   it('a lone "@" matches no username (and no name without one)', () => expect(filterPeople(all, '@')).toEqual([]));
   it('nothing found is an empty list', () => expect(filterPeople(all, 'zz')).toEqual([]));
 });

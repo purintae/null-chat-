@@ -9,7 +9,7 @@ export type Route =
   /** The friend picker behind the chats tab's + ("แชทใหม่"). */
   | { name: 'newChat' }
   | { name: 'friend'; userId: string }
-  | { name: 'addFriend' }
+  | { name: 'addFriend'; prefill?: string; focus?: boolean; pending?: boolean }
   | { name: 'more'; page: MorePage }
   | { name: 'install' }
   | { name: 'addLink'; username: string }

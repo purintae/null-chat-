@@ -33,7 +33,7 @@ const FORMAT_ERROR = (
 export function AddFriend() {
   const nav = useNav();
   const { lists, reload } = useFriendLists();
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(nav.route.name === 'addFriend' ? nav.route.prefill ?? '' : '');
   const [error, setError] = useState<ReactNode>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const busy = useRef(false);
@@ -82,7 +82,7 @@ export function AddFriend() {
 
       <section aria-labelledby="add-by-username" className="px-[16px] pt-[16px] pb-[8px]">
         <h2 id="add-by-username" className={SECTION_TITLE}>
-          เพิ่มด้วย username
+          username หรือลิงก์ของเพื่อน
         </h2>
         <form onSubmit={onSubmit} noValidate className="mt-[8px]">
           <TextField
@@ -107,6 +107,7 @@ export function AddFriend() {
               <Button
                 type="submit"
                 label="ส่งคำขอ"
+                disabled={!input.trim()}
                 // A press also submits the form; handled here so the button holds its pending look.
                 onClick={(event) => {
                   event.preventDefault();

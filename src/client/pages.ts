@@ -11,6 +11,7 @@ import { preloadWayIn } from './wayIn';
 export const Room = lazyPage(() => import('./screens/Room').then((m) => m.Room));
 export const FriendPage = lazyPage(() => import('./screens/FriendPage').then((m) => m.FriendPage));
 export const AddFriend = lazyPage(() => import('./screens/AddFriend').then((m) => m.AddFriend));
+export const FriendSheets = lazyPage(() => import('./components/FriendSheets').then((m) => m.FriendSheets));
 export const FriendPicker = lazyPage(() => import('./components/FriendPicker').then((m) => m.FriendPicker));
 /** The activity tab's root. */
 export const Activity = lazyPage(() => import('./screens/Activity').then((m) => m.Activity));
@@ -21,7 +22,7 @@ export const Blocked = lazyPage(() => import('./screens/more/Blocked').then((m) 
 export const Notifications = lazyPage(() => import('./screens/more/Notifications').then((m) => m.Notifications));
 export const Admin = lazyPage(() => import('./screens/more/Admin').then((m) => m.Admin));
 
-const ALL = [Room, FriendPage, AddFriend, FriendPicker, Activity, Profile, Password, Devices, Blocked, Notifications, Admin];
+const ALL = [Room, FriendPage, AddFriend, FriendSheets, FriendPicker, Activity, Profile, Password, Devices, Blocked, Notifications, Admin];
 
 /** Fetches every page (and the install guide, in the way-in chunk). */
 export function preloadPages(): void {

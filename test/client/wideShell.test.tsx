@@ -12,6 +12,7 @@ import type { Route } from '@/client/nav/routes';
  * phone shell is back, and crossing the edge keeps the open room and its draft.
  */
 const fake = vi.hoisted(() => ({
+  requestFriend: vi.fn(async (_username: string) => ({})),
   setActiveRoom: [] as (string | null)[],
   /** The activity list's load waits on this (a test holds it back); `seen` counts the seen marks sent. */
   activityGate: Promise.resolve(),
@@ -60,6 +61,7 @@ vi.mock('@/client/api', async (importOriginal) => ({
       return [summary('r1', mint, 3), summary('r2', nok, 2)];
     },
     history: async () => [],
+    requestFriend: fake.requestFriend,
     friends: async () => ({
       friends: [mint, nok].map((p) => ({ userId: p.userId, username: p.username, profileName: p.profileName, avatarId: null, online: false, roomId: p.roomId })),
       incoming: [],
@@ -161,6 +163,7 @@ beforeEach(() => {
   fake.activityGate = Promise.resolve();
   fake.roomsGate = Promise.resolve();
   fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
+  fake.requestFriend.mockReset();
   fake.seen = 0;
   fake.sessions = [];
   history.replaceState(null, '', '/');
@@ -480,4 +483,42 @@ it('at 1024 px the desktop rules start with the signed-in shell and end with it 
   await act(async () => nav.push({ name: 'signin' }));
   await act(async () => nav.push({ name: 'signinWait' }));
   expect([nav.route.name, nav.depth]).toEqual(['signinWait', 2]);
+});
+
+it('mobile friend search prefills without sending and keeps the username on a failed request', async () => {
+  await mount(393, { name: 'tab', tab: 'friends' });
+  await (await import('@/client/pages')).FriendSheets.preload();
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '@ton-p2v8wd');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(row('เพิ่มเพื่อนคนนี้'));
+  const field = document.querySelector<HTMLInputElement>('#add-friend-username')!;
+  expect(field.value).toBe('ton-p2v8wd');
+  expect(fake.requestFriend).not.toHaveBeenCalled();
+  fake.requestFriend.mockRejectedValueOnce(new TypeError('offline'));
+  const submit = () => act(async () => {
+    field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  await submit();
+  expect(field.form!.textContent).toContain('ลองใหม่');
+  expect(field.value).toBe('ton-p2v8wd');
+  await submit();
+  expect(fake.requestFriend.mock.calls).toEqual([['ton-p2v8wd'], ['ton-p2v8wd']]);
+  expect(search.value).toBe('');
+});
+
+it('Back dismisses the mobile sheet and the next opening starts with a fresh form', async () => {
+  await mount(393, { name: 'tab', tab: 'friends' });
+  await (await import('@/client/pages')).FriendSheets.preload();
+  await act(async () => nav.push({ name: 'addFriend', prefill: 'ton-p2v8wd' }));
+  const field = () => document.querySelector<HTMLInputElement>('#add-friend-username');
+  expect(field()?.value).toBe('ton-p2v8wd');
+  await act(async () => nav.back());
+  await vi.waitFor(() => expect(field()).toBeNull());
+  await click(row('เพิ่มเพื่อน'));
+  expect(field()?.value).toBe('');
+  expect(fake.requestFriend).not.toHaveBeenCalled();
 });
