@@ -94,12 +94,11 @@ export async function loadMe(db: AccountDb): Promise<Me | null> {
 
 /**
  * Keeps the latest good rooms list (shown when `/api/rooms` fails, so an offline start can open a room).
- * The snapshots, drafts and thumbs of rooms that are not in it any more are dropped.
+ * Prune only confirmed membership losses. A member can lack both a fresh and a cached summary.
  */
-export async function saveRoomList(db: AccountDb, list: RoomSummary[]): Promise<void> {
-  const keep = new Set(list.map((r) => r.id));
+export async function saveRoomList(db: AccountDb, list: RoomSummary[], keep: ReadonlySet<string> = new Set(list.map(r => r.id))): Promise<void> {
   await db.run('roomList.save', async (d) => {
-    const tx = d.transaction(['meta', 'rooms', 'messages', 'drafts', 'thumbs'], 'readwrite');
+    const tx = d.transaction(['meta', 'rooms', 'messages', 'drafts', 'thumbs', 'outbox'], 'readwrite');
     const req = txRequests(tx.done);
     req.add(tx.objectStore('meta').put(list, 'roomList'));
     for (const roomId of await req.add(tx.objectStore('rooms').getAllKeys())) {
@@ -108,10 +107,13 @@ export async function saveRoomList(db: AccountDb, list: RoomSummary[]): Promise<
       req.add(tx.objectStore('messages').delete(roomRange(roomId)));
     }
     for (const roomId of await req.add(tx.objectStore('drafts').getAllKeys())) if (!keep.has(roomId)) req.add(tx.objectStore('drafts').delete(roomId));
-    let cursor = await req.add(tx.objectStore('thumbs').index('roomId').openKeyCursor());
-    while (cursor) {
-      if (!keep.has(cursor.key)) req.add(tx.objectStore('thumbs').delete(cursor.primaryKey));
-      cursor = await req.add(cursor.continue());
+    for (const name of ['thumbs', 'outbox'] as const) {
+      const store = tx.objectStore(name);
+      let cursor = await req.add(store.index('roomId').openKeyCursor());
+      while (cursor) {
+        if (!keep.has(cursor.key)) req.add(store.delete(cursor.primaryKey));
+        cursor = await req.add(cursor.continue());
+      }
     }
     await req.settled();
   });

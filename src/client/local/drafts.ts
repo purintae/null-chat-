@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useLocal } from './context';
-import type { AccountDb } from './db';
+import { txRequests, type AccountDb, type PendingText } from './db';
 import { onPageHide, SAVE_DEBOUNCE_MS } from './persist';
 
 const hasText = (text: string) => text.trim() !== '';
@@ -51,9 +51,27 @@ export class DraftStore {
     this.timer = setTimeout(() => this.flush(), SAVE_DEBOUNCE_MS);
   }
 
+  /** One transaction replaces the draft with a recoverable send. Start it before the
+   * composer can accept the next draft. A late ack never touches the draft store. */
+  stage(item: PendingText): Promise<boolean | undefined> | undefined {
+    if (this.closed || !this.db) return;
+    this.pending.delete(item.roomId);
+    const next = { ...this.texts };
+    delete next[item.roomId];
+    this.publish(next);
+    return this.db.run('outbox.stage', async d => {
+      const tx = d.transaction(['drafts', 'outbox'], 'readwrite');
+      const req = txRequests(tx.done);
+      req.add(tx.objectStore('outbox').put(item));
+      req.add(tx.objectStore('drafts').delete(item.roomId));
+      await req.settled();
+      return true;
+    });
+  }
+
   /** Sent: the draft goes at once. */
   clear(roomId: string): void {
-    if (this.closed) return;
+    if (this.closed || (!this.pending.has(roomId) && !(roomId in this.texts))) return;
     this.pending.delete(roomId);
     this.commit(roomId, '');
   }

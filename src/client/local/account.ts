@@ -1,7 +1,7 @@
 import type { Me } from '@/shared/types';
 import { ApiError } from '../api';
 import type { LocalAccount } from './context';
-import { currentAccount, failure, openAccountDb, setCurrentAccount, warnFailed, wipeAccount, wipeAllAccounts, wipeOtherAccounts, type AccountDb } from './db';
+import { currentAccount, failure, openAccountDb, setCurrentAccount, warnFailed, wipeAccount, wipeAllAccounts, wipeOtherAccounts, type AccountDb, type PendingText } from './db';
 import { DraftStore, loadDrafts } from './drafts';
 import { loadMe, loadRoomList, loadRoomSnapshots, saveMe } from './persist';
 
@@ -42,14 +42,17 @@ export async function openLocalAccount(userId: string): Promise<LocalAccount> {
   } catch {
     return accountWithoutCache(userId);
   }
-  const read = await inTime('hydrate', Promise.all([loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db)]));
+  const read = await inTime('hydrate', Promise.all([
+    loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db),
+    db.run('outbox.load', d => d.getAll('outbox')),
+  ]));
   if (read === LATE) {
     // Nothing more goes through this handle (a late read, a write): the next start tries the cache again.
     db.close();
     return accountWithoutCache(userId);
   }
-  const [states, rooms, drafts] = read;
-  return account(userId, db, new DraftStore(db, drafts), { states, rooms });
+  const [states, rooms, drafts, pending] = read;
+  return account(userId, db, new DraftStore(db, drafts), { states, rooms }, pending);
 }
 
 /** The account with nothing on the device (`db` null): drafts live in memory for the session. */
@@ -57,11 +60,12 @@ export function accountWithoutCache(userId: string): LocalAccount {
   return account(userId, null, new DraftStore(null), { states: {}, rooms: null });
 }
 
-function account(userId: string, db: AccountDb | null, drafts: DraftStore, hydrated: LocalAccount['hydrated']): LocalAccount {
+function account(userId: string, db: AccountDb | null, drafts: DraftStore, hydrated: LocalAccount['hydrated'], pendingTexts: PendingText[] = []): LocalAccount {
   return {
     userId,
     db,
     drafts,
+    pendingTexts,
     hydrated,
     close() {
       drafts.close();

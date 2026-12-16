@@ -1,4 +1,4 @@
-import { env } from 'cloudflare:test';
+import { env, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import type { Message, RoomSummary } from '../../src/shared/protocol';
 import { del, get, openSocket, post, signup } from './helpers';
@@ -55,6 +55,32 @@ describe('GET /api/rooms', () => {
     expect((await get(`/api/rooms/${uuid()}/messages`, a.cookie)).status).toBe(404);
   });
 
+  it('preserves the unavailable membership and the healthy summary, and protects legacy clients from pruning', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const c = await signup('Carol');
+    const healthy = await befriend(a, b);
+    const missing = await befriend(a, c);
+    const unavailable = room(missing);
+    // Simulate one failing summary in this isolated test object only.
+    await runInDurableObject(unavailable, (_, state) => {
+      state.storage.sql.exec('ALTER TABLE messages RENAME TO unavailable_messages');
+    });
+    try {
+      const response = await get('/api/rooms?membership=1', a.cookie);
+      const result = await response.json() as { rooms: RoomSummary[]; memberRoomIds: string[] };
+      expect(result.memberRoomIds.sort()).toEqual([healthy, missing].sort());
+      expect(result.rooms.map(r => r.id)).toEqual([healthy]);
+      expect((await get('/api/rooms', a.cookie)).status).toBe(503);
+    } finally {
+      await runInDurableObject(unavailable, (_, state) => {
+        state.storage.sql.exec('ALTER TABLE unavailable_messages RENAME TO messages');
+      });
+    }
+    const restored = await (await get('/api/rooms', a.cookie)).json() as RoomSummary[];
+    expect(restored.map(r => r.id).sort()).toEqual([healthy, missing].sort());
+  });
+
   it('history query numbers are validated and honored', async () => {
     const a = await signup('Alice');
     const b = await signup('Bob');
@@ -103,4 +129,23 @@ describe('GET /api/rooms', () => {
     expect(await peerOnline()).toBe(false);
     sock.ws.close();
   });
+});
+
+it('reports room membership separately and checks only my own submitted ids, including a tombstone', async () => {
+  const a = await signup('Alice');
+  const b = await signup('Bob');
+  const c = await signup('Carol');
+  const r = await befriend(a, b);
+  const id = uuid();
+  await room(r).send(a.user.id, { id, text: 'accepted' });
+  const list = await get('/api/rooms?membership=1', a.cookie);
+  expect(await list.json()).toMatchObject({ memberRoomIds: [r], rooms: [{ id: r }] });
+  const url = '/api/rooms/' + r + '/sent-texts';
+  const ids = [id, uuid()];
+  expect(await (await post(url, { ids }, a.cookie)).json()).toMatchObject([{ id, text: 'accepted' }]);
+  expect(await (await post(url, { ids }, b.cookie)).json()).toEqual([]);
+  expect((await post(url, { ids }, c.cookie)).status).toBe(404);
+  expect((await post(url, { ids: [] }, a.cookie)).status).toBe(400);
+  await room(r).unsend(a.user.id, id);
+  expect(await (await post(url, { ids }, a.cookie)).json()).toMatchObject([{ id, text: null }]);
 });

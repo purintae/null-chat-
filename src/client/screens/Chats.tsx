@@ -1,6 +1,6 @@
 import { Bell, BellOff, MessageCircle, Plus, Share, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useConnectionNotice } from '../components/ConnectionNotice';
+import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
 import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
 import { chatRowLabel, DRAFT_LABEL, draftPreview, previewText, roomPreview, sortRooms } from '../lib/roomPreview';
@@ -28,7 +28,7 @@ import { BarButton, LargeTitleBar } from '../ui/TopBar';
 export function Chats() {
   const nav = useNav();
   const { me } = useSession();
-  const { rooms, roomsError, isOnline } = useRoomsList();
+  const { rooms, roomsError, staleRooms = [], isOnline } = useRoomsList();
   const { states } = useRoomsData();
   const { refreshRooms } = useRoomActions();
   const drafts = useDrafts();
@@ -48,7 +48,7 @@ export function Chats() {
 
   let body;
   if (rooms === null) {
-    body = roomsError ? <LoadError title="โหลดรายการแชทไม่สำเร็จ" onRetry={refreshRooms} /> : <Loading />;
+    body = staleRooms.length ? null : roomsError ? <LoadError title="โหลดรายการแชทไม่สำเร็จ" onRetry={refreshRooms} /> : <Loading />;
   } else if (rows.length === 0) {
     body = (
       <div className="pt-[12dvh]">
@@ -102,7 +102,7 @@ export function Chats() {
       tabBar
       // The connection notice sits in the sticky bar, under the title: a list scrolled far down
       // still shows it (spec 12), and the bar's scroll edge covers it.
-      bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice} />}
+      bar={<LargeTitleBar title="แชท" action={<BarButton icon={Plus} label="แชทใหม่" onClick={() => nav.push({ name: 'newChat' })} />} below={notice ?? (staleRooms.length > 0 && <RefreshNotice onRetry={refreshRooms} />)} />}
     >
       <PushPrompt active={showing} />
       {rows.length > 0 && (

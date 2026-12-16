@@ -20,7 +20,7 @@ export interface LocalAttachment {
 }
 
 export type LocalMessage = Message & {
-  status: 'sending' | 'sent' | 'failed';
+  status: 'sending' | 'sent' | 'failed' | 'checking';
   /** Only on my own pending message with files; gone once the server's copy replaces it. */
   localAttachments?: LocalAttachment[];
 };
@@ -73,7 +73,8 @@ function place(messages: Map<string, LocalMessage>, order: string[], id: string)
 
 export function addPending(
   state: RoomState,
-  msg: { id: string; roomId: string; senderId: string; text: string; replyToId?: string; attachments?: LocalAttachment[] },
+  msg: { id: string; roomId: string; senderId: string; text: string; replyToId?: string; attachments?: LocalAttachment[]; createdAt?: number },
+  status: 'sending' | 'checking' = 'sending',
 ): RoomState {
   if (state.messages.has(msg.id)) return state;
   const local: LocalMessage = {
@@ -91,10 +92,10 @@ export function addPending(
     threadId: null,
     flags: 0,
     linkPreview: null,
-    createdAt: Date.now(),
+    createdAt: msg.createdAt ?? Date.now(),
     editedAt: null,
     deletedAt: null,
-    status: 'sending',
+    status,
     ...(msg.attachments && msg.attachments.length > 0 ? { localAttachments: msg.attachments } : {}),
   };
   const messages = new Map(state.messages).set(msg.id, local);
@@ -125,6 +126,11 @@ function setStatus(state: RoomState, id: string, from: LocalMessage['status'], t
   const m = state.messages.get(id);
   if (!m || m.status !== from) return state;
   return { ...state, messages: new Map(state.messages).set(id, { ...m, status: to }) };
+}
+
+/** Only an explicit, successful check may offer manual retry for a recovered text. */
+export function markMissing(state: RoomState, id: string): RoomState {
+  return setStatus(state, id, 'checking', 'failed');
 }
 
 /** nack or send timeout. Never downgrades a message the server already confirmed. */

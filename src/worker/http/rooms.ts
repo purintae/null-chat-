@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { RECOVERY_BATCH } from '../../shared/limits';
 import type { RoomSummary } from '../../shared/protocol';
 import { requireSession } from '../auth/session';
 import type { AppEnv, Env } from '../env';
@@ -90,7 +91,27 @@ roomRoutes.get('/rooms', async (c) => {
     };
   });
   rooms.sort((x, y) => (y.lastMessage?.createdAt ?? -1) - (x.lastMessage?.createdAt ?? -1));
+  // Membership comes from D1 even if an individual ChatRoom was unreachable.
+  if (c.req.query('membership') === '1') return c.json({ rooms, memberRoomIds: results.map(r => r.id) });
+  // Earlier clients prune everything absent from a successful response.
+  if (rooms.length !== results.length) return c.json({ error: 'incomplete_rooms' }, 503);
   return c.json(rooms);
+});
+
+// Reconcile messages after a reload without replaying a send or guessing from a history page.
+roomRoutes.post('/rooms/:id/sent-texts', async (c) => {
+  const body = await c.req.json<{ ids?: unknown }>().catch(() => null);
+  const ids = body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > RECOVERY_BATCH ||
+      !ids.every(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) {
+    return c.json({ error: 'invalid_body' }, 400);
+  }
+  const me = c.get('user').id;
+  const roomId = c.req.param('id');
+  const member = await c.env.DB.prepare('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?')
+    .bind(roomId, me).first();
+  if (!member) return c.json({ error: 'not_found' }, 404);
+  return c.json(await roomStub(c.env, roomId).sentTexts(me, ids));
 });
 
 roomRoutes.patch('/rooms/:id/notify', async (c) => {

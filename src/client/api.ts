@@ -124,7 +124,15 @@ export const api = {
   unblockUser: (userId: string) => del<unknown>(`/friends/${enc(userId)}/block`),
   removeFriend: (userId: string) => del<unknown>(`/friends/${enc(userId)}`),
 
-  rooms: () => get<RoomSummary[]>('/rooms'),
+  async rooms(): Promise<(RoomSummary | { id: string; unavailable: true })[]> {
+    const { rooms, memberRoomIds } = await get<{ rooms: RoomSummary[]; memberRoomIds: string[] }>('/rooms?membership=1');
+    // A legacy response without membership must never authorize local deletion.
+    if (!Array.isArray(rooms) || !Array.isArray(memberRoomIds)) throw new Error('missing_membership');
+    const members = new Set(memberRoomIds);
+    const live = rooms.filter(r => members.delete(r.id));
+    return [...live, ...Array.from(members, id => ({ id, unavailable: true as const }))];
+  },
+  sentTexts: (roomId: string, ids: string[]) => post<Message[]>(`/rooms/${enc(roomId)}/sent-texts`, { ids }),
   /** My notifications for one room (spec 6.4). 204 No Content: resolves with nothing. */
   setRoomNotify: (roomId: string, notify: RoomSummary['notify']) => patch<null>(`/rooms/${enc(roomId)}/notify`, { notify }),
   history: (roomId: string, q: HistoryQuery = {}) => {

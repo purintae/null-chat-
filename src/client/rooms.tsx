@@ -13,6 +13,7 @@ import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
 import { badgeCount, totalUnread as sumUnread, withNotify } from './lib/roomPreview';
 import { useLocal } from './local/context';
+import { useTextRecovery, withPendingTexts } from './local/textRecovery';
 import { createSnapshotSaver, saveRoomList, type SnapshotSaver } from './local/persist';
 import { closeRoomNotifications, setBadge } from './push/push';
 import { useSession } from './session';
@@ -37,6 +38,7 @@ const PAGE = 50;
 const TYPING_SHOW_MS = 5000;
 const TYPING_SEND_MS = 3000;
 const READ_BATCH_MS = 1000;
+const ROOM_RETRY_MS = 1000;
 /**
  * How long a room read from the cache waits for the socket's catch-up (its first hello reply) before it
  * starts from what it has: after the start while the socket connects, and again once it is open.
@@ -96,6 +98,8 @@ export interface RoomActions {
 export interface RoomsList {
   rooms: RoomSummary[] | null;
   roomsError: boolean;
+  /** Rooms still missing a summary after the quiet retry. */
+  staleRooms: readonly string[];
   isOnline(peer: Peer): boolean;
 }
 
@@ -194,8 +198,11 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   const [rooms, setRooms] = useState<RoomSummary[] | null>(hydrated.rooms);
   const [roomsError, setRoomsError] = useState(false);
+  const [staleRooms, setStaleRooms] = useState<string[]>([]);
+  const [missing, setMissing] = useState<string[]>([]);
   const [friendsVersion, setFriendsVersion] = useState(0);
-  const [states, setStates] = useState<Record<string, RoomState>>(hydrated.states);
+  const [pendingTexts] = useState(() => local?.pendingTexts ?? []);
+  const [states, setStates] = useState(() => withPendingTexts(hydrated.states, pendingTexts, me.id));
   const [meta, setMetaState] = useState<Record<string, RoomMeta>>(() => hydratedMeta(hydrated.states));
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [typingMap, setTypingMap] = useState<Record<string, Record<string, true>>>({});
@@ -205,7 +212,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const roomsRef = useRef<RoomSummary[] | null>(hydrated.rooms);
   /** The last list fetch failed (the list shown, if any, is the cached one). */
   const roomsFailed = useRef(false);
-  const statesRef = useRef<Record<string, RoomState>>(hydrated.states);
+  const statesRef = useRef<Record<string, RoomState>>(states);
   const [hydratedIds] = useState(() => new Set(Object.keys(hydrated.states)));
   const loadedRef = useRef(hydratedIds);
   /** The cached rooms still waiting for their catch-up (RoomMeta `catchingUp`). */
@@ -281,17 +288,44 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       do {
         refreshAgain.current = false;
         try {
-          let list = await api.rooms();
+          const entries = await api.rooms();
+          const members = new Set(entries.map(r => r.id));
+          const previous = new Map(roomsRef.current?.map(r => [r.id, r]));
+          const unavailable: string[] = [];
+          let list: RoomSummary[] = [];
+          for (const entry of entries) {
+            if ('unavailable' in entry) {
+              unavailable.push(entry.id);
+              const cached = previous.get(entry.id);
+              if (cached) list.push(cached);
+            } else list.push(entry);
+          }
+          unavailable.sort();
+          setMissing(old => old.length === unavailable.length && old.every((id, i) => id === unavailable[i]) ? old : unavailable);
+          // A confirmed loss of membership also invalidates an already open room and in-flight loads.
+          const removed = Object.keys(statesRef.current).filter(id => !members.has(id));
+          if (removed.length) {
+            const next = { ...statesRef.current };
+            for (const id of removed) {
+              delete next[id];
+              loadedRef.current.delete(id);
+              catchingUp.delete(id);
+              loadToken.current[id] = (loadToken.current[id] ?? 0) + 1;
+              setMeta(id, { status: 'error', catchingUp: false });
+            }
+            statesRef.current = next;
+            setStates(next);
+          }
           for (const [roomId, track] of notifyTracks.current) list = withNotify(list, roomId, notifyShown(track));
-          roomsRef.current = list;
+          roomsRef.current = !list.length && unavailable.length ? null : list;
           roomsFailed.current = false;
-          setRooms(list);
+          setRooms(roomsRef.current);
           setRoomsError(false);
           setOnline({});
           // Kept for an offline start; the rooms that left the list take their cache with them.
           const cache = localRef.current;
-          if (cache?.db) void saveRoomList(cache.db, list);
-          cache?.drafts.retain(new Set(list.map((r) => r.id)));
+          if (cache?.db) void saveRoomList(cache.db, list, members);
+          cache?.drafts.retain(members);
         } catch {
           // A list already shown (the cached one when offline) stays.
           roomsFailed.current = true;
@@ -304,7 +338,27 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     });
     refreshing.current = run;
     return run;
-  }, []);
+  }, [catchingUp, setMeta]);
+
+  // One silent retry per interruption. A changed membership list starts a new retry window.
+  const staleList = roomsError && rooms !== null;
+  useEffect(() => {
+    if (!missing.length && !staleList) {
+      setStaleRooms(old => old.length ? [] : old);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      await refreshRooms();
+      if (!active) return;
+      const ids = roomsFailed.current ? (roomsRef.current ?? []).map(r => r.id) : missing;
+      setStaleRooms(ids);
+    }, ROOM_RETRY_MS);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [missing, staleList, refreshRooms]);
 
   const setNotify = useCallback(async function change(roomId: string, notify: RoomSummary['notify']): Promise<void> {
     const show = (track: NotifyTrack) => {
@@ -413,7 +467,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         setMeta(roomId, { hasMore: false });
         return false;
       }
+      const token = loadToken.current[roomId];
       const page = await api.history(roomId, { before: oldest, limit: PAGE });
+      if (loadToken.current[roomId] !== token) return false;
       update(roomId, (s) => mergeMessages(s, page));
       const more = page.length >= PAGE;
       setMeta(roomId, { hasMore: more });
@@ -443,16 +499,33 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   // ---- sending --------------------------------------------------------------
 
+  const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
+  const confirmText = useCallback((id: string) => {
+    if (unconfirmed.delete(id)) void db?.run('outbox.confirm', d => d.delete('outbox', id));
+  }, [db, unconfirmed]);
+  useTextRecovery(pendingTexts, rooms, status === 'open', update, confirmText);
+
   const send = useCallback(
     (roomId: string, text: string, replyToId?: string): boolean => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return false;
       const id = uuidv7(); // time-ordered ids (spec 6.1)
-      update(roomId, (s) => addPending(s, { id, roomId, senderId: meId, text: t, ...(replyToId ? { replyToId } : {}) }));
-      socket.sendChat({ t: 'send', roomId, id, text: t, ...(replyToId ? { replyToId } : {}) });
+      const message = { id, roomId, text: t, ...(replyToId ? { replyToId } : {}) };
+      const item = { ...message, createdAt: Date.now() };
+      const staged = localRef.current?.drafts.stage(item);
+      update(roomId, s => addPending(s, { ...item, senderId: meId }));
+      const submit = () => socket.sendChat({ t: 'send', ...message });
+      if (staged) {
+        unconfirmed.add(id);
+        void staged.then(saved => {
+          if (db?.closed || !statesRef.current[roomId]?.messages.has(id)) return;
+          if (!saved) toast('เก็บข้อความค้างส่งในเครื่องไม่ได้', { id: 'outbox-unavailable' });
+          submit();
+        });
+      } else submit();
       return true;
     },
-    [meId, socket, update],
+    [db, meId, socket, unconfirmed, update],
   );
 
   // ---- messages with files: the outbox keeps the uploads, the store shows the pending message ----
@@ -501,7 +574,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(
     (roomId: string, id: string) => {
       const m = statesRef.current[roomId]?.messages.get(id);
-      if (!m || m.status !== 'failed' || m.text === null) return;
+      if (!m || m.status !== 'failed' || m.text === null || !roomsRef.current?.some(r => r.id === roomId && r.canSend)) return;
       const queued = outbox.get(id);
       if (queued) {
         // A message with files: the outbox decides (storage_full is not offered again).
@@ -615,7 +688,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         if (e.kind === 'member.read' && e.userId === meId) void closeRoomNotifications(roomId);
         else if (e.kind === 'message.deleted') void closeRoomNotifications(roomId, e.id);
         if (e.kind !== 'message.created') continue;
-        if (e.message.senderId !== meId) {
+        if (e.message.senderId === meId) confirmText(e.message.id);
+        else {
           incoming = Math.max(incoming, e.message.seq);
           clearTyping(roomId, e.message.senderId);
         }
@@ -631,7 +705,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       const next = update(roomId, (s) => applyEvents(s, events));
       if (next.stale && loadedRef.current.has(roomId)) socket.resync({ [roomId]: next.cursor });
     },
-    [clearTyping, meId, refreshRooms, sendDelivered, socket, update],
+    [clearTyping, confirmText, meId, refreshRooms, sendDelivered, socket, update],
   );
 
   useEffect(() => {
@@ -667,6 +741,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         case 'ack':
           settleChange(m.id, true);
           outbox.ack(m.id);
+          confirmText(m.id);
           // My message is stored: show it as sent now, not only when its created event arrives.
           for (const [roomId, s] of Object.entries(statesRef.current)) {
             const local = s.messages.get(m.id);
@@ -682,7 +757,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       }
     };
     return subscribe(handler);
-  }, [caughtUp, handleEvents, load, meId, outbox, refreshRooms, settleChange, showTyping, subscribe, update]);
+  }, [caughtUp, confirmText, handleEvents, load, meId, outbox, refreshRooms, settleChange, showTyping, subscribe, update]);
 
   useEffect(
     () =>
@@ -774,7 +849,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     () => ({ refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify }),
     [refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify],
   );
-  const list = useMemo<RoomsList>(() => ({ rooms, roomsError, isOnline }), [rooms, roomsError, isOnline]);
+  const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(
     () => ({ states, meta, outboxStatus, typingUsers, changeFailures }),
     [states, meta, outboxStatus, typingUsers, changeFailures],

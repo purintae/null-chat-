@@ -1,8 +1,9 @@
 import type { LocalMessage, RoomState } from '../store';
 
-export type MsgStatus = 'sending' | 'failed' | 'sent' | 'delivered' | 'read';
+export type MsgStatus = 'checking' | 'sending' | 'failed' | 'sent' | 'delivered' | 'read';
 
 export const statusText: Record<MsgStatus, string> = {
+  checking: 'รอตรวจสอบสถานะการส่ง',
   sending: 'กำลังส่ง',
   failed: 'ส่งไม่สำเร็จ',
   sent: 'ส่งแล้ว',
@@ -31,6 +32,7 @@ export function peerCursors(members: RoomState['members'], meId: string): PeerCu
  */
 export function messageStatus(m: Pick<LocalMessage, 'status' | 'seq' | 'deletedAt'>, peer: PeerCursors): MsgStatus | null {
   if (m.deletedAt !== null) return null;
+  if (m.status === 'checking') return 'checking';
   if (m.status === 'sending') return 'sending';
   if (m.status === 'failed') return 'failed';
   if (m.seq <= peer.lastReadSeq) return 'read';
