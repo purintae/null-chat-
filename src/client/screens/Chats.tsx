@@ -6,6 +6,7 @@ import { peerDisplayName } from '../copy';
 import { countLabel, listTime } from '../lib/format';
 import { chatRowLabel, DRAFT_LABEL, draftPreview, previewText, roomPreview, sortRooms } from '../lib/roomPreview';
 import { dismissPushPrompt, pushPromptDismissed, shouldOfferPush } from '../lib/onboarding';
+import { personMatcher } from '../lib/peopleSearch';
 import { shareMyLink } from '../lib/share';
 import { safeStorage } from '../lib/storage';
 import { useDrafts } from '../local/drafts';
@@ -25,7 +26,7 @@ import { SearchField } from '../ui/SearchField';
 import { toast } from '../ui/toast';
 import { BarButton, LargeTitleBar } from '../ui/TopBar';
 
-/** The chats tab's root (spec 7.1, Figma 01, D13, D16): newest room first, filtered by name. */
+/** The chats tab's root (spec 7.1, Figma 01, D13, D16): newest room first, filtered by name or username. */
 export function Chats() {
   const nav = useNav();
   const { me } = useSession();
@@ -42,8 +43,8 @@ export function Chats() {
       sortRooms((rooms ?? []).map((room) => ({ room, name: room.peer ? peerDisplayName(room.peer) : 'แชท', ...roomPreview(room, states[room.id], me.id) }))),
     [rooms, states, me.id],
   );
-  const needle = query.trim().toLocaleLowerCase();
-  const shown = needle ? rows.filter((r) => r.name.toLocaleLowerCase().includes(needle)) : rows;
+  const matches = personMatcher(query);
+  const shown = matches ? rows.filter(({ name, room }) => matches(name, room.peer?.username ?? '')) : rows;
   const now = Date.now();
   const { notice } = useConnectionNotice('ออฟไลน์อยู่');
 

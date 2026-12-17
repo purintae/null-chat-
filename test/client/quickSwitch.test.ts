@@ -37,3 +37,10 @@ it('the query is trimmed and NFC-normalized: a decomposed form matches the compo
   const composed = [{ roomId: 'x', name: 'Café', username: 'cafe-aaaaaa', hasMessages: true }];
   expect(ids(matchRooms(composed, '  café '))).toEqual(['x']);
 });
+
+it('matches handles and invite links without treating an empty handle as a wildcard', () => {
+  expect(ids(matchRooms(entries, '  @MINT  '))).toEqual(['r1']);
+  expect(ids(matchRooms(entries, 'https://example.test/add/MINT-k3x9pq#invite'))).toEqual(['r1']);
+  expect(matchRooms(entries, '@')).toEqual([]);
+  expect(matchRooms(entries, '/add/')).toEqual([]);
+});

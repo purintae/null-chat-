@@ -204,6 +204,27 @@ it('at 1024 px: the rail with the four tabs, the chats list and the empty main a
   expect(host.querySelector('[role="tablist"]')).toBeNull();
 });
 
+it('Chats filters by @username and invite link without searching message previews', async () => {
+  await mount(393);
+  await vi.waitFor(() => expect(row('Mint')).toBeDefined());
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const query = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await query('  @MINT-AAA ');
+  expect(row('Mint')).toBeDefined();
+  expect(row('Nok')).toBeUndefined();
+  await query('https://example.test/add/nok-aaaaaa?from=test');
+  expect(row('Nok')).toBeDefined();
+  expect(row('Mint')).toBeUndefined();
+  await query('ข้อความ 5');
+  expect(text('ไม่พบแชทที่ตรงกับคำค้นหา')).toBe(true);
+  await query('');
+  expect(row('Mint')).toBeDefined();
+  expect(row('Nok')).toBeDefined();
+});
+
 it('desktop waits for the list before suggesting how to start the first chat', async () => {
   let release!: () => void;
   fake.roomsGate = new Promise<void>((resolve) => (release = resolve));
