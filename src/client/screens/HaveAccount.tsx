@@ -21,6 +21,7 @@ import { Phrases } from '../ui/Phrases';
 import { TextField } from '../ui/TextField';
 import { failedToast, toast } from '../ui/toast';
 import { NavBar } from '../ui/TopBar';
+import { ADMIN_CODE_FIELD, AdminCode } from './AdminCode';
 
 /** The field's only username error: its shape (never whether it exists). The example stays on one line. */
 const FORMAT_ERROR = (
@@ -29,14 +30,19 @@ const FORMAT_ERROR = (
   </>
 );
 const WRONG_PASSWORD = 'username หรือรหัสผ่านไม่ถูกต้อง';
+const USERNAME_FIELD = 'signin-username';
 const PASSWORD_FIELD = 'signin-password';
 
 /**
  * "มีบัญชีอยู่แล้ว" (spec 6.2 step 1, Figma D5): the username (any case, @username or a pasted link),
  * then the two ways in, which swap back and forth (`signinButtons`): ask the device in use (it pops
- * up a question there; the waiting screen follows) or the password. Every username gets the same
- * answers, so nobody can probe which exist. The install guide is a tap away in iPhone Safari.
- * The username is kept for the tab (`readSignin`), so it is still filled in coming back from waiting.
+ * up a question there; the waiting screen follows) or the password. Under them, whichever is open,
+ * the waiting screen's "ไม่เหลือเครื่องไหนแล้ว? ใช้โค้ดจาก admin" (F13), so someone with no device and
+ * no password left gets in with an admin code without asking a device first; a username that is not
+ * a full one gets the field's error and the focus, and while it is open Enter in the username field
+ * goes on to the code (sends it, or moves to its field), never asking a device. Every username gets the same answers, so nobody
+ * can probe which exist. The install guide is a tap away in iPhone Safari. The username is kept for
+ * the tab (`readSignin`), so it is still filled in coming back from waiting.
  */
 export function HaveAccount({
   onBack,
@@ -57,11 +63,19 @@ export function HaveAccount({
   const [usernameError, setUsernameError] = useState<ReactNode>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const busy = useRef(false);
+  const codeOpen = useRef(false);
 
   /** The username to use, or null after showing why not. */
   function username(): string | null {
     const u = signinUsername(input);
     if (u === null) setUsernameError(FORMAT_ERROR);
+    return u;
+  }
+
+  /** The admin code's username: as the ways', and the field takes focus when there is none to send. */
+  function codeUsername(): string | null {
+    const u = username();
+    if (u === null) document.getElementById(USERNAME_FIELD)?.focus();
     return u;
   }
 
@@ -112,6 +126,13 @@ export function HaveAccount({
     void run(signinButtons(way).primary);
   }
 
+  /** Send the code that is typed, or move on to its field. */
+  function goToCode() {
+    const field = document.getElementById(ADMIN_CODE_FIELD) as HTMLInputElement | null;
+    if (field?.value.trim()) field.form?.requestSubmit();
+    else field?.focus();
+  }
+
   const { primary, secondary } = signinButtons(way);
   const empty = input.trim() === '';
   // Opening the password field needs no username yet; the two that send need what they send.
@@ -124,7 +145,7 @@ export function HaveAccount({
     >
       <form onSubmit={onSubmit} noValidate>
         <TextField
-          id="signin-username"
+          id={USERNAME_FIELD}
           label="username"
           value={input}
           onChange={(v) => {
@@ -140,6 +161,14 @@ export function HaveAccount({
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint={way === 'password' ? 'next' : 'go'}
+          onKeyDown={(event) => {
+            // With the admin code open, Enter here is for the code (F13): after its username error the
+            // person fixes the username and goes on, and asking a device would drop the typed code.
+            // Stopped at the key, because Enter otherwise clicks the main way's button.
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || !codeOpen.current) return;
+            event.preventDefault();
+            goToCode();
+          }}
         />
 
         <h2 className="mt-[24px] text-caption font-bold text-sub">เข้าด้วยวิธีไหน</h2>
@@ -174,6 +203,16 @@ export function HaveAccount({
         <Way key={primary} action={primary} kind="primary" disabled={blocked(primary)} run={run} />
         <Way key={secondary} action={secondary} kind="secondary" disabled={blocked(secondary)} run={run} />
       </form>
+      {/* Its own form (forms do not nest), 12 px under the last way as the ways are apart. */}
+      <div className="mt-[12px]">
+        <AdminCode
+          username={codeUsername}
+          onSignedIn={onSignedIn}
+          onToggle={(open) => {
+            codeOpen.current = open;
+          }}
+        />
+      </div>
     </AuthScreen>
   );
 }

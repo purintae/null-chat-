@@ -1,22 +1,19 @@
-import { ChevronDown, Smartphone } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { flushSync } from 'react-dom';
+import { Smartphone } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { deviceLabelFromUa } from '@/shared/device';
 import type { Me } from '@/shared/types';
 import { api, ApiError } from '../api';
-import { apiErrorText } from '../copy';
 import { countdown } from '../lib/format';
 import { countdownAnnouncement, readSignin, SIGNIN_FAILED as FAILED, waitPhase, writeSignin, type PendingLogin, type WaitPhase } from '../lib/signin';
 import { safeStorage } from '../lib/storage';
 import { AuthScreen } from '../ui/AuthScreen';
-import { Button, FOCUS_RING } from '../ui/Button';
+import { Button } from '../ui/Button';
 import { Phrases } from '../ui/Phrases';
-import { TextField } from '../ui/TextField';
 import { failedToast, toast } from '../ui/toast';
 import { serverNow } from '../clock';
+import { AdminCode } from './AdminCode';
 
 const POLL_MS = 2000;
-const CODE_FIELD = 'admin-code';
 
 /** What the screen says in each state: the title, the line under it, and (for a screen reader) the change. */
 const WORDS: Record<WaitPhase, { title: string; body: string }> = {
@@ -152,7 +149,7 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
     <AuthScreen
       footer={
         <>
-          <AdminCode username={username} onSignedIn={onSignedIn} />
+          <AdminCode username={() => username} onSignedIn={onSignedIn} />
           <div className="mt-[12px]">
             <Button
               kind="secondary"
@@ -203,91 +200,5 @@ export function Waiting({ onSignedIn, onCancel }: { onSignedIn(me: Me): void; on
         </p>
       </div>
     </AuthScreen>
-  );
-}
-
-/**
- * The last way in when no device is left (spec v1 7.1): a one-time code from an admin. Folded away
- * under its question (D6); open, it shows the field and "ใช้โค้ด" in one 48 px row.
- */
-function AdminCode({ username, onSignedIn }: { username: string; onSignedIn(me: Me): void }) {
-  const [open, setOpen] = useState(false);
-  const [code, setCode] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const busy = useRef(false);
-  const panelId = useId();
-
-  async function submit() {
-    const trimmed = code.trim();
-    if (!trimmed) {
-      setError('ใส่โค้ดที่ได้จาก admin');
-      return;
-    }
-    if (busy.current) return;
-    busy.current = true;
-    setError(null);
-    try {
-      const { user } = await api.loginCode(username, trimmed);
-      onSignedIn(user);
-    } catch (err) {
-      const bad = err instanceof ApiError && (err.status === 401 || err.status === 400);
-      setError(bad ? 'โค้ดไม่ถูกต้องหรือหมดอายุ' : apiErrorText(err));
-    } finally {
-      busy.current = false;
-    }
-  }
-
-  function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    void submit();
-  }
-
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => {
-          if (open) return setOpen(false);
-          // Opening is for typing the code: the field takes focus within the same tap (so iOS shows the
-          // keyboard), which needs it on screen first.
-          flushSync(() => setOpen(true));
-          document.getElementById(CODE_FIELD)?.focus();
-        }}
-        className={`flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-[6px] rounded-full px-[16px] text-secondary text-ink hover:bg-chip active:bg-chip ${FOCUS_RING}`}
-      >
-        <Phrases text="ไม่เหลือเครื่องไหนแล้ว? ใช้โค้ดจาก admin" />
-        <ChevronDown aria-hidden className={`size-[18px] shrink-0 text-sub transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />
-      </button>
-      <form id={panelId} hidden={!open} onSubmit={onSubmit} noValidate className="pt-[8px]">
-        <TextField
-          id={CODE_FIELD}
-          label="โค้ดจาก admin"
-          value={code}
-          onChange={(v) => {
-            setCode(v);
-            setError(null);
-          }}
-          error={error}
-          autoComplete="one-time-code"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="go"
-          action={
-            <Button
-              type="submit"
-              kind="secondary"
-              label="ใช้โค้ด"
-              onClick={(event) => {
-                event.preventDefault();
-                return submit();
-              }}
-            />
-          }
-        />
-      </form>
-    </div>
   );
 }
