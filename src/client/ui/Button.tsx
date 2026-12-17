@@ -48,11 +48,11 @@ const ICON_ONLY: Record<ButtonSize, string> = { sm: 'w-8 !px-0', md: 'w-10 !px-0
  * The caps for `capped` (F16): the kit's rem size, but no bigger than these px. Height always; on a
  * circle the width too, and no side padding, since the ghost's rem `px-*` would otherwise keep it
  * wider than the cap (68 px at a 34 px root). `!` and placed last because the kit's own `h-*` / `w-*`
- * sit in the same list.
+ * sit in the same list. Also on the bars' own glass buttons (ui/TopBar BarButton).
  */
 const CAP_H: Record<ButtonSize, string> = { sm: 'h-[min(2rem,40px)]!', md: 'h-[min(2.5rem,48px)]!', lg: 'h-[min(3rem,56px)]!' };
 const CAP_W: Record<ButtonSize, string> = { sm: 'w-[min(2rem,40px)]!', md: 'w-[min(2.5rem,48px)]!', lg: 'w-[min(3rem,56px)]!' };
-const cap = (size: ButtonSize, circle: boolean): string => (circle ? `${CAP_H[size]} ${CAP_W[size]} px-0!` : CAP_H[size]);
+export const capClass = (size: ButtonSize, circle: boolean): string => (circle ? `${CAP_H[size]} ${CAP_W[size]} px-0!` : CAP_H[size]);
 
 /**
  * A GlassDropdownMenuTrigger drawn as one of our icon-only tinted buttons. The trigger is a glass
@@ -74,7 +74,7 @@ const TRIGGER_TINT: Record<Exclude<ButtonKind, 'ghost'>, string> = {
   danger: 'bg-danger! text-on-primary!',
 };
 export function menuTriggerProps(kind: Exclude<ButtonKind, 'ghost'>, size: ButtonSize, opts: { capped?: boolean } = {}) {
-  const capped = opts.capped ? ` ${cap(size, true)}` : '';
+  const capped = opts.capped ? ` ${capClass(size, true)}` : '';
   return { 'data-glass-fill': '', className: `${TRIGGER_ICON_ONLY[size]} ${TRIGGER_TINT[kind]} border-0! ${GLASS_FOCUS_RING}${capped}` };
 }
 
@@ -89,7 +89,7 @@ const GHOST_ICON_ONLY: Record<ButtonSize, string> = { sm: 'w-8 px-0', md: 'w-10 
 export function Button({ kind = 'primary', size = 'lg', icon: Icon, iconOnly = false, label, full = false, capped = false, className = '', type = 'button', ...rest }: ButtonProps) {
   const icon = Icon ? <Icon aria-hidden /> : undefined;
   const width = full ? 'w-full' : '';
-  const sizeCap = capped ? ` ${cap(size, iconOnly)}` : '';
+  const sizeCap = capped ? ` ${capClass(size, iconOnly)}` : '';
 
   if (kind === 'ghost') {
     return (
