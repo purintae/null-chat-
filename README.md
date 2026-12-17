@@ -95,8 +95,11 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-17 | `58d213c3` | PR #17: one search rule for Chats, Friends, New Chat and Cmd/Ctrl+K (name, username, @username, invite link) | none |
 | 2026-12-17 | `51d2f8fb` | PR #18: New Chat and Friends show the filtered count against the total | none |
 | 2026-12-17 | `e241bc00` | PR #19: room messages fade out under the composer, and the room background continues under the iOS keyboard toolbar | none |
+| 2026-12-17 | `fedd567c` | PR #21: the room's set-a-password banner has "ตั้งเลย", which opens the set-password sheet over the room (F12) | none |
 
-Rollback target for the current deploy (`e241bc00`) is `51d2f8fb` (`npx wrangler rollback 51d2f8fb --env production`;
+Rollback target for the current deploy (`fedd567c`) is `e241bc00` (`npx wrangler rollback e241bc00 --env production`;
+D1 bookmark before it `00000045-00000000-00005144-59e6ada12f14331a91045e35363dcd9e`, recorded at 2026-12-17T04:08:55Z just before
+the deploy, no migrations). Rollback target for the PR #19 deploy (`e241bc00`) is `51d2f8fb` (`npx wrangler rollback 51d2f8fb --env production`;
 D1 bookmark before it `00000043-00000002-00005144-53935c6b38137b9f481ff07ba316ec12`, looked up afterwards with
 `npx wrangler d1 time-travel info null-chat --env production --timestamp 2026-12-17T03:08:00Z`, no migrations). No
 deploy since `e32b94b4` ran a migration, so any version from there on rolls back without touching D1.
