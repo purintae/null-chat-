@@ -242,7 +242,7 @@ export function NavBar({
               <div className="flex min-w-0 flex-1 items-center">
                 <div
                   data-title-block
-                  className={`relative -mx-[8px] flex min-h-[48px] min-w-0 items-center gap-[12px] rounded-[12px] px-[8px] has-[button:hover]:bg-chip has-[button:active]:bg-chip ${BLOCK_RING}`}
+                  className={`relative -mx-[8px] flex min-h-[48px] min-w-0 items-center gap-[12px] rounded-[12px] px-[8px] [@media(hover:hover)]:has-[button:hover]:bg-chip has-[button:active]:bg-chip ${BLOCK_RING}`}
                 >
                   {leading}
                   {titleColumn}

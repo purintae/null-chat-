@@ -205,7 +205,7 @@ it('1024 px: the picture, the name and the status are one block (F15)', async ()
   const block = button.closest<HTMLElement>('[data-title-block]')!;
   expect(block.querySelector('[data-testid="lead"]')).not.toBeNull();
   expect(block.querySelector('p[aria-live="polite"]')?.textContent).toBe('กำลังพิมพ์…');
-  for (const c of ['relative', 'min-h-[48px]', '-mx-[8px]', 'has-[button:hover]:bg-chip', 'has-[button:active]:bg-chip', 'has-[:focus-visible]:outline-2']) {
+  for (const c of ['relative', 'min-h-[48px]', '-mx-[8px]', '[@media(hover:hover)]:has-[button:hover]:bg-chip', 'has-[button:active]:bg-chip', 'has-[:focus-visible]:outline-2']) {
     expect(block.className).toContain(c);
   }
   expect(button.className).toContain('after:inset-0');
