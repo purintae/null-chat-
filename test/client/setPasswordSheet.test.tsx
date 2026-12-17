@@ -8,12 +8,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * and once set closes itself and the screen says so with no way to change it there.
  */
 let meState: { username: string; hasPassword: boolean };
+const logout = vi.fn(async () => true);
 const refreshMe = vi.fn(async () => undefined);
 const passwordSet = vi.fn(() => {
   meState = { ...meState, hasPassword: true };
 });
 const setPassword = vi.fn(async (_p: string, _others: boolean): Promise<null> => null);
-vi.mock('@/client/session', () => ({ useSession: () => ({ me: meState, refreshMe, passwordSet }) }));
+vi.mock('@/client/session', () => ({ useSession: () => ({ me: meState, refreshMe, passwordSet, logout }) }));
 vi.mock('@/client/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/client/api')>()),
   api: { setPassword: (p: string, o: boolean) => setPassword(p, o) },
@@ -35,6 +36,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   meState = { username: 'jean-k3x9pq', hasPassword: false };
+  logout.mockClear();
   refreshMe.mockClear();
   passwordSet.mockClear();
   setPassword.mockReset();
@@ -145,5 +147,55 @@ describe('Created: the set-a-password sheet', () => {
     expect(document.body.textContent).toContain('ตั้งรหัสผ่านไว้ด้วย');
     await press('ตั้งรหัสผ่านเลย');
     expect(field()!.value).toBe('');
+  });
+});
+
+describe('last-way-in logout sheet', () => {
+  const closed = vi.fn();
+  async function showWarning() {
+    closed.mockClear();
+    const { LogoutSheet } = await import('@/client/components/LogoutSheet');
+    const { ConfirmProvider } = await import('@/client/ui/confirm');
+    await act(async () => root.render(<ConfirmProvider><LogoutSheet onClosed={closed} /></ConfirmProvider>));
+  }
+
+  it('Back restores the warning in the same sheet, Cancel stays signed in', async () => {
+    await showWarning();
+    const original = sheet();
+    await press('ตั้งรหัสผ่านก่อน');
+    expect(field()).not.toBeNull();
+    await press('ย้อนกลับ');
+    expect(sheet()).toBe(original);
+    expect(field()).toBeNull();
+    await press('ยกเลิก');
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+    expect(logout).not.toHaveBeenCalled();
+    expect(setPassword).not.toHaveBeenCalled();
+  });
+
+  it('explicit sign-out on the warning needs no second confirmation', async () => {
+    await showWarning();
+    await press('ออกจากระบบ');
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    expect(setPassword).not.toHaveBeenCalled();
+  });
+
+  it.each(['ยกเลิก', 'ออกจากระบบ'])('asks after a successful retry and respects %s', async (answer) => {
+    setPassword.mockRejectedValueOnce(new TypeError('offline'));
+    await showWarning();
+    await press('ตั้งรหัสผ่านก่อน');
+    await type('test-only-1234');
+    await press('ตั้งรหัสผ่าน');
+    expect(field()?.value).toBe('test-only-1234');
+    expect(logout).not.toHaveBeenCalled();
+    await press('ตั้งรหัสผ่าน');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('ตั้งรหัสผ่านสำเร็จแล้ว'));
+    expect(sheet()).toBeNull();
+    expect(passwordSet).toHaveBeenCalledTimes(1);
+    expect(setPassword).toHaveBeenLastCalledWith('test-only-1234', false);
+    expect(logout).not.toHaveBeenCalled();
+    await press(answer);
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+    expect(logout).toHaveBeenCalledTimes(answer === 'ยกเลิก' ? 0 : 1);
   });
 });
