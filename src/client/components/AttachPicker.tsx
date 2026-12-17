@@ -203,7 +203,7 @@ export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick(f
           disabled={disabled}
           // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.
           onMouseDown={(e) => e.preventDefault()}
-          {...menuTriggerProps('secondary', 'lg')}
+          {...menuTriggerProps('secondary', 'lg', { capped: true })}
         >
           <Plus aria-hidden />
         </GlassDropdownMenuTrigger>

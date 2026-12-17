@@ -4,12 +4,14 @@ import {
   NEAR_BOTTOM_PX,
   SKELETON_BUBBLES,
   canSubmit,
+  composerMaxLines,
   composerSlot,
   counterVisible,
   distanceFromBottom,
   enterSends,
   fitTextarea,
   isNearBottom,
+  isShortScreen,
   lastSeenIndex,
   messageGap,
   short,
@@ -135,6 +137,31 @@ describe('composer', () => {
     expect(fitTextarea(one)).toEqual({ height: 48, scrolls: false });
     expect(fitTextarea({ ...one, scrollHeight: 24 * 5 + 22 })).toEqual({ height: 144, scrolls: false });
     expect(fitTextarea({ ...one, scrollHeight: 24 * 9 + 22 })).toEqual({ height: 144, scrolls: true });
+  });
+  // F16: at root 34 px a line is 48 px. An empty field is one line whatever its placeholder does,
+  // and on a short screen the field stops at fewer lines.
+  it('is one line while empty, even if the placeholder wraps', () => {
+    const big = { lineHeight: 48, padding: 22, border: 2 };
+    expect(fitTextarea({ ...big, scrollHeight: 48 * 3 + 22, empty: true })).toEqual({ height: 72, scrolls: false });
+    expect(fitTextarea({ ...big, scrollHeight: 48 * 3 + 22 })).toEqual({ height: 168, scrolls: false });
+  });
+  it('stops at the lines it is given, then scrolls', () => {
+    const big = { lineHeight: 48, padding: 22, border: 2 };
+    expect(fitTextarea({ ...big, scrollHeight: 48 * 5 + 22 }, 3)).toEqual({ height: 168, scrolls: true });
+  });
+  it('grows to at most 30% of the screen, 2 to 5 lines', () => {
+    const box = { padding: 22, border: 2 };
+    expect(composerMaxLines({ ...box, viewport: 568, lineHeight: 48 })).toBe(3);
+    expect(composerMaxLines({ ...box, viewport: 568, lineHeight: 24 })).toBe(5);
+    expect(composerMaxLines({ ...box, viewport: 852, lineHeight: 24 })).toBe(5);
+    expect(composerMaxLines({ ...box, viewport: 300, lineHeight: 48 })).toBe(2);
+  });
+  it('calls a screen short below 36 lines of the root font', () => {
+    expect(isShortScreen(568, 34)).toBe(true);
+    expect(isShortScreen(568, 17)).toBe(true);
+    expect(isShortScreen(667, 17)).toBe(false);
+    expect(isShortScreen(852, 23)).toBe(false);
+    expect(isShortScreen(852, 28)).toBe(true);
   });
 });
 

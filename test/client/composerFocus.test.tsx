@@ -120,3 +120,26 @@ it('a two-finger touch does not focus', async () => {
   expect(e.defaultPrevented).toBe(false);
   expect(focus).not.toHaveBeenCalled();
 });
+
+// F16: the attach and send buttons grow with the text size only up to 56 px; a resize or coming
+// back to the app (a new text size) fits the field again without waiting for a keystroke.
+it('caps the attach and send buttons at 56 px', async () => {
+  await mount();
+  const send = host.querySelector('button[aria-label="ส่ง"]')!;
+  const attach = host.querySelector('[aria-label="แนบไฟล์"]')!;
+  for (const el of [send, attach]) {
+    expect(el.getAttribute('class')).toContain('h-[min(3rem,56px)]!');
+    expect(el.getAttribute('class')).toContain('w-[min(3rem,56px)]!');
+  }
+});
+
+it('fits the field again on a resize and on coming back to the app', async () => {
+  const area = await mount();
+  area.style.height = '999px';
+  await act(async () => window.dispatchEvent(new Event('resize')));
+  expect(area.style.height).not.toBe('999px');
+  area.style.height = '999px';
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => new Promise((r) => requestAnimationFrame(() => r(undefined))));
+  expect(area.style.height).not.toBe('999px');
+});

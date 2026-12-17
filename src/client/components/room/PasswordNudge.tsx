@@ -1,10 +1,11 @@
 import { X } from 'lucide-react';
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { NUDGE_TEXT } from '../../copy';
+import { NUDGE_SHORT, NUDGE_TEXT } from '../../copy';
 import { Banner } from '../../ui/Banner';
 import { Button } from '../../ui/Button';
 import { Phrases } from '../../ui/Phrases';
 import { toast } from '../../ui/toast';
+import { useShortScreen } from '../../ui/useShortScreen';
 import { SetPasswordSheet } from '../SetPasswordSheet';
 
 const NUDGE_KEY = 'nc.passwordNudgeDismissed';
@@ -39,7 +40,8 @@ function dismissed(): boolean {
  * The set-a-password nudge at the top of a room (spec 7.2, kept from spec v1 7.1): once something
  * has been received and there is no password yet, an `attention` strip. "ตั้งเลย" opens the
  * set-a-password sheet over the room (F12), so the room, its scroll and the draft stay as they were;
- * ✕ hides the strip for good.
+ * ✕ hides the strip for good. On a short screen or at a large text size (F16, `useShortScreen`) it is
+ * one line: the short words, cut with … if need be, so the room keeps room for its messages.
  *
  * Two parts: `banner` (null while it should not show) and `sheet` (null until first opened). The sheet
  * lives apart from the banner because a save removes the banner at once (Me now has a password) while
@@ -56,6 +58,7 @@ export function usePasswordNudge(
   const [used, setUsed] = useState(false);
   const viaKeyboard = useRef(false);
   const saved = useRef(false);
+  const short = useShortScreen();
 
   function dismiss() {
     try {
@@ -77,16 +80,23 @@ export function usePasswordNudge(
   const banner =
     wanted && !hidden ? (
       <Banner
+        compact={short}
         action={
           // Tighter than Banner's 8 px, and ✕'s 32 px target reaches into the strip's padding (its glyph
           // keeps ~16 px from the edge): the words keep two lines at 375 px, as tall as before "ตั้งเลย".
           <div className="flex items-center gap-[4px]">
-            <Button size="sm" label="ตั้งเลย" onClick={start} />
-            <Button kind="ghost" size="sm" iconOnly icon={X} label="ปิดคำแนะนำ" onClick={dismiss} className="-mr-[8px]" />
+            {/* Grow with the text size up to 40 px (F16). */}
+            <Button size="sm" label="ตั้งเลย" onClick={start} capped />
+            <Button kind="ghost" size="sm" iconOnly icon={X} label="ปิดคำแนะนำ" onClick={dismiss} className="-mr-[8px]" capped />
           </div>
         }
       >
-        <Phrases text={NUDGE_TEXT} />
+        {/* A status region: what it says stays one node with one sentence, so the strip turning short
+            and back (the keyboard opening and closing) is not read out again. */}
+        <span className="sr-only">{NUDGE_TEXT}</span>
+        <span aria-hidden="true" className={short ? 'block truncate' : 'block'}>
+          {short ? NUDGE_SHORT : <Phrases text={NUDGE_TEXT} />}
+        </span>
       </Banner>
     ) : null;
 

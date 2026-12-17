@@ -3,10 +3,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { PreparedFile } from '../files/resize';
 import { refusalToasts, type Refused } from '../lib/media';
-import { canSubmit, counterVisible, enterSends, fitTextarea } from '../lib/room';
+import { canSubmit, composerMaxLines, counterVisible, enterSends, fitTextarea } from '../lib/room';
 import { useDraft } from '../local/drafts';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { toast } from '../ui/toast';
+import { subscribeScreenSize } from '../ui/useShortScreen';
 import { AttachButton, AttachTray, useTray } from './AttachPicker';
 import { COMPOSER_CONTEXT_ID, ComposerBar } from './room/ComposerBar';
 
@@ -112,21 +113,27 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     };
   }, []);
 
-  // Grow with the text, up to five lines; then it scrolls inside.
-  useLayoutEffect(() => {
+  // Grow with the text, up to five lines (fewer when five would take over 30% of a short screen or
+  // a large text size, F16); then it scrolls inside. Empty, it is one line whatever the placeholder does.
+  const fit = useRef(() => {});
+  fit.current = () => {
     const el = area.current;
     if (!el) return;
     el.style.height = 'auto';
     const s = getComputedStyle(el);
-    const fit = fitTextarea({
-      scrollHeight: el.scrollHeight,
+    const box = {
       lineHeight: parseFloat(s.lineHeight) || 24,
       padding: parseFloat(s.paddingTop) + parseFloat(s.paddingBottom),
       border: parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth),
-    });
-    el.style.height = `${fit.height}px`;
-    el.style.overflowY = fit.scrolls ? 'auto' : 'hidden';
-  }, [text]);
+    };
+    const size = fitTextarea({ ...box, scrollHeight: el.scrollHeight, empty: text === '' }, composerMaxLines({ ...box, viewport: window.innerHeight }));
+    el.style.height = `${size.height}px`;
+    el.style.overflowY = size.scrolls ? 'auto' : 'hidden';
+  };
+  useLayoutEffect(() => fit.current(), [text]);
+  // The screen's height and the text size feed the fit too: a rotation, the window, or a new text size
+  // (found on coming back to the app) fits it again without waiting for a keystroke.
+  useEffect(() => subscribeScreenSize(() => fit.current()), []);
 
   const files = editing ? 0 : tray.items.length;
   const sendable = canSubmit({ text, offline: disabledReason === 'offline', waiting, files, busy: tray.preparing > 0 && !editing });
@@ -200,7 +207,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           }}
           onKeyDown={onKeyDown}
           aria-describedby={replyTo || editing ? COMPOSER_CONTEXT_ID : undefined}
-          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field-fill px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
+          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field-fill px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:truncate placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
         />
         <Button
           type="submit"
@@ -210,6 +217,8 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           icon={editing ? Check : ArrowUp}
           label={editing ? 'บันทึก' : 'ส่ง'}
           disabled={!sendable}
+          // Grows with the text size up to 56 px, so the field keeps its width (F16).
+          capped
           // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.
           onMouseDown={(e) => e.preventDefault()}
         />
