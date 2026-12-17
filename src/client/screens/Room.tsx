@@ -467,12 +467,12 @@ export function Room({ roomId }: { roomId: string }) {
           title={summary ? (peer ? peerName : 'แชท') : undefined}
           subtitle={subtitle}
           // Desktop: the 40 px slot is there from the first frame, so the bar does not appear when the room's summary arrives.
-          // The picture toggles the panel as the title does (R3); for the mouse only, the title being the same control.
+          // The picture is part of the title's block (F15), so a click on it toggles the panel as the title does (R3).
           leading={
             peer ? (
-              <button type="button" tabIndex={-1} aria-hidden data-panel-avatar onClick={togglePanel} className="shrink-0 cursor-pointer rounded-full">
+              <span aria-hidden data-panel-avatar className="shrink-0">
                 <Avatar name={peerName} size={40} avatarId={peer.avatarId} />
-              </button>
+              </span>
             ) : (
               <span aria-hidden className="size-[40px] shrink-0" />
             )
