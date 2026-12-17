@@ -1,7 +1,7 @@
-import { usernameFromInput } from '@/shared/names';
 import type { RoomSummary } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { ApiError, type FriendLists } from '../api';
+import { personMatcher } from './peopleSearch';
 
 /** By name as people read it (Thai rules order Latin too), then username so equal names keep one order. */
 export function sortPeople(people: readonly Peer[]): Peer[] {
@@ -13,10 +13,8 @@ export function sortPeople(people: readonly Peer[]): Peer[] {
  * "@" is how people write a username, so it is dropped for the username match.
  */
 export function filterPeople(people: readonly Peer[], query: string): readonly Peer[] {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return people;
-  const handle = usernameFromInput(query);
-  return people.filter((p) => p.profileName.toLocaleLowerCase().includes(needle) || (handle !== '' && p.username.includes(handle)));
+  const matches = personMatcher(query);
+  return matches ? people.filter((p) => matches(p.profileName, p.username)) : people;
 }
 
 /** Direct rooms by the peer's user id. */
