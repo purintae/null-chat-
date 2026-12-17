@@ -191,3 +191,76 @@ describe('the room password banner (F12)', () => {
     expect(sheet()).toBeNull();
   });
 });
+
+/** happy-dom: no visualViewport, root 16 px, so a screen is short below 576 px. */
+async function screenHeight(px: number) {
+  Object.defineProperty(window, 'innerHeight', { value: px, configurable: true });
+  await act(async () => window.dispatchEvent(new Event('resize')));
+}
+const strip = () => byId('banner-slot')!.querySelector('[role="status"]');
+
+describe('the room password banner on a short screen (F16)', () => {
+  const tall = window.innerHeight;
+  afterEach(() => {
+    Object.defineProperty(window, 'innerHeight', { value: tall, configurable: true });
+  });
+
+  // What is seen is aria-hidden; the status region keeps one sr-only sentence, so the keyboard
+  // opening and closing (the screen turning short and back) is not read out again.
+  const seen = () => strip()!.querySelector('[aria-hidden="true"]')!;
+  const spoken = () => strip()!.querySelector('.sr-only')!;
+
+  it('is one line with the short words, and grows back on a tall screen', async () => {
+    await show();
+    const said = spoken();
+    expect(said.textContent).toBe('ตั้งรหัสผ่านไว้ แชทนี้จะได้ไม่หายถ้าเปลี่ยนเครื่อง');
+    expect(seen().textContent).toContain('ตั้งรหัสผ่านไว้');
+    expect(strip()!.className).toContain('py-[12px]');
+
+    await screenHeight(500);
+    expect(seen().textContent).toBe('ตั้งรหัสผ่านกันแชทหาย');
+    expect(seen().className).toContain('truncate');
+    expect(strip()!.className).toContain('py-[8px]');
+    // The same node with the same words: nothing new for the live region to read.
+    expect(spoken()).toBe(said);
+    expect(said.textContent).toBe('ตั้งรหัสผ่านไว้ แชทนี้จะได้ไม่หายถ้าเปลี่ยนเครื่อง');
+
+    await screenHeight(900);
+    expect(seen().textContent).toContain('ตั้งรหัสผ่านไว้');
+    expect(seen().textContent).not.toContain('กันแชทหาย');
+    expect(strip()!.className).toContain('py-[12px]');
+    expect(spoken()).toBe(said);
+  });
+
+  it('reads the visual viewport first: the keyboard up makes it short', async () => {
+    const vv = Object.assign(new EventTarget(), { height: 900 });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    try {
+      await show();
+      expect(strip()!.className).toContain('py-[12px]');
+      vv.height = 480;
+      await act(async () => vv.dispatchEvent(new Event('resize')));
+      expect(strip()!.className).toContain('py-[8px]');
+    } finally {
+      Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true });
+    }
+  });
+
+  it('is short from the start on a short screen, and ตั้งเลย and ✕ still work', async () => {
+    Object.defineProperty(window, 'innerHeight', { value: 500, configurable: true });
+    await show();
+    expect(strip()!.querySelector('[aria-hidden="true"]')!.textContent).toBe('ตั้งรหัสผ่านกันแชทหาย');
+    await press('ตั้งเลย');
+    expect(field()).not.toBeNull();
+    await press('ปิด');
+    await press('ปิดคำแนะนำ');
+    expect(strip()).toBeNull();
+    expect(localStorage.getItem('nc.passwordNudgeDismissed')).toBe('1');
+  });
+
+  it('caps both buttons at 40 px, full or short', async () => {
+    await show();
+    for (const label of ['ตั้งเลย', 'ปิดคำแนะนำ']) expect(button(label)!.className).toContain('h-[min(2rem,40px)]!');
+    expect(button('ปิดคำแนะนำ')!.className).toContain('w-[min(2rem,40px)]!');
+  });
+});

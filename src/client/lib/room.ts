@@ -134,12 +134,38 @@ export function counterVisible(length: number): boolean {
 
 /**
  * The composer's height: its content, from one line up to `maxLines` lines, then it scrolls.
- * `scrollHeight` holds content and padding; `border` is both borders together.
+ * `scrollHeight` holds content and padding; `border` is both borders together. An `empty` field is
+ * one line: a browser may count a wrapped placeholder in `scrollHeight` (F16: at a large text size
+ * "พิมพ์ข้อความ" took three lines and the empty field stood 168 px tall).
  */
-export function fitTextarea(i: { scrollHeight: number; lineHeight: number; padding: number; border: number }, maxLines = 5): { height: number; scrolls: boolean } {
+export function fitTextarea(
+  i: { scrollHeight: number; lineHeight: number; padding: number; border: number; empty?: boolean },
+  maxLines = 5,
+): { height: number; scrolls: boolean } {
+  if (i.empty) return { height: i.lineHeight + i.padding + i.border, scrolls: false };
   const max = i.lineHeight * maxLines + i.padding + i.border;
   const want = i.scrollHeight + i.border;
   return { height: Math.min(want, max), scrolls: want > max };
+}
+
+/** The share of the screen's height the composer may take before it scrolls inside (F16). */
+export const COMPOSER_MAX_SHARE = 0.3;
+
+/**
+ * How many lines the composer may grow to: five, or fewer when five would take more than
+ * COMPOSER_MAX_SHARE of the screen (a large text size, a short screen), but never under two (F16).
+ */
+export function composerMaxLines(i: { viewport: number; lineHeight: number; padding: number; border: number }): number {
+  const fit = Math.floor((i.viewport * COMPOSER_MAX_SHARE - i.padding - i.border) / i.lineHeight);
+  return Math.min(5, Math.max(2, fit));
+}
+
+/** A screen is short below this many lines of the root font (612 px at 17 px): F16's one-line banner. */
+export const SHORT_SCREEN_REM = 36;
+
+/** Short: the visible height holds fewer than SHORT_SCREEN_REM root-font lines (large text, a short screen, the keyboard up). */
+export function isShortScreen(viewportPx: number, rootPx: number): boolean {
+  return viewportPx < SHORT_SCREEN_REM * rootPx;
 }
 
 /** The loading room (Figma D18): seven bubble shapes, theirs on the left and mine on the right. */
