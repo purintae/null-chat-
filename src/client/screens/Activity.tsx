@@ -244,7 +244,7 @@ function ActivityRow({ item, model, unseen }: { item: ActivityItem; model: RowMo
       <div className="flex min-w-0 flex-1 flex-col">
         {text}
         {model.actions === 'friend' && <FriendActions item={item} describedBy={titleId} onAnswered={answered} />}
-        {model.actions === 'login' && <LoginActions item={item} describedBy={titleId} onAnswered={answered} />}
+        {model.actions === 'login' && <LoginActions item={item} device={model.bold} describedBy={titleId} onAnswered={answered} />}
       </div>
       {dot && <span className="flex shrink-0 pt-[7px]">{dot}</span>}
     </div>
@@ -364,8 +364,10 @@ function FriendActions({ item, describedBy, onAnswered }: { item: ActivityItem; 
   const off = (step: FriendStep) => busy !== null && busy !== step;
   return (
     <div ref={box} className="mt-[8px] flex flex-wrap items-center gap-[8px]">
-      <Button size="sm" label="รับ" aria-describedby={describedBy} disabled={off('accept')} onClick={() => run('accept')} />
-      <Button size="sm" kind="secondary" label="ปฏิเสธ" aria-describedby={describedBy} disabled={off('decline')} onClick={() => run('decline')} />
+      {/* Named after the person (F17), so a screen reader's list of buttons tells the rows apart; the
+          word on the button comes first (label in name). */}
+      <Button size="sm" label="รับ" aria-label={`รับ ${name}`} aria-describedby={describedBy} disabled={off('accept')} onClick={() => run('accept')} />
+      <Button size="sm" kind="secondary" label="ปฏิเสธ" aria-label={`ปฏิเสธ ${name}`} aria-describedby={describedBy} disabled={off('decline')} onClick={() => run('decline')} />
       {/* The kit's GlassDropdownMenu: the list grows out of "…" as one body of glass. Its trigger
           takes GlassButton sm's measures, so the row stays 32 px. */}
       <GlassDropdownMenu>
@@ -383,8 +385,8 @@ function FriendActions({ item, describedBy, onAnswered }: { item: ActivityItem; 
   );
 }
 
-/** [อนุญาต] [ปฏิเสธ] for a live sign-in request, sent the way the dialog sends them. */
-function LoginActions({ item, describedBy, onAnswered }: { item: ActivityItem; describedBy: string; onAnswered(): void }) {
+/** [อนุญาต] [ปฏิเสธ] for a live sign-in request, sent the way the dialog sends them; named after the device (F17). */
+function LoginActions({ item, device, describedBy, onAnswered }: { item: ActivityItem; device: string; describedBy: string; onAnswered(): void }) {
   const { decideLogin } = useActivity();
   const sent = useRef(false);
   const decide = (approve: boolean) => {
@@ -395,8 +397,8 @@ function LoginActions({ item, describedBy, onAnswered }: { item: ActivityItem; d
   };
   return (
     <div className="mt-[8px] flex flex-wrap items-center gap-[8px]">
-      <Button size="sm" label="อนุญาต" aria-describedby={describedBy} onClick={() => decide(true)} />
-      <Button size="sm" kind="secondary" label="ปฏิเสธ" aria-describedby={describedBy} onClick={() => decide(false)} />
+      <Button size="sm" label="อนุญาต" aria-label={`อนุญาต ${device}`} aria-describedby={describedBy} onClick={() => decide(true)} />
+      <Button size="sm" kind="secondary" label="ปฏิเสธ" aria-label={`ปฏิเสธ ${device}`} aria-describedby={describedBy} onClick={() => decide(false)} />
     </div>
   );
 }
