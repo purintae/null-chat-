@@ -180,7 +180,7 @@ it('393 px: the name and the status are one block, the button stretches over the
   const status = block!.querySelector('p[aria-live="polite"]');
   expect(status?.textContent).toBe('ออนไลน์');
   expect(button.contains(status)).toBe(false);
-  for (const c of ['min-h-[44px]', 'rounded-[12px]', 'has-[button:active]:bg-chip', 'has-[:focus-visible]:outline-2']) {
+  for (const c of ['min-h-[44px]', 'rounded-[12px]', 'has-[button:active]:bg-chip', 'has-[button:focus-visible]:outline-2']) {
     expect(block!.className).toContain(c);
   }
   expect(block!.className.split(' ')).not.toContain('relative');
@@ -191,7 +191,7 @@ it('393 px: the name and the status are one block, the button stretches over the
   expect(button.className).not.toContain('focus-visible:outline-2');
   // The block's ring is ui/Button's FOCUS_RING, moved from the button to the block.
   const { FOCUS_RING } = await import('@/client/ui/Button');
-  for (const c of FOCUS_RING.split(' ')) expect(block!.className.split(' ')).toContain(c.replace('focus-visible:', 'has-[:focus-visible]:'));
+  for (const c of FOCUS_RING.split(' ')) expect(block!.className.split(' ')).toContain(c.replace('focus-visible:', 'has-[button:focus-visible]:'));
 });
 
 it('1024 px: the picture, the name and the status are one block (F15)', async () => {
@@ -205,7 +205,7 @@ it('1024 px: the picture, the name and the status are one block (F15)', async ()
   const block = button.closest<HTMLElement>('[data-title-block]')!;
   expect(block.querySelector('[data-testid="lead"]')).not.toBeNull();
   expect(block.querySelector('p[aria-live="polite"]')?.textContent).toBe('กำลังพิมพ์…');
-  for (const c of ['relative', 'min-h-[48px]', '-mx-[8px]', '[@media(hover:hover)]:has-[button:hover]:bg-chip', 'has-[button:active]:bg-chip', 'has-[:focus-visible]:outline-2']) {
+  for (const c of ['relative', 'min-h-[48px]', '-mx-[8px]', '[@media(hover:hover)]:has-[button:hover]:bg-chip', 'has-[button:active]:bg-chip', 'has-[button:focus-visible]:outline-2']) {
     expect(block.className).toContain(c);
   }
   expect(button.className).toContain('after:inset-0');

@@ -380,14 +380,14 @@ export function Room({ roomId }: { roomId: string }) {
     back?.focus({ preventScroll: true });
   }
 
-  /** The bar's button, the title and the picture (R3): each opens the panel, or closes it. */
+  /** The bar's button and the title block, picture included (R3, F15): each opens the panel, or closes it. */
   function togglePanel() {
     toggledNow.current = true;
     if (panelOpen) {
       closePanel(true);
       return;
     }
-    // Focus comes back to what opened it; the picture is out of the tab order, so it hands over to the button.
+    // Focus comes back to what opened it (the title or the bar's button); anything else hands over to the button.
     const at = document.activeElement;
     const fromBar = at instanceof HTMLElement && topBar.current?.contains(at) && !at.closest('[aria-hidden="true"]');
     panelOpener.current = fromBar ? at : panelButton.current;

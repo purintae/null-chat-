@@ -151,8 +151,12 @@ export function LargeTitleBar({ title, action, below }: { title: string; action?
  * fill and the focus ring, so the button has no ring of its own.
  */
 const TITLE_BUTTON = 'cursor-pointer after:absolute after:inset-0 focus-visible:outline-none';
-/** FOCUS_RING (ui/Button) on the block while its button has keyboard focus; a test keeps the two equal. */
-const BLOCK_RING = 'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ink';
+/**
+ * FOCUS_RING (ui/Button) on the block while its button has keyboard focus; a test keeps the two equal.
+ * `button:` and not any descendant: pages focus their h1 from script as a ring-less landing spot
+ * (PageFrame, the password nudge), and that h1 sits in this block.
+ */
+const BLOCK_RING = 'has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-ink';
 
 /**
  * A stacked page's header: back (GlassButton lg), the title in the middle and a line under it.

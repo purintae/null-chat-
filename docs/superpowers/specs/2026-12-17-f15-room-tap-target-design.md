@@ -25,7 +25,7 @@ Figma: Playground หน้า Chat App section "F15 Room tap target" https://ww
 
 ## การตัดสินใจของผู้สร้าง (ไม่ได้ถาม Jean)
 - **ขยายพื้นที่ด้วย pseudo-element:** ปุ่มยังครอบแค่ชื่อใน h1 แต่ `::after` ของปุ่มวางทับเต็มช่องกลาง (มือถือ) หรือเต็มก้อนรูป + ข้อความ (Desktop) จึงไม่ต้องเอาสถานะเข้าไปในปุ่มหรือหัวข้อ
-- **ไฮไลต์และ ring อยู่ที่ก้อน ไม่ใช่ที่ปุ่ม:** ก้อนชื่อ + สถานะใช้ `has-[button:active]` / `has-[button:hover]` / `has-[:focus-visible]` ปุ่มจึงไม่ใส่ `FOCUS_RING` ของตัวเองเพื่อไม่ให้มีสองเส้น ring ของก้อนใช้ค่าเดียวกับ `FOCUS_RING` (ink 2 px ห่าง 2 px) เขียนเป็น class ของ `has-` เพราะ Tailwind ต้องเห็น class เต็มในโค้ด `FOCUS_RING` / `GLASS_FOCUS_RING` ใน `ui/Button.tsx` ไม่เปลี่ยน
+- **ไฮไลต์และ ring อยู่ที่ก้อน ไม่ใช่ที่ปุ่ม:** ก้อนชื่อ + สถานะใช้ `has-[button:active]` / `has-[button:hover]` / `has-[button:focus-visible]` (เจาะจงปุ่ม เพราะหน้าต่าง ๆ ย้าย focus ไปที่ h1 เป็นจุดลงที่ไม่มี ring เช่นตอนเปิดหน้าและหลังตั้งรหัสผ่าน ถ้าใช้ `:focus-visible` เฉย ๆ ring จะขึ้นทั้งที่ปุ่มไม่ได้ focus เจอตอน review) ปุ่มจึงไม่ใส่ `FOCUS_RING` ของตัวเองเพื่อไม่ให้มีสองเส้น ring ของก้อนใช้ค่าเดียวกับ `FOCUS_RING` (ink 2 px ห่าง 2 px) เขียนเป็น class ของ `has-` เพราะ Tailwind ต้องเห็น class เต็มในโค้ด `FOCUS_RING` / `GLASS_FOCUS_RING` ใน `ui/Button.tsx` ไม่เปลี่ยน
 - **ชี้เมาส์บนมือถือ:** ไม่ใส่ hover บนมือถือ (มีแต่กดค้าง) ส่วน Desktop มีทั้ง hover และกด
 - **รูปบน Desktop:** `Room.tsx` เลิกห่อรูปด้วยปุ่มที่คีย์บอร์ดเข้าไม่ได้ (`data-panel-avatar`) เป็นรูปธรรมดา เพราะคลิกที่รูปไปโดนปุ่มของก้อนแทนแล้ว เทสต์เดิมที่คลิกรูปเปลี่ยนเป็นคลิกที่ก้อน
 - **ระยะ Desktop:** ก้อนมี padding 8 px และ margin ติดลบ 8 px รูปจึงยังอยู่ที่ 20 px จากขอบเหมือนเดิม ปุ่มด้านขวายังชิดขวา
