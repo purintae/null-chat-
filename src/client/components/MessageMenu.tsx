@@ -9,6 +9,11 @@ import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
 import { isHoldRelease } from '../lib/messageActions';
 import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from '../ui/menu';
 
+// The full grid cell is tappable. Paint every state on the square inside it so
+// neither the seven-column layout nor iOS Dynamic Type stretches the circle.
+const QUICK_TARGET = 'group/quick flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center outline-none';
+const QUICK_CIRCLE = 'pointer-events-none grid aspect-square w-full max-w-[40px] place-items-center rounded-full leading-none group-focus-visible/quick:ring-2 group-focus-visible/quick:ring-ink';
+
 interface Props {
   message?: LocalMessage;
   /** The bubble the menu belongs to: it opens against it and focus goes back to it. */
@@ -111,25 +116,29 @@ export function MessageMenu(p: Props) {
             {...SURFACE_CARD}
             // GlassMenu's submenu card, word for word in its motion: it fades in where it lies and
             // out again, from the bubble's side; no scale with reduced motion (spec 13).
-            className={`${quick ? "w-[min(322px,calc(100vw-28px))]" : "min-w-[232px]"} ${MENU_SURFACE}`}
+            className={`${quick ? "w-[min(322px,calc(100vw-24px))]" : "min-w-[232px]"} ${MENU_SURFACE}`}
           />
         }
       >
         {quick && c && message && (
-          <div className="flex w-full items-center gap-0.5" role="group" aria-label="รีแอคชันด่วน">
+          <div className="grid w-full grid-cols-7" role="group" aria-label="รีแอคชันด่วน">
             {QUICK_REACTIONS.map(emoji => {
               const selected = message.reactions?.items.some(r => r.userId === c.me && r.emoji === emoji);
               return (
                 <MenuItem key={emoji} label={emoji} aria-label={emoji} aria-description={selected ? 'เลือกแล้ว กดเพื่อถอน' : undefined}
                   onSelect={choose(() => c.toggle(message, emoji))}
-                  className={`flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-full text-[23px] outline-none data-[highlighted]:bg-chip focus-visible:ring-2 focus-visible:ring-ink ${selected ? 'bg-chip ring-1 ring-inset ring-ink' : ''}`}>
-                  {emoji}
+                  className={QUICK_TARGET}>
+                  <span aria-hidden className={`${QUICK_CIRCLE} text-[23px] group-data-[highlighted]/quick:bg-chip ${selected ? 'bg-chip ring-1 ring-inset ring-ink' : ''}`}>
+                    {emoji}
+                  </span>
                 </MenuItem>
               );
             })}
             <MenuItem label="เลือกอีโมจิ" aria-label="เลือกอีโมจิ" onSelect={choose(() => { picker.current = true; })}
-              className="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-full bg-chip outline-none data-[highlighted]:bg-ink/15 focus-visible:ring-2 focus-visible:ring-ink">
-              <Plus aria-hidden size={20} />
+              className={QUICK_TARGET}>
+              <span aria-hidden className={`${QUICK_CIRCLE} bg-chip group-data-[highlighted]/quick:bg-ink/15`}>
+                <Plus size={20} />
+              </span>
             </MenuItem>
           </div>
         )}
