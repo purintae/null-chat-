@@ -18,6 +18,7 @@ const fake = vi.hoisted(() => ({
   activityGate: Promise.resolve(),
   /** The rooms list's load waits on this (a test holds it back). */
   roomsGate: Promise.resolve(),
+  roomsResult: 'ready' as 'ready' | 'empty' | 'error',
   activityPage: { items: [] as unknown[], seenAt: 0, unseen: 0, hasMore: false },
   seen: 0,
   /** What api.sessions answers (my signed-in devices). */
@@ -58,6 +59,8 @@ vi.mock('@/client/api', async (importOriginal) => ({
   api: {
     rooms: async () => {
       await fake.roomsGate;
+      if (fake.roomsResult === 'error') throw new TypeError('offline');
+      if (fake.roomsResult === 'empty') return [];
       return [summary('r1', mint, 3), summary('r2', nok, 2)];
     },
     history: async () => [],
@@ -162,6 +165,7 @@ beforeEach(() => {
   fake.setActiveRoom.length = 0;
   fake.activityGate = Promise.resolve();
   fake.roomsGate = Promise.resolve();
+  fake.roomsResult = 'ready';
   fake.activityPage = { items: [], seenAt: 0, unseen: 0, hasMore: false };
   fake.requestFriend.mockReset();
   fake.seen = 0;
@@ -198,6 +202,34 @@ it('at 1024 px: the rail with the four tabs, the chats list and the empty main a
   expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(true);
   // No phone tab bar.
   expect(host.querySelector('[role="tablist"]')).toBeNull();
+});
+
+it('desktop waits for the list before suggesting how to start the first chat', async () => {
+  let release!: () => void;
+  fake.roomsGate = new Promise<void>((resolve) => (release = resolve));
+  fake.roomsResult = 'empty';
+  await mount(1024);
+  const hint = 'แชร์ลิงก์หรือเพิ่มเพื่อนทางซ้ายเพื่อเริ่มคุย';
+  expect(text(hint)).toBe(false);
+  expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(false);
+  await act(async () => release());
+  await vi.waitFor(() => expect(text(hint)).toBe(true));
+  expect(row('แชร์ลิงก์ของฉัน')).toBeDefined();
+  expect(row('เพิ่มด้วย username')).toBeDefined();
+  expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(false);
+  await resize(393);
+  expect(text(hint)).toBe(false);
+});
+
+it('a failed room list shows neither hint until retry succeeds', async () => {
+  fake.roomsResult = 'error';
+  await mount(1024);
+  await vi.waitFor(() => expect(row('ลองใหม่')).toBeDefined());
+  expect(text('แชร์ลิงก์หรือเพิ่มเพื่อนทางซ้ายเพื่อเริ่มคุย')).toBe(false);
+  expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(false);
+  fake.roomsResult = 'ready';
+  await click(row('ลองใหม่'));
+  await vi.waitFor(() => expect(text('เลือกแชทเพื่อเริ่มคุย')).toBe(true));
 });
 
 it('the total unread count is on the rail\'s แชท button', async () => {
