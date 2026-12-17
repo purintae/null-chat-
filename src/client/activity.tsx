@@ -22,6 +22,7 @@ export interface Activity {
   loadMore(): Promise<void>;
   /** Seen up to the newest loaded item, on every device (the count goes at once here). */
   markSeen(): void;
+  reportView?(visible: boolean): void;
   refresh(): Promise<void>;
   /** Shows an open item as answered at once; the server's row catches up with `activity.changed`. */
   settle(item: Pick<ActivityItem, 'kind' | 'refId'>, resolution: ActivityResolution): void;
@@ -88,7 +89,21 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       do {
         loadAgain.current = false;
         try {
-          const page = await api.activity();
+          let page = await api.activity();
+          // Unsend and withdrawals can change a previously seen group far below page one.
+          // Refresh only as far as the oldest reaction already loaded by scrolling.
+          const oldest = feedRef.current?.items.slice().reverse().find(i => i.kind === 'message.reaction');
+          while (page.hasMore && oldest) {
+            const edge = cursorOf(page.items);
+            if (!edge || edge.before < oldest.createdAt ||
+                (edge.before === oldest.createdAt && edge.beforeId <= oldest.id)) break;
+            const older = await api.activity(edge.before, edge.beforeId);
+            if (!older.items.length) {
+              page.hasMore = false;
+              break;
+            }
+            page = { ...page, items: [...page.items, ...older.items], hasMore: older.hasMore };
+          }
           setFeed((f) => mergeFirstPage(f, page));
           setFailed(false);
           ok = true;
@@ -251,6 +266,9 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 
   const items = useMemo(() => (feed ? withOutcomes(feed.items, outcomes, serverNow()) : null), [feed, outcomes]);
 
+  const reportView = useCallback((visible: boolean) => {
+    if (status === 'open') socket.send({ t: 'activity.view', visible });
+  }, [status, socket]);
   const value = useMemo<Activity>(
     () => ({
       items,
@@ -261,11 +279,12 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
       more,
       loadMore,
       markSeen,
+      reportView,
       refresh,
       settle,
       decideLogin,
     }),
-    [items, feed, failed, more, loadMore, markSeen, refresh, settle, decideLogin],
+    [items, feed, failed, more, loadMore, markSeen, reportView, refresh, settle, decideLogin],
   );
   return <ActivityContext.Provider value={value}>{children}</ActivityContext.Provider>;
 }

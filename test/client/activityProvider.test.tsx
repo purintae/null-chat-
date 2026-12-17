@@ -130,3 +130,16 @@ it('pages older items with the compound cursor; a refresh keeps them, or restart
   expect(current.items!.map((i) => i.id)).toEqual(['e', 'd', 'c', 'b', 'a']);
   expect(current.hasMore).toBe(false);
 });
+
+it('drops a withdrawn reaction on an older page without discarding its neighbours', async () => {
+  const first = { items: [item('d', 400), item('c', 300)], seenAt: 400, unseen: 0, hasMore: true };
+  const older = { ...first, items: [item('a', 100)], hasMore: false };
+  activityApi.mockReset().mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ ...older, items: [{ ...item('b', 200), kind: 'message.reaction' }, item('a', 100)] })
+    .mockResolvedValueOnce(first).mockResolvedValueOnce(older);
+  await act(async () => current.refresh());
+  await act(async () => current.loadMore());
+  expect(current.items!.map(i => i.id)).toEqual(['d', 'c', 'b', 'a']);
+  await act(async () => current.refresh());
+  expect(current.items!.map(i => i.id)).toEqual(['d', 'c', 'a']);
+});

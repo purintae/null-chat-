@@ -3,7 +3,7 @@ export type Tab = 'friends' | 'chats' | 'activity' | 'more';
 export type MorePage = 'profile' | 'password' | 'devices' | 'blocked' | 'admin' | 'notifications';
 export type Route =
   | { name: 'tab'; tab: Tab }
-  | { name: 'room'; roomId: string }
+  | { name: 'room'; roomId: string; messageId?: string }
   /** A picture or video of the room full screen: stacked over the room, which stays under it (Task 16). */
   | { name: 'viewer'; roomId: string; attachmentId: string }
   /** The friend picker behind the chats tab's + ("แชทใหม่"). */

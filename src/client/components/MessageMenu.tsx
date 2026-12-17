@@ -1,5 +1,8 @@
+import { QUICK_REACTIONS } from '../lib/reactions';
+import type { LocalMessage } from '../store';
+import { canReact, useReactions } from './reactions/ReactionContext';
 import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
-import { Copy, Pencil, Reply, Undo2, type LucideIcon } from 'lucide-react';
+import { Copy, Pencil, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
@@ -7,6 +10,7 @@ import { isHoldRelease } from '../lib/messageActions';
 import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from '../ui/menu';
 
 interface Props {
+  message?: LocalMessage;
   /** The bubble the menu belongs to: it opens against it and focus goes back to it. */
   anchor: HTMLElement;
   /** False once it is closing: the kit fades it out, then `onClosed` runs. */
@@ -46,6 +50,11 @@ export function MessageMenu(p: Props) {
   // Where focus goes once it has closed: the composer after reply or edit (it takes the focus
   // itself), the bubble after Escape or copy (and it is unsend's dialog's opener). A press outside
   // leaves focus where the press landed, as UI SDK does for every menu.
+  const c = useReactions();
+  const message = p.message;
+  const quick = !!message && canReact(c, message);
+  const quickOnly = quick && p.anchor.hasAttribute('data-quick-reactions');
+  const picker = useRef(false);
   const toComposer = useRef(false);
   const choose = (run: () => void, composer = false) => () => {
     toComposer.current = composer;
@@ -80,7 +89,12 @@ export function MessageMenu(p: Props) {
         p.onClose();
       }}
       onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) p.onClosed();
+        if (!isOpen) {
+          if (picker.current && c && message && quick) {
+            c.open({ id: message.id, anchor: p.anchor, filter: null, picker: true, hover: false });
+          }
+          p.onClosed();
+        }
       }}
     >
       <MenuContent
@@ -97,11 +111,30 @@ export function MessageMenu(p: Props) {
             {...SURFACE_CARD}
             // GlassMenu's submenu card, word for word in its motion: it fades in where it lies and
             // out again, from the bubble's side; no scale with reduced motion (spec 13).
-            className={`min-w-[232px] ${MENU_SURFACE}`}
+            className={`${quick ? "w-[min(322px,calc(100vw-28px))]" : "min-w-[232px]"} ${MENU_SURFACE}`}
           />
         }
       >
-        <div className="flex flex-col">
+        {quick && c && message && (
+          <div className="flex w-full items-center gap-0.5" role="group" aria-label="รีแอคชันด่วน">
+            {QUICK_REACTIONS.map(emoji => {
+              const selected = message.reactions?.items.some(r => r.userId === c.me && r.emoji === emoji);
+              return (
+                <MenuItem key={emoji} label={emoji} aria-label={emoji} aria-description={selected ? 'เลือกแล้ว กดเพื่อถอน' : undefined}
+                  onSelect={choose(() => c.toggle(message, emoji))}
+                  className={`flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-full text-[23px] outline-none data-[highlighted]:bg-chip focus-visible:ring-2 focus-visible:ring-ink ${selected ? 'bg-chip ring-1 ring-inset ring-ink' : ''}`}>
+                  {emoji}
+                </MenuItem>
+              );
+            })}
+            <MenuItem label="เลือกอีโมจิ" aria-label="เลือกอีโมจิ" onSelect={choose(() => { picker.current = true; })}
+              className="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-full bg-chip outline-none data-[highlighted]:bg-ink/15 focus-visible:ring-2 focus-visible:ring-ink">
+              <Plus aria-hidden size={20} />
+            </MenuItem>
+          </div>
+        )}
+        {quick && !quickOnly && <MenuSeparator className={MENU_SEPARATOR} />}
+        {!quickOnly && <div className="flex flex-col">
           {p.canReply && <Item label="ตอบกลับ" icon={Reply} onSelect={choose(p.onReply, true)} />}
           {p.canCopy && <Item label="คัดลอก" icon={Copy} onSelect={choose(p.onCopy)} />}
           {p.canEdit && <Item label="แก้ไข" icon={Pencil} onSelect={choose(p.onEdit, true)} />}
@@ -111,7 +144,7 @@ export function MessageMenu(p: Props) {
               <Item label="ยกเลิกส่ง" icon={Undo2} destructive onSelect={choose(p.onUnsend)} />
             </>
           )}
-        </div>
+        </div>}
       </MenuContent>
     </Menu>
   );

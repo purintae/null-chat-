@@ -1,3 +1,4 @@
+import type { ReactionChange, ReactionState } from './reactions';
 import type { Attachment, LinkPreview } from './files';
 import type { Peer } from './types';
 
@@ -27,11 +28,13 @@ export interface Message {
   /** Arrives after the message, with a `message.preview` event; null until then, or when the link has none. */
   linkPreview: LinkPreview | null;
   createdAt: number;
+  reactions?: ReactionState;
   editedAt: number | null;
   deletedAt: number | null;
 }
 
 export type RoomEvent =
+  | { cursor: number; kind: 'message.reaction'; id: string; change: ReactionChange | null }
   | { cursor: number; kind: 'message.created'; message: Message }
   | { cursor: number; kind: 'message.edited'; id: string; text: string; entities: Entity[]; editedAt: number }
   | { cursor: number; kind: 'message.deleted'; id: string; deletedAt: number }
@@ -41,6 +44,7 @@ export type RoomEvent =
   | { cursor: number; kind: 'member.delivered'; userId: string; seq: number };
 
 export type ClientMsg =
+  | { t: 'activity.view'; visible: boolean }
   | { t: 'hello'; cursors: Record<string, number> }
   | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string; attachmentIds?: string[] }
   | { t: 'edit'; roomId: string; id: string; text: string }

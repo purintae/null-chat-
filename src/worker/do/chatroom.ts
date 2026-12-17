@@ -1,3 +1,5 @@
+import { applyReaction, type ReactionState } from '../../shared/reactions';
+import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
 import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
@@ -73,6 +75,7 @@ export interface RoomSummaryData {
 }
 
 interface FullMessageRow extends Record<string, SqlStorageValue> {
+  reactions: string | null;
   id: string;
   seq: number;
   sender_id: string;
@@ -108,6 +111,8 @@ export class ChatRoom extends DurableObject<Env> {
     return this.restoreArm.active;
   }
 
+  private readonly reactionOutbox: ReactionOutbox;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const sql = this.ctx.storage.sql;
@@ -140,8 +145,10 @@ export class ChatRoom extends DurableObject<Env> {
          deleted_at INTEGER
        )`,
     );
+    this.reactionOutbox = new ReactionOutbox(ctx, env);
     // The files of a message, as JSON (added later: only when the column is missing).
     const columns = sql.exec('PRAGMA table_info(messages)').toArray();
+    if (!columns.some(c => c.name === 'reactions')) sql.exec('ALTER TABLE messages ADD COLUMN reactions TEXT');
     if (!columns.some((c) => c.name === 'attachments')) sql.exec('ALTER TABLE messages ADD COLUMN attachments TEXT');
     sql.exec(
       'CREATE TABLE IF NOT EXISTS events (cursor INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL)',
@@ -329,25 +336,64 @@ export class ChatRoom extends DurableObject<Env> {
       if (own.row.deleted_at !== null) return { ok: true };
 
       const deletedAt = Date.now();
-      const stored = sql.exec('SELECT attachment_ids FROM messages WHERE id = ?', id).toArray()[0]?.attachment_ids;
+      const original = sql.exec('SELECT attachment_ids, reactions FROM messages WHERE id = ?', id).toArray()[0];
+      const stored = original?.attachment_ids;
       fileIds = typeof stored === 'string' ? (JSON.parse(stored) as string[]) : [];
       sql.exec(
-        "UPDATE messages SET text = NULL, entities = '[]', attachment_ids = '[]', attachments = '[]', link_preview = NULL, deleted_at = ? WHERE id = ?",
+        "UPDATE messages SET reactions = NULL, text = NULL, entities = '[]', attachment_ids = '[]', attachments = '[]', link_preview = NULL, deleted_at = ? WHERE id = ?",
         deletedAt,
         id,
       );
       this.scrubEvents(id, deletedAt);
       const event: RoomEvent = { cursor: this.nextCursor(), kind: 'message.deleted', id, deletedAt };
       this.appendEvent(event);
+      if (original?.reactions) {
+        this.reactionOutbox.queue(userId, { roomId: own.roomId, messageId: id, cursor: event.cursor, change: null });
+      }
       return { ok: true, event, roomId: own.roomId };
     });
     const { event, roomId, ...result } = outcome;
     if (event && roomId) {
       this.publish(roomId, event);
+      this.ctx.waitUntil(this.reactionOutbox.flush());
       // The message is gone for good: free its files, and every preview picture stored for it.
       this.deleteFilesLater('unsend', fileIds, { roomId, messageId: id });
     }
     return result as UnsendResult;
+  }
+
+  async alarm(): Promise<void> {
+    this.assertWritable();
+    await this.reactionOutbox.flush();
+  }
+
+  /** An explicit desired state makes retries safe. A read is allowed in closed rooms. */
+  async reaction(userId: string, id: string, input?: { emoji: string; active: boolean }): Promise<ReactionResult> {
+    const sql = this.ctx.storage.sql;
+    const roomId = this.roomId();
+    const member = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
+    if (!roomId || !member || (input && (this.frozen || member.can_send !== 1))) return { ok: false, reason: 'not_allowed' };
+    if (input && (!validEmoji(input.emoji) || typeof input.active !== 'boolean')) return { ok: false, reason: 'invalid' };
+    const row = sql.exec<FullMessageRow>('SELECT * FROM messages WHERE id = ?', id).toArray()[0];
+    if (!row || row.deleted_at !== null || row.type === 'system') return { ok: false, reason: 'not_found' };
+    const state: ReactionState = row.reactions ? JSON.parse(row.reactions) : { version: 0, items: [] };
+    if (!input) return { ok: true, state };
+    const change = { actor: userId, emoji: input.emoji, active: input.active, at: Date.now() };
+    const cursor = this.nextCursor();
+    const next = applyReaction(state, change, cursor);
+    if (next.items === state.items) return { ok: true, state };
+
+    const event: RoomEvent = { kind: 'message.reaction', id, cursor, change };
+    this.ctx.storage.transactionSync(() => {
+      sql.exec('UPDATE messages SET reactions = ? WHERE id = ?', JSON.stringify(next), id);
+      this.appendEvent(event);
+      if (userId !== row.sender_id) {
+        this.reactionOutbox.queue(row.sender_id, { roomId, messageId: id, cursor, change });
+      }
+    });
+    this.publish(roomId, event);
+    if (userId !== row.sender_id) this.ctx.waitUntil(this.reactionOutbox.flush());
+    return { ok: true, state: next };
   }
 
   /** Resolves once no link preview is being built (tests wait on it). */
@@ -680,6 +726,7 @@ export class ChatRoom extends DurableObject<Env> {
       threadId: r.thread_id,
       flags: r.flags ?? 0,
       linkPreview: parsePreview(r.link_preview),
+      ...(r.reactions && !r.deleted_at ? { reactions: JSON.parse(r.reactions) as ReactionState } : {}),
       createdAt: r.created_at,
       editedAt: r.edited_at,
       deletedAt: r.deleted_at,
@@ -711,7 +758,7 @@ export class ChatRoom extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     const rows = sql
       .exec(
-        "SELECT cursor, payload FROM events WHERE kind IN ('message.created', 'message.edited', 'message.preview') AND instr(payload, ?) > 0",
+        "SELECT cursor, payload FROM events WHERE kind IN ('message.created', 'message.edited', 'message.preview', 'message.reaction') AND instr(payload, ?) > 0",
         id,
       )
       .toArray();
@@ -722,6 +769,8 @@ export class ChatRoom extends DurableObject<Env> {
       } else if (ev.kind === 'message.edited' && ev.id === id) {
         ev.text = '';
         ev.entities = [];
+      } else if (ev.kind === 'message.reaction' && ev.id === id) {
+        ev.change = null;
       } else if (ev.kind === 'message.preview' && ev.id === id) {
         ev.preview = null;
       } else {

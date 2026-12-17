@@ -6,6 +6,7 @@ import type {
   ActivityKind,
   ActivityResolution,
   ActivityRow,
+  ReactionNotice,
 } from '../../shared/activity';
 import type { Attachment } from '../../shared/files';
 import { PBKDF2_ITERATIONS, PRESENCE_CACHE_TTL_MS, SESSION_IDLE_REVOKE_MS } from '../../shared/limits';
@@ -26,6 +27,7 @@ import { ArmedRestore, errorDetail, storagePitr, type ArmResult, type Pitr } fro
 
 /** Per-socket state, kept in the hibernation-safe attachment. */
 interface SocketState {
+  activitySince?: number;
   sessionId: string;
   deviceLabel: string;
   visible: boolean;
@@ -148,6 +150,8 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
       return isStr(m.roomId) && isCursor(m.seq) ? (v as ClientMsg) : null;
     case 'typing':
       return isStr(m.roomId) ? (v as ClientMsg) : null;
+    case 'activity.view':
+      return typeof m.visible === 'boolean' ? v as ClientMsg : null;
     case 'presence':
       return typeof m.visible === 'boolean' && (m.roomId === null || isStr(m.roomId))
         ? (v as ClientMsg)
@@ -230,6 +234,56 @@ export class UserHub extends DurableObject<Env> {
     await this.deliver({ t: 'activity.changed' });
     this.pushActivityLater(id);
     return id;
+  }
+
+  private viewingSince(): number | undefined {
+    for (const ws of this.openSockets()) {
+      const state = ws.deserializeAttachment() as SocketState;
+      if (state.activitySince !== undefined) return state.activitySince;
+    }
+  }
+
+  /** Per-message groups stay separate across visits. Never invoke the push or unread paths. */
+  async receiveReaction({ roomId, messageId, cursor, change }: ReactionNotice): Promise<void> {
+    const { sql, kv } = this.ctx.storage;
+    const key = 'reaction-cursor:' + roomId;
+    const view = this.viewingSince();
+    const seen = kv.get<number>(ACTIVITY_SEEN) ?? 0;
+    const changed = this.ctx.storage.transactionSync(() => {
+      if ((kv.get<number>(key) ?? 0) >= cursor) return false;
+      kv.put(key, cursor);
+      const rows = sql.exec<RawActivity>(
+        "SELECT * FROM activity WHERE kind = 'message.reaction' AND ref_id = ? ORDER BY created_at DESC, id DESC",
+        messageId,
+      ).toArray().map(toActivityRow).filter(r => r.data.roomId === roomId);
+      if (!change) {
+        for (const row of rows) sql.exec('DELETE FROM activity WHERE id = ?', row.id);
+        return rows.length > 0;
+      }
+      const same = (r: {userId: string; emoji: string}) => r.userId === change.actor && r.emoji === change.emoji;
+      const existing = rows.find(row => row.data.reactions?.some(same));
+      if (change.active === !!existing) return false;
+      const target = existing ?? rows.find(r => r.createdAt > (view ?? seen));
+      const reactions = (target?.data.reactions ?? []).filter(r => !same(r));
+      if (change.active) reactions.push({userId: change.actor, emoji: change.emoji});
+      const data: ActivityData = { roomId, reactions };
+      if (!target) {
+        const createdAt = Math.max(Date.now(), seen + 1);
+        this.insertActivity({kind: 'message.reaction', actorUserId: change.actor, refId: messageId, data, createdAt});
+        if (view !== undefined) kv.put(ACTIVITY_SEEN, createdAt);
+      } else if (!reactions.length) {
+        sql.exec('DELETE FROM activity WHERE id = ?', target.id);
+      } else {
+        sql.exec('UPDATE activity SET data = ?, actor_user_id = ? WHERE id = ?',
+          JSON.stringify(data), reactions[0]!.userId, target.id);
+      }
+      return true;
+    });
+    if (changed) {
+      const at = kv.get<number>(ACTIVITY_SEEN) ?? 0;
+      if (at > seen) await this.deliver({ t: 'activity.seen', seenAt: at });
+      await this.deliver({ t: 'activity.changed' });
+    }
   }
 
   /** Inserts, prunes to the newest 200, and returns the id only if the row survived. */
@@ -422,7 +476,13 @@ export class UserHub extends DurableObject<Env> {
       return;
     }
     state.beatAt = Date.now();
+    if (msg.t === 'activity.view') {
+      // All overlapping visits share the marker from before the first device opened Activity.
+      if (msg.visible) state.activitySince = this.viewingSince() ?? this.ctx.storage.kv.get<number>(ACTIVITY_SEEN) ?? 0;
+      else delete state.activitySince;
+    }
     if (msg.t === 'presence') {
+      if (!msg.visible) delete state.activitySince;
       state.visible = msg.visible;
       state.roomId = msg.roomId;
     }

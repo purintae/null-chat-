@@ -164,3 +164,12 @@ describe('media tokens (Figma media/bg, media/ink)', () => {
     expect(contrast(light['media-ink'], over(0.65))).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+for (const [mode, p] of [['light', light], ['dark', dark]] as const) {
+  it(`reaction counts and overflow stay readable on ${mode} glass`, () => {
+    for (const backdrop of [p.bg, p.surface]) {
+      expect(contrast(p.ink, over(p.field, backdrop, 0.7))).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(p['on-primary'], p.primary)).toBeGreaterThanOrEqual(4.5);
+  });
+}

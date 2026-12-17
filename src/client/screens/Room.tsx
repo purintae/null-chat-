@@ -1,3 +1,4 @@
+import { ReactionProvider } from '../components/reactions/ReactionContext';
 import { PanelRight } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
@@ -52,15 +53,15 @@ export const LIST_SPACE: CSSProperties = {
  * layer; the header and the composer float over it (glass passed, R15: each on an iOS 26 scroll
  * edge) and follow the keyboard through CSS variables (components/room/layout.ts).
  */
-export function Room({ roomId }: { roomId: string }) {
+export function Room({ roomId, messageId }: { roomId: string; messageId?: string }) {
   const nav = useNav();
   // Keep presence in this room (no extra push) and continue sending delivery receipts.
   // Only the visible timeline may advance read receipts or follow new messages.
   const covered = nav.route.name === 'viewer';
-  const { me } = useSession();
+  const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { refreshRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -329,6 +330,13 @@ export function Room({ roomId }: { roomId: string }) {
     );
   }
 
+  const jumped = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!settled || !messageId || jumped.current === messageId) return;
+    jumped.current = messageId;
+    void jumpTo(messageId);
+  }, [settled, messageId]);
+
   // An edit or unsend that got a nack, or no ack in time.
   const failures = changeFailures[roomId] ?? 0;
   const seenFailures = useRef(failures);
@@ -450,7 +458,7 @@ export function Room({ roomId }: { roomId: string }) {
     );
   }
 
-  const view = (
+  const roomContent = (
     // overflow-clip, not hidden: a hidden-overflow box is still a scroll container that iOS can
     // scroll to show the focused composer, which would shift the whole room up.
     <div
@@ -593,6 +601,12 @@ export function Room({ roomId }: { roomId: string }) {
     </div>
   );
 
+  const view = (
+    <ReactionProvider me={me.id} peer={peerName} messages={state?.messages ?? NO_MESSAGES}
+      write={react && roomOpen && status === 'open' ? (id, emoji, active) => react(roomId, id, emoji, active) : undefined}>
+      {roomContent}
+    </ReactionProvider>
+  );
   if (!desktop) return view;
   // Desktop: the room and its panel side by side (dock), or the panel over the room's right edge
   // (float). One frame for both, so crossing 1280 px moves the panel without mounting it again.
