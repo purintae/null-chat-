@@ -5,7 +5,7 @@ import { Composer } from '../components/Composer';
 import { DropOverlay } from '../components/room/DropOverlay';
 import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
-import { usePasswordNudge } from '../components/room/PasswordNudge';
+import { focusAfterPasswordSet, usePasswordNudge } from '../components/room/PasswordNudge';
 import { useComposerTarget } from '../components/room/useComposerTarget';
 import { PANEL_BUTTON, PANEL_HEADING, RoomPanel } from '../components/room/RoomPanel';
 import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
@@ -355,7 +355,10 @@ export function Room({ roomId }: { roomId: string }) {
   const timeline = useMemo(() => buildTimeline(messages, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [messages, anchor]);
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
   const unseen = unseenCount(messages, sinceId, me.id);
-  const nudge = usePasswordNudge(!me.hasPassword && messages.some((m) => m.senderId !== me.id));
+  // Password set from the banner (F12): the banner and its button go, so focus moves on (see focusAfterPasswordSet).
+  const { banner: nudge, sheet: passwordSheet } = usePasswordNudge(!me.hasPassword && messages.some((m) => m.senderId !== me.id), (viaKeyboard) =>
+    focusAfterPasswordSet(viaKeyboard, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current }),
+  );
   // A picture or video was tapped: the viewer opens over this room, which stays mounted under it.
   const { push } = nav;
   const onOpenMedia = useCallback((_messageId: string, attachmentId: string) => push({ name: 'viewer', roomId, attachmentId }), [push, roomId]);
@@ -586,6 +589,7 @@ export function Room({ roomId }: { roomId: string }) {
 
       {menu.overlay}
       {drop.over && <DropOverlay name={peerName} />}
+      {passwordSheet}
     </div>
   );
 
