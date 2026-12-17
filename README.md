@@ -75,7 +75,8 @@ After a deploy, installed apps pick up the new code on their next open: `/sw.js`
 worker precaches the new build before it takes over (about 15 s on a slow line; the old worker keeps
 serving meanwhile). A tab left open from before the deploy should be closed and reopened once.
 
-Prod deploys so far (the plan-2 ledger has every command and bookmark):
+Prod deploys so far (the plan-2 and desktop ledgers have every command and bookmark up to `e32b94b4`; later
+rows come from `npx wrangler deployments list --env production` and the merged PRs):
 
 | Date | Version | What | Migrations |
 |---|---|---|---|
@@ -86,6 +87,19 @@ Prod deploys so far (the plan-2 ledger has every command and bookmark):
 | 2026-12-15 | `534c2083` | Liquid Glass audit: kit menus for "…" and attach, kit upgraded to the registry, kit Switch / Checkbox, solid confirm on chosen deletions, list room past the scroll edge's fade, quick glass tempo | none |
 | 2026-12-15 | `14f9f8bc` | scroll edge fade back to 28 px (the wash under the room's header took too much of the messages) | none |
 | 2026-12-15 | `e32b94b4` | desktop layout from 800 px: rail, list column, main area, room panel (docked from 1280 px, floating below), Cmd/Ctrl+K, Alt+Up/Down, reply on hover, drop files on a room | none |
+| 2026-12-16 | `d9450043` | PR #11 and #12 on main. Reliability: pending texts survive a reload and are checked against the server by message id before a manual resend; drafts stay when a partial refresh leaves out a room you still belong to; a cached room that fails to load retries once quietly; messages that arrive while the media viewer is open stay Delivered, not Read | none |
+| 2026-12-16 | `f67e0899` | PR #13: add-friend and sent-request sheets on mobile, Friends search hands off to add friend, spring motion for the shared bottom sheet, which scrolls only when its content overflows | none |
+| 2026-12-17 | `ddad7bca` | PR #14: logging out with no password and no other recent device opens a sheet that sets the password in place, then confirms the logout | none |
+| 2026-12-17 | `eab2c7bb` | PR #15: softer TextField and Composer borders that keep 3:1 contrast in both themes | none |
+| 2026-12-17 | `71c99e9b` | PR #16: the desktop empty pane follows the room list (no rooms: share a link or add a friend; rooms: pick a chat; list failed to load: no hint) | none |
+| 2026-12-17 | `58d213c3` | PR #17: one search rule for Chats, Friends, New Chat and Cmd/Ctrl+K (name, username, @username, invite link) | none |
+| 2026-12-17 | `51d2f8fb` | PR #18: New Chat and Friends show the filtered count against the total | none |
+| 2026-12-17 | `e241bc00` | PR #19: room messages fade out under the composer, and the room background continues under the iOS keyboard toolbar | none |
+
+Rollback target for the current deploy (`e241bc00`) is `51d2f8fb` (`npx wrangler rollback 51d2f8fb --env production`;
+D1 bookmark before it `00000043-00000002-00005144-53935c6b38137b9f481ff07ba316ec12`, looked up afterwards with
+`npx wrangler d1 time-travel info null-chat --env production --timestamp 2026-12-17T03:08:00Z`, no migrations). No
+deploy since `e32b94b4` ran a migration, so any version from there on rolls back without touching D1.
 
 Rollback target for the desktop deploy is `14f9f8bc` (`npx wrangler rollback 14f9f8bc --env production`; D1 bookmark before it `0000002d-00000000-00005142-14155d7d4ef867b2c7bb3ce0e11302af`, no migrations). Rollback target for the 28 px fade deploy is `534c2083` (D1 bookmark before it `0000002b-00000000-00005142-7410fc065578798da1582ad5011d4b87`). Rollback target for the 2026-12-15 audit deploy is `8d80b2ea` (`npx wrangler rollback 8d80b2ea --env production`; D1 bookmark before it `0000002a-00000000-00005142-4cb50081a6d1a64a151a73f8cf4f4b98`, no migrations). Rollback target for round 2 is `92585313` (`npx wrangler rollback 92585313 --env production`). D1 only ever
 gains columns and tables, so the older Worker runs on the newer schema. With the old code, profile photos
