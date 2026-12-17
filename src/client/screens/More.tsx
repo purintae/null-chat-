@@ -1,11 +1,13 @@
 import { Bell, ChevronRight, Copy, KeyRound, LogOut, ShieldBan, Smartphone, SquarePlus, Wrench } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SessionInfo } from '../api';
 import { copyText } from '../lib/clipboard';
-import { blockedValue, devicesValue, LOGOUT_QUESTION, logoutAsk, logoutStep, otherDeviceCount, passwordValue } from '../lib/more';
+import { blockedValue, devicesValue, LOGOUT_QUESTION, logoutAsk, otherDeviceCount, passwordValue } from '../lib/more';
 import { isStandalone } from '../lib/platform';
 import { useNav } from '../nav/NavProvider';
 import { toPath, type MorePage } from '../nav/routes';
+import { LogoutSheet } from '../pages';
+import { LoadFailed, LoadError, Loading } from '../ui/LoadError';
 import { useSession } from '../session';
 import { useListShowing, useOpenPage } from '../shell/openPage';
 import { useFriendLists } from '../useFriendLists';
@@ -74,9 +76,10 @@ export function More() {
 
   const open = (page: MorePage) => nav.push({ name: 'more', page });
 
+  const [warning, setWarning] = useState(false);
   const busy = useRef(false);
   async function signOut() {
-    if (busy.current) return;
+    if (busy.current || warning) return;
     busy.current = true;
     try {
       // Without a password, how many devices are in decides the warning, so it is asked again now
@@ -85,13 +88,8 @@ export function More() {
       // logoutAsk counts this device too: recent other devices + 1.
       const count = list ? otherDeviceCount(list, serverNow()) + 1 : null;
       const ask = logoutAsk(me.hasPassword, count);
-      const question = LOGOUT_QUESTION[ask];
-      // The long body breaks between its phrases, not inside one ("อยู่" alone on a line).
-      const body = typeof question.body === 'string' ? <Phrases text={question.body} /> : question.body;
-      const step = logoutStep(ask, await confirm({ ...question, body }));
-      // A failed sign-out is the shell's toast with "ลองใหม่" (spec 12).
-      if (step === 'sign-out') await logout();
-      else if (step === 'set-password') open('password');
+      if (ask === 'last-way-in') setWarning(true);
+      else if (await confirm(LOGOUT_QUESTION)) await logout();
     } finally {
       busy.current = false;
     }
@@ -149,6 +147,13 @@ export function More() {
           <ListRow leading={<LogOut aria-hidden />} title="ออกจากระบบ" danger onClick={() => void signOut()} />
         </li>
       </ListGroup>
+      {warning && (
+        <LoadFailed failed={<LoadError title="โหลดไม่สำเร็จ" onRetry={() => location.reload()} />}>
+          <Suspense fallback={<Loading />}>
+            <LogoutSheet onClosed={() => setWarning(false)} />
+          </Suspense>
+        </LoadFailed>
+      )}
     </Screen>
   );
 }

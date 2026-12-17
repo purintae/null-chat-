@@ -32,33 +32,11 @@ export function logoutAsk(hasPassword: boolean, sessionCount: number | null): Lo
   return sessionCount === null || sessionCount <= 1 ? 'last-way-in' : 'plain';
 }
 
-export const LOGOUT_QUESTION: Record<LogoutAsk, ConfirmOptions> = {
-  'last-way-in': {
-    title: 'ออกแล้วอาจกลับเข้ามาไม่ได้',
-    body: 'ยังไม่ได้ตั้งรหัสผ่าน และไม่มีเครื่องอื่นที่เข้าบัญชีนี้อยู่ ถ้าออกตอนนี้ จะเข้าบัญชีนี้ได้อีกทางเดียวคือขอโค้ดจาก admin',
-    confirmLabel: 'ตั้งรหัสผ่านก่อน',
-    cancelLabel: 'ออกจากระบบ',
-    destructive: 'cancel',
-    focus: 'confirm',
-  },
-  plain: {
-    title: 'ออกจากระบบเครื่องนี้?',
-    confirmLabel: 'ออกจากระบบ',
-    cancelLabel: 'ยกเลิก',
-  },
+export const LOGOUT_QUESTION: ConfirmOptions = {
+  title: 'ออกจากระบบเครื่องนี้?',
+  confirmLabel: 'ออกจากระบบ',
+  cancelLabel: 'ยกเลิก',
 };
-
-/**
- * What the answer does. A dismissed question (`null`, Escape) never signs out: in the strong
- * warning "ออกจากระบบ" is the cancel button, so cancel and dismiss must not be read as one.
- */
-export type LogoutStep = 'set-password' | 'sign-out' | 'stay';
-
-export function logoutStep(ask: LogoutAsk, answer: boolean | null): LogoutStep {
-  if (answer === null) return 'stay';
-  if (ask === 'last-way-in') return answer ? 'set-password' : 'sign-out';
-  return answer ? 'sign-out' : 'stay';
-}
 
 /** The devices page: this device first, then the others by when they were last used (newest first). */
 export function splitSessions(sessions: readonly SessionInfo[]): { current: SessionInfo | null; others: SessionInfo[] } {

@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from '@ui-sdk/react/drawer';
 import { Button } from './Button';
@@ -18,6 +18,7 @@ export function BottomSheet({
   title,
   busy = false,
   onClosed,
+  onBack,
   initialFocus,
   finalFocus,
   children,
@@ -27,6 +28,7 @@ export function BottomSheet({
   title: string;
   busy?: boolean;
   onClosed?(): void;
+  onBack?(): void;
   initialFocus?: Focus;
   /** Where focus goes once it has closed (default: back to what opened it). */
   finalFocus?: Focus;
@@ -58,7 +60,8 @@ export function BottomSheet({
       >
         <div aria-hidden className="mx-auto h-[5px] w-[36px] shrink-0 rounded-full bg-sub/40" />
         <div className="flex shrink-0 items-center justify-between gap-[12px]">
-          <DrawerTitle className="text-title font-bold">{title}</DrawerTitle>
+          {onBack && <Button kind="ghost" size="md" iconOnly icon={ArrowLeft} label="ย้อนกลับ" disabled={busy || !open} onClick={onBack} />}
+          <DrawerTitle className="min-w-0 flex-1 text-title font-bold">{title}</DrawerTitle>
           <Button kind="secondary" size="md" iconOnly icon={X} label="ปิด" disabled={busy || !open} onClick={onClose} />
         </div>
         {/* Keep the header fixed. Clip glass canvases before they create phantom scroll range. */}

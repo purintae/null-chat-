@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockedValue, devicesValue, lastUsed, LOGOUT_QUESTION, logoutAsk, logoutStep, otherDeviceCount, passwordValue, splitSessions } from '@/client/lib/more';
+import { blockedValue, devicesValue, lastUsed, LOGOUT_QUESTION, logoutAsk, otherDeviceCount, passwordValue, splitSessions } from '@/client/lib/more';
 
 describe('more tab values', () => {
   it('password row says whether one is set', () => {
@@ -38,34 +38,9 @@ describe('logoutAsk', () => {
   });
 });
 
-describe('logoutStep', () => {
-  it('strong warning: confirm sets a password, cancel ("ออกจากระบบ") signs out', () => {
-    expect(logoutStep('last-way-in', true)).toBe('set-password');
-    expect(logoutStep('last-way-in', false)).toBe('sign-out');
-  });
-  it('plain question: confirm signs out, cancel stays', () => {
-    expect(logoutStep('plain', true)).toBe('sign-out');
-    expect(logoutStep('plain', false)).toBe('stay');
-  });
-  it('a dismissed question (Escape) never signs out', () => {
-    expect(logoutStep('last-way-in', null)).toBe('stay');
-    expect(logoutStep('plain', null)).toBe('stay');
-  });
-});
-
 describe('LOGOUT_QUESTION', () => {
-  it('strong warning: "ตั้งรหัสผ่านก่อน" is the main answer and has focus, "ออกจากระบบ" the destructive cancel', () => {
-    expect(LOGOUT_QUESTION['last-way-in']).toEqual({
-      title: 'ออกแล้วอาจกลับเข้ามาไม่ได้',
-      body: 'ยังไม่ได้ตั้งรหัสผ่าน และไม่มีเครื่องอื่นที่เข้าบัญชีนี้อยู่ ถ้าออกตอนนี้ จะเข้าบัญชีนี้ได้อีกทางเดียวคือขอโค้ดจาก admin',
-      confirmLabel: 'ตั้งรหัสผ่านก่อน',
-      cancelLabel: 'ออกจากระบบ',
-      destructive: 'cancel',
-      focus: 'confirm',
-    });
-  });
   it('plain question: "ออกจากระบบ" confirms (the main answer: the visitor chose it), "ยกเลิก" cancels, focus starts on the way out', () => {
-    expect(LOGOUT_QUESTION.plain).toEqual({ title: 'ออกจากระบบเครื่องนี้?', confirmLabel: 'ออกจากระบบ', cancelLabel: 'ยกเลิก' });
+    expect(LOGOUT_QUESTION).toEqual({ title: 'ออกจากระบบเครื่องนี้?', confirmLabel: 'ออกจากระบบ', cancelLabel: 'ยกเลิก' });
   });
 });
 

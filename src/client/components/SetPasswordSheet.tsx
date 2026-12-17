@@ -25,12 +25,12 @@ export function SetPasswordSheet({ open, onClose, onDone, finalFocus }: { open: 
   return (
     <BottomSheet open={open} onClose={onClose} title="ตั้งรหัสผ่าน" busy={busy} initialFocus={() => input.current} finalFocus={finalFocus}>
       {/* Its own component, so each opening starts empty. */}
-      <Form input={input} setBusy={setBusy} onDone={onDone} />
+      <SetPasswordForm input={input} setBusy={setBusy} onDone={onDone} />
     </BottomSheet>
   );
 }
 
-function Form({ input, setBusy, onDone }: { input: RefObject<HTMLInputElement | null>; setBusy(busy: boolean): void; onDone(): void }) {
+export function SetPasswordForm({ input, setBusy, onDone }: { input: RefObject<HTMLInputElement | null>; setBusy(busy: boolean): void; onDone(): void }) {
   const { me, passwordSet, refreshMe } = useSession();
   const [password, setPassword] = useState('');
   const [shown, setShown] = useState(false);
