@@ -2,7 +2,7 @@ import { BellOff, ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-reac
 import type { MouseEvent, ReactNode } from 'react';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { useNav } from '../nav/NavProvider';
-import { GLASS_FOCUS_RING } from './Button';
+import { GLASS_FOCUS_RING, capClass } from './Button';
 import { useLayout } from './layout';
 
 /**
@@ -114,6 +114,8 @@ export function scrollEdge(edge: 'top' | 'bottom', chrome: Chrome) {
  * A 48 px icon-only glass button for a bar (back, +): clear over a scroll edge, tinted on an opaque bar.
  * On clear glass the icon keeps the kit's colour, which follows the glass's measured tone (near-black
  * on light glass, white on dark) so it reads over whatever scrolls under; on an opaque bar it is `ink`.
+ * Its 3rem grows with the iOS text size only up to 56 px (F16's lg cap; ~100 px without it at a 34 px
+ * root). At 17 px it is 51 px, under the cap, so nothing changes there.
  */
 export function BarButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick?: (event: MouseEvent<HTMLElement>) => unknown }) {
   const chrome = CHROME;
@@ -124,7 +126,7 @@ export function BarButton({ icon: Icon, label, onClick }: { icon: LucideIcon; la
       aria-label={label}
       icon={<Icon aria-hidden />}
       onClick={onClick}
-      className={`w-12 !px-0 ${chrome === 'floating' ? '' : 'bg-chip text-ink'} ${GLASS_FOCUS_RING}`}
+      className={`w-12 !px-0 ${chrome === 'floating' ? '' : 'bg-chip text-ink'} ${GLASS_FOCUS_RING} ${capClass('lg', true)}`}
     />
   );
 }
@@ -268,8 +270,10 @@ export function NavBar({
   return (
     <header className={`relative px-[16px] pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[8px] ${bar.className}`}>
       {bar.backdrop}
-      {/* The empty third column keeps the title centred on the screen, as iOS centres it. */}
-      <div className="relative grid min-h-12 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-[8px]">
+      {/* The empty third column keeps the title centred on the screen, as iOS centres it. The side
+          columns and the row follow the capped back button (BarButton), so at a big text size the
+          title's cell, F15's tap target, keeps the width the button gave back. */}
+      <div className="relative grid min-h-[min(3rem,56px)] grid-cols-[min(3rem,56px)_minmax(0,1fr)_min(3rem,56px)] items-center gap-[8px]">
         <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />
         {/* `relative` and stretched to the row: the title button's ::after covers this whole cell (F15). */}
         <div className="relative flex min-w-0 flex-col items-center justify-center self-stretch text-center">
