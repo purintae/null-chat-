@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import css from '../../src/client/styles.css?raw';
 import { AuthFrame, AuthScreen } from '@/client/ui/AuthScreen';
+import { BottomSheet } from '@/client/ui/BottomSheet';
 import { WIDE_MIN } from '@/client/ui/layout';
 
 /**
@@ -77,5 +78,56 @@ describe('way-in card (F14)', () => {
     // Nowhere else: below the breakpoint the frame is today's column.
     const outside = source.replace(media!, '');
     expect(outside).not.toMatch(/\.auth-card/);
+  });
+});
+
+/**
+ * A sheet opened from a way-in screen (the set-a-password sheet after signing up) is a centred
+ * dialog over the card on a computer (Jean chose B), not a sheet rising from the window's bottom.
+ * The sheet is portalled out of the card, so the frame tells it where it is and CSS does the rest.
+ */
+describe('way-in sheet (dialog on a computer)', () => {
+  const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  const sheet = () => document.querySelector('[data-slot="drawer-content"]');
+  const open = (
+    <BottomSheet open title="ตั้งรหัสผ่าน" onClose={() => {}}>
+      <p>x</p>
+    </BottomSheet>
+  );
+
+  it('is marked as the way-in sheet inside the way-in frame', async () => {
+    await act(async () =>
+      root.render(
+        <AuthFrame screenKey="a">
+          <AuthScreen>{open}</AuthScreen>
+        </AuthFrame>,
+      ),
+    );
+    await settle();
+    expect(sheet()).not.toBeNull();
+    expect(sheet()!.hasAttribute('data-way-in')).toBe(true);
+  });
+
+  it('is not marked anywhere else (the signed-in app keeps its sheets)', async () => {
+    await act(async () => root.render(open));
+    await settle();
+    expect(sheet()).not.toBeNull();
+    expect(sheet()!.hasAttribute('data-way-in')).toBe(false);
+  });
+
+  it('is a centred 480 px dialog with round corners and no slide, in the card media query only', () => {
+    const source = stripComments(css);
+    const media = blockBody(source, CARD_MEDIA);
+    expect(media).not.toBeNull();
+    expect(media).toMatch(/\[data-slot="drawer-viewport"\]:has\(> \[data-way-in\]\)\s*\{[^}]*justify-content: center !important/);
+    const dialog = blockBody(media!, /\[data-way-in\]\s*\{/);
+    expect(dialog).not.toBeNull();
+    expect(dialog).toContain('max-width: 480px');
+    expect(dialog).toContain('border-radius: 28px');
+    expect(dialog).toContain('translate: none !important');
+    expect(dialog).toContain('opacity: var(--drawer-progress)');
+    // Below the breakpoint (phones) the sheet is unchanged.
+    const outside = source.replace(media!, '');
+    expect(outside).not.toMatch(/data-way-in/);
   });
 });
