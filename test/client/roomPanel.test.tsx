@@ -329,7 +329,7 @@ it('1024 px: the floating panel keeps Tab inside it', async () => {
   expect(document.activeElement).toBe(last);
 });
 
-it('1024 px: the title and the room\'s picture toggle the panel, as the button does (R3)', async () => {
+it('1024 px: the title toggles the panel, as the button does, and the picture is part of its block (R3, F15)', async () => {
   await openRoom(1024);
   await click(titleButton());
   await vi.waitFor(() => expect(panel()).not.toBeNull());
@@ -337,13 +337,16 @@ it('1024 px: the title and the room\'s picture toggle the panel, as the button d
   expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
   await click(titleButton());
   expect(panel()).toBeNull();
+  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  // F15: the picture sits in the title's block (the button's ::after covers it), not a second control.
   const avatar = host.querySelector<HTMLElement>('header [data-panel-avatar]');
   expect(avatar).not.toBeNull();
-  await click(avatar);
-  await vi.waitFor(() => expect(panel()).not.toBeNull());
-  await click(avatar);
-  expect(panel()).toBeNull();
-  expect(nav.route).toEqual({ name: 'room', roomId: 'r1' });
+  expect(titleButton()!.closest('[data-title-block]')!.contains(avatar)).toBe(true);
+  expect(avatar!.closest('button')).toBeNull();
+  expect(avatar!.hasAttribute('tabindex')).toBe(false);
+  const roomHeader = titleButton()!.closest('header')!;
+  const controls = [...roomHeader.querySelectorAll<HTMLElement>('button, [tabindex]')];
+  expect(controls).toEqual([titleButton(), panelButton()]);
 });
 
 it('1024 px: a click on the room closes the floating panel', async () => {

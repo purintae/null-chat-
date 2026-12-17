@@ -380,14 +380,14 @@ export function Room({ roomId }: { roomId: string }) {
     back?.focus({ preventScroll: true });
   }
 
-  /** The bar's button, the title and the picture (R3): each opens the panel, or closes it. */
+  /** The bar's button and the title block, picture included (R3, F15): each opens the panel, or closes it. */
   function togglePanel() {
     toggledNow.current = true;
     if (panelOpen) {
       closePanel(true);
       return;
     }
-    // Focus comes back to what opened it; the picture is out of the tab order, so it hands over to the button.
+    // Focus comes back to what opened it (the title or the bar's button); anything else hands over to the button.
     const at = document.activeElement;
     const fromBar = at instanceof HTMLElement && topBar.current?.contains(at) && !at.closest('[aria-hidden="true"]');
     panelOpener.current = fromBar ? at : panelButton.current;
@@ -467,12 +467,12 @@ export function Room({ roomId }: { roomId: string }) {
           title={summary ? (peer ? peerName : 'แชท') : undefined}
           subtitle={subtitle}
           // Desktop: the 40 px slot is there from the first frame, so the bar does not appear when the room's summary arrives.
-          // The picture toggles the panel as the title does (R3); for the mouse only, the title being the same control.
+          // The picture is part of the title's block (F15), so a click on it toggles the panel as the title does (R3).
           leading={
             peer ? (
-              <button type="button" tabIndex={-1} aria-hidden data-panel-avatar onClick={togglePanel} className="shrink-0 cursor-pointer rounded-full">
+              <span aria-hidden data-panel-avatar className="shrink-0">
                 <Avatar name={peerName} size={40} avatarId={peer.avatarId} />
-              </button>
+              </span>
             ) : (
               <span aria-hidden className="size-[40px] shrink-0" />
             )

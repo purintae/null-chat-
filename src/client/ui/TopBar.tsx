@@ -2,7 +2,7 @@ import { BellOff, ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-reac
 import type { MouseEvent, ReactNode } from 'react';
 import { GlassButton } from '@/components/liquid-glass/glass-button';
 import { useNav } from '../nav/NavProvider';
-import { FOCUS_RING, GLASS_FOCUS_RING } from './Button';
+import { GLASS_FOCUS_RING } from './Button';
 import { useLayout } from './layout';
 
 /**
@@ -145,6 +145,20 @@ export function LargeTitleBar({ title, action, below }: { title: string; action?
 }
 
 /**
+ * F15: a tappable title's button holds only the name, so the heading and the button's name stay the
+ * title, but its ::after covers the nearest positioned box: the phone's whole middle cell, or the
+ * desktop's picture + name + status block. That block (`data-title-block`) draws the pressed / hover
+ * fill and the focus ring, so the button has no ring of its own.
+ */
+const TITLE_BUTTON = 'cursor-pointer after:absolute after:inset-0 focus-visible:outline-none';
+/**
+ * FOCUS_RING (ui/Button) on the block while its button has keyboard focus; a test keeps the two equal.
+ * `button:` and not any descendant: pages focus their h1 from script as a ring-less landing spot
+ * (PageFrame, the password nudge), and that h1 sits in this block.
+ */
+const BLOCK_RING = 'has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-ink';
+
+/**
  * A stacked page's header: back (GlassButton lg), the title in the middle and a line under it.
  * With `onTitleTap` the title is a button with a chevron on the phone (the room's name opens the
  * friend); on the desktop it has none (it toggles the room's panel).
@@ -201,30 +215,49 @@ export function NavBar({
   if (wide) {
     const showBack = depth > 1;
     const empty = !showBack && !hasTitle && !leading && !trailing;
+    const tappable = hasTitle && onTitleTap;
+    const titleColumn = (
+      <div className={`flex min-w-0 flex-col justify-center ${tappable ? '' : 'flex-1'}`}>
+        {hasTitle && (
+          <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-semibold text-ink">
+            {/* No chevron here: the title toggles the room's panel, it opens no page (BR-1, Figma). */}
+            {onTitleTap ? (
+              <button type="button" onClick={onTitleTap} className={`flex min-w-0 items-center ${TITLE_BUTTON}`}>
+                <span className="truncate">{title}</span>
+              </button>
+            ) : (
+              <span className="truncate">{title}</span>
+            )}
+            {mutedMark}
+          </h1>
+        )}
+        <p aria-live="polite" className="max-w-full truncate text-[14px] leading-[18px] text-sub">
+          {subtitle}
+        </p>
+      </div>
+    );
     return (
       <>
         {!empty && (
           <header className="relative flex h-[64px] items-center gap-[12px] border-b border-line bg-bg px-[20px]">
             {showBack && <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />}
-            {leading}
-            <div className="flex min-w-0 flex-1 flex-col justify-center">
-              {hasTitle && (
-                <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-semibold text-ink">
-                  {/* No chevron here: the title toggles the room's panel, it opens no page (BR-1, Figma). */}
-                  {onTitleTap ? (
-                    <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center rounded-[8px] ${FOCUS_RING}`}>
-                      <span className="truncate">{title}</span>
-                    </button>
-                  ) : (
-                    <span className="truncate">{title}</span>
-                  )}
-                  {mutedMark}
-                </h1>
-              )}
-              <p aria-live="polite" className="max-w-full truncate text-[14px] leading-[18px] text-sub">
-                {subtitle}
-              </p>
-            </div>
+            {tappable ? (
+              // F15: the picture, the name and the status are one target; the button's ::after covers the block.
+              <div className="flex min-w-0 flex-1 items-center">
+                <div
+                  data-title-block
+                  className={`relative -mx-[8px] flex min-h-[48px] min-w-0 items-center gap-[12px] rounded-[12px] px-[8px] [@media(hover:hover)]:has-[button:hover]:bg-chip has-[button:active]:bg-chip ${BLOCK_RING}`}
+                >
+                  {leading}
+                  {titleColumn}
+                </div>
+              </div>
+            ) : (
+              <>
+                {leading}
+                {titleColumn}
+              </>
+            )}
             {trailing}
           </header>
         )}
@@ -238,23 +271,37 @@ export function NavBar({
       {/* The empty third column keeps the title centred on the screen, as iOS centres it. */}
       <div className="relative grid min-h-12 grid-cols-[3rem_minmax(0,1fr)_3rem] items-center gap-[8px]">
         <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />
-        <div className="flex min-w-0 flex-col items-center text-center">
-          {title !== undefined && title !== null && (
-            <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
-              {onTitleTap ? (
-                <button type="button" onClick={onTitleTap} className={`flex min-w-0 cursor-pointer items-center gap-[2px] rounded-[8px] ${FOCUS_RING}`}>
+        {/* `relative` and stretched to the row: the title button's ::after covers this whole cell (F15). */}
+        <div className="relative flex min-w-0 flex-col items-center justify-center self-stretch text-center">
+          {hasTitle && onTitleTap ? (
+            <div
+              data-title-block
+              className={`flex min-h-[44px] max-w-full min-w-0 flex-col items-center justify-center rounded-[12px] px-[12px] has-[button:active]:bg-chip ${BLOCK_RING}`}
+            >
+              <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
+                <button type="button" onClick={onTitleTap} className={`flex min-w-0 items-center gap-[2px] ${TITLE_BUTTON}`}>
                   <span className="truncate">{title}</span>
                   <ChevronRight aria-hidden className="size-4 shrink-0 text-sub" />
                 </button>
-              ) : (
-                <span className="truncate">{title}</span>
+                {mutedMark}
+              </h1>
+              <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
+                {subtitle}
+              </p>
+            </div>
+          ) : (
+            <>
+              {hasTitle && (
+                <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
+                  <span className="truncate">{title}</span>
+                  {mutedMark}
+                </h1>
               )}
-              {mutedMark}
-            </h1>
+              <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
+                {subtitle}
+              </p>
+            </>
           )}
-          <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
-            {subtitle}
-          </p>
         </div>
       </div>
       {below && <div className="relative mt-[8px]">{below}</div>}

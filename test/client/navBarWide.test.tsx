@@ -165,3 +165,61 @@ it('1024 px: a tappable title has no chevron; 393 px: it keeps the phone\'s chev
   await mount(393, bar);
   expect(title()!.querySelector('svg.lucide-chevron-right')).not.toBeNull();
 });
+
+// F15 (option C): the name and the status are one tap target. The button keeps only the name, and its
+// ::after stretches over the phone's middle column or the desktop's block; the block draws the
+// pressed / hover fill and the ring.
+it('393 px: the name and the status are one block, the button stretches over the middle cell (F15)', async () => {
+  const { NavBar } = await import('@/client/ui/TopBar');
+  await mount(393, <NavBar onBack={() => {}} title="Mint" subtitle="ออนไลน์" onTitleTap={() => {}} />);
+  const button = header()!.querySelector<HTMLButtonElement>('h1 button')!;
+  expect(button.textContent).toBe('Mint');
+  expect(host.querySelector('h1')!.textContent).toBe('Mint');
+  const block = button.closest<HTMLElement>('[data-title-block]');
+  expect(block).not.toBeNull();
+  const status = block!.querySelector('p[aria-live="polite"]');
+  expect(status?.textContent).toBe('ออนไลน์');
+  expect(button.contains(status)).toBe(false);
+  for (const c of ['min-h-[44px]', 'rounded-[12px]', 'has-[button:active]:bg-chip', 'has-[button:focus-visible]:outline-2']) {
+    expect(block!.className).toContain(c);
+  }
+  expect(block!.className.split(' ')).not.toContain('relative');
+  expect(block!.className).not.toContain('has-[button:hover]');
+  expect(block!.parentElement!.className).toContain('relative');
+  expect(block!.parentElement!.className).toContain('self-stretch');
+  for (const c of ['after:absolute', 'after:inset-0', 'focus-visible:outline-none']) expect(button.className).toContain(c);
+  expect(button.className).not.toContain('focus-visible:outline-2');
+  // The block's ring is ui/Button's FOCUS_RING, moved from the button to the block.
+  const { FOCUS_RING } = await import('@/client/ui/Button');
+  for (const c of FOCUS_RING.split(' ')) expect(block!.className.split(' ')).toContain(c.replace('focus-visible:', 'has-[button:focus-visible]:'));
+});
+
+it('1024 px: the picture, the name and the status are one block (F15)', async () => {
+  const { NavBar } = await import('@/client/ui/TopBar');
+  const onTitleTap = vi.fn();
+  await mount(
+    1024,
+    <NavBar onBack={() => {}} title="Mint" subtitle="กำลังพิมพ์…" leading={<i data-testid="lead" />} onTitleTap={onTitleTap} />,
+  );
+  const button = header()!.querySelector<HTMLButtonElement>('h1 button')!;
+  const block = button.closest<HTMLElement>('[data-title-block]')!;
+  expect(block.querySelector('[data-testid="lead"]')).not.toBeNull();
+  expect(block.querySelector('p[aria-live="polite"]')?.textContent).toBe('กำลังพิมพ์…');
+  for (const c of ['relative', 'min-h-[48px]', '-mx-[8px]', '[@media(hover:hover)]:has-[button:hover]:bg-chip', 'has-[button:active]:bg-chip', 'has-[button:focus-visible]:outline-2']) {
+    expect(block.className).toContain(c);
+  }
+  expect(button.className).toContain('after:inset-0');
+  await act(async () => button.click());
+  expect(onTitleTap).toHaveBeenCalledTimes(1);
+});
+
+it('without onTitleTap there is no block, on either width (F15)', async () => {
+  const { NavBar } = await import('@/client/ui/TopBar');
+  const bar = <NavBar onBack={() => {}} title="Mint" subtitle="ออนไลน์" />;
+  await mount(393, bar);
+  expect(host.querySelector('[data-title-block]')).toBeNull();
+  await act(async () => root.unmount());
+  host.remove();
+  await mount(1024, bar);
+  expect(host.querySelector('[data-title-block]')).toBeNull();
+});
