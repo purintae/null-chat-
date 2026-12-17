@@ -22,7 +22,7 @@ export type TextFieldProps = {
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'value' | 'onChange'>;
 
 /**
- * A plain input (not glass, spec 11.1): 48 px, rounded-3xl, `field` on `field-stroke`.
+ * A plain input (not glass, spec 11.1): 48 px, rounded-3xl, `field-fill` on `field-stroke`.
  * Its row is a 48 px row, so a button beside it is `lg`.
  */
 export function TextField({ id, label, value, onChange, hint, error, action, hideLabel = false, className = '', ...rest }: TextFieldProps) {
@@ -42,7 +42,7 @@ export function TextField({ id, label, value, onChange, hint, error, action, hid
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
           // The error border is 1 px wider: the side padding gives that pixel back so the text stays put.
-          className={`h-12 w-full min-w-0 flex-1 rounded-3xl bg-field text-body text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface disabled:text-sub ${error ? 'border-2 border-danger px-[15px]' : 'border border-field-stroke px-4'} ${FOCUS_RING}`}
+          className={`h-12 w-full min-w-0 flex-1 rounded-3xl bg-field-fill text-body text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface disabled:text-sub ${error ? 'border-2 border-danger px-[15px]' : 'border border-field-stroke px-4'} ${FOCUS_RING}`}
           {...rest}
         />
         {action}
