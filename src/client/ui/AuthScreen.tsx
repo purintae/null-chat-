@@ -31,7 +31,8 @@ export function AuthScreen({ bar, children, footer }: { bar?: ReactNode; childre
 
 /**
  * The frame the way-in screens (and the steps right after signing up) show in: one centred column
- * as wide as the signed-in app's, the screen inside sliding with the navigator's page transitions
+ * as wide as the signed-in app's (on a computer, a card 680 px tall centred on screen: `auth-card`,
+ * styles.css, F14), the screen inside sliding with the navigator's page transitions
  * (`nav-page`, styles.css). A new `screenKey` is a new screen: its title (h1) takes focus, so
  * keyboard and screen reader users start there, as on the shell's pages. The first screen takes it
  * only with `focusFirst` (the screen after signing up replaces the one that had focus; a page load
@@ -58,7 +59,7 @@ function Frame({ screenKey, focusFirst = false, children }: { screenKey: string;
   const ref = useRef<HTMLDivElement>(null);
   useFocusTitle(ref, screenKey, focusFirst);
   return (
-    <div className="app-shell relative mx-auto w-full max-w-[560px] overflow-clip min-[600px]:border-x min-[600px]:border-line">
+    <div className="app-shell auth-card relative mx-auto w-full max-w-[560px] overflow-clip min-[600px]:border-x min-[600px]:border-line">
       <div key={screenKey} ref={ref} className="nav-page absolute inset-0 bg-bg">
         {children}
       </div>
