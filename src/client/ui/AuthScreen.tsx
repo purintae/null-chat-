@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Button } from './Button';
 import { LoadFailed } from './LoadError';
+import { InWayIn } from './inWayIn';
 
 /**
  * A screen of the way in (sign-up, the install guide, "มีบัญชีอยู่แล้ว"…): its only scroll container
@@ -61,7 +62,8 @@ function Frame({ screenKey, focusFirst = false, children }: { screenKey: string;
   return (
     <div className="app-shell auth-card relative mx-auto w-full max-w-[560px] overflow-clip min-[600px]:border-x min-[600px]:border-line">
       <div key={screenKey} ref={ref} className="nav-page absolute inset-0 bg-bg">
-        {children}
+        {/* Its sheets know they open over the way in (a dialog on a computer: BottomSheet). */}
+        <InWayIn.Provider value>{children}</InWayIn.Provider>
       </div>
     </div>
   );

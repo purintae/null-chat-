@@ -22,3 +22,12 @@ sheet ทุกอันใช้ `ui/BottomSheet.tsx` (Drawer ของ UI SDK)
 - **ทำด้วย CSS:** `AuthFrame` บอก `BottomSheet` ผ่าน context ว่าอยู่ในกรอบทางเข้า `BottomSheet` ใส่ `data-way-in` ที่ตัว sheet แล้ว CSS ใน media query ของการ์ดจัดเป็น dialog (viewport `:has(> [data-way-in])` จัดกลาง) Drawer ยังดูแล focus trap, Esc, พื้นมืด, inert ตามเดิม
 - **การเคลื่อนไหว:** ปิด `translate` ของ Drawer แล้วใช้ `--drawer-progress` ที่ Drawer ตั้งเอง ทำ opacity กับ scale จึงใช้ฟิสิกส์ความเร็วเดิม และหยุดเองเมื่อผู้ใช้ตั้ง reduced motion ตามที่ Drawer ทำ
 - **เทสต์:** sheet ในกรอบทางเข้ามี `data-way-in` นอกกรอบไม่มี · กฎ `[data-way-in]` อยู่ใน media query ของการ์ดเท่านั้น
+- **context อยู่ไฟล์ของตัวเอง** (`ui/inWayIn.ts`) เพื่อให้กรอบทางเข้าที่อยู่ใน chunk แรกไม่ต้องดึง Drawer มาด้วย JS ตอนเปิด 226.58 KB (เดิม 226.54 งบ 236)
+
+## ตรวจในเบราว์เซอร์ (17 ธ.ค. 2026, local dev)
+ภาพ: `2026-12-17-way-in-sheet-before-after.png` (ซ้าย ตอนนี้ 1440×900 · กลาง แบบ B 1440×900 · ขวา 390×844 ไม่เปลี่ยน)
+- 1440×900 และ 800×900: dialog กว้าง 480 อยู่กลางจอ (y 300–600) มุม 28 px ไม่มีแถบจับ focus อยู่ที่ช่องรหัสผ่าน ข้อความผิดพลาดอยู่ใต้ช่องใน dialog Esc ปิดแล้ว focus กลับปุ่ม "ตั้งรหัสผ่านเลย"
+- ตอนเปิด: ไม่เลื่อน (translate none) opacity 0 → 0.57 → 0.95 → 1 และ scale 0.96 → 1 ใน 300 ms
+- 390×844, 799×900 และ 1280×599: sheet จากขอบล่างเหมือนเดิม มุมบนโค้ง 28 มีแถบจับ
+- sheet "ออกจากระบบ" ในแอปหลัง login ที่ 1440×900 ยังขึ้นจากขอบล่างเหมือนเดิม
+- Worker 402, Client 1,111 ผ่าน · typecheck · build ผ่าน

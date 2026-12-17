@@ -154,6 +154,31 @@ body {
     border: 1px solid var(--color-line);
     border-radius: 24px;
   }
+
+  /*
+    A sheet opened from a way-in screen (the set-a-password sheet after signing up) is a centred
+    dialog over the card here, not a sheet rising from the window's bottom past it (Jean chose B).
+    BottomSheet marks it data-way-in. The drawer sets its viewport's layout inline, hence
+    !important; it keeps the focus trap, Escape, the dim and the inert page. Instead of sliding
+    up it fades and grows from 96%, driven by the drawer's own progress (so reduced motion holds).
+  */
+  [data-slot="drawer-viewport"]:has(> [data-way-in]) {
+    justify-content: center !important;
+  }
+  [data-way-in] {
+    max-width: 480px;
+    border-radius: 28px;
+    padding-top: 20px;
+    padding-bottom: 24px;
+    box-shadow: 0 8px 32px rgb(0 0 0 / 0.16);
+    translate: none !important;
+    opacity: var(--drawer-progress);
+    scale: calc(0.96 + 0.04 * var(--drawer-progress));
+  }
+  [data-way-in]::after,
+  [data-way-in] > [data-grabber] {
+    display: none;
+  }
 }
 
 /*
