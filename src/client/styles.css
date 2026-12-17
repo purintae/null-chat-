@@ -44,7 +44,8 @@
   --color-primary: #2b2723;
   --color-on-primary: #faf8f5;
   --color-field: #ffffff;
-  --color-field-stroke: #cfc9c0;
+  --color-field-fill: #f5f1eb;
+  --color-field-stroke: #8f887f;
   --color-placeholder: #6e685f;
   --color-avatar: #e6e1d9;
   --color-attention: #f2eadb;
@@ -90,7 +91,8 @@
     --color-primary: #eeeae4;
     --color-on-primary: #161412;
     --color-field: #201d1a;
-    --color-field-stroke: #4a453f;
+    --color-field-fill: #282420;
+    --color-field-stroke: #746d64;
     --color-placeholder: #9c958b;
     --color-avatar: #2e2a26;
     --color-attention: #2a251e;

@@ -51,7 +51,8 @@ const TEXT_PAIRS: [string, string][] = [
   ['mine-meta', 'bubble-mine'],
   ['peer-meta', 'bubble-peer'],
   ['on-primary', 'primary'],
-  ['placeholder', 'field'],
+  ['placeholder', 'field-fill'],
+  ['ink', 'field-fill'],
   ['danger', 'bg'],
   ['on-primary', 'danger'],
   ['ink', 'attention'],
@@ -64,6 +65,10 @@ const TEXT_PAIRS: [string, string][] = [
 ];
 const GRAPHIC_PAIRS: [string, string][] = [
   ['online', 'bg'],
+  ['field-stroke', 'bg'],
+  ['field-stroke', 'surface'],
+  ['field-stroke', 'field-fill'],
+  ['danger', 'field-fill'],
   // The plain Switch these guarded is gone: SwitchRow now draws the kit's Switch, whose off track
   // and knob are the kit's own colours and are not checked here (accepted, README › Liquid Glass).
   // The pairs stay for what still uses them: `sub` edges and `primary` on the page and in groups.
@@ -76,12 +81,12 @@ const GRAPHIC_PAIRS: [string, string][] = [
 
 const TOKENS = [
   'bg', 'surface', 'chip', 'bubble-peer', 'bubble-mine', 'on-mine', 'mine-meta', 'peer-meta',
-  'line', 'ink', 'sub', 'primary', 'on-primary', 'field', 'field-stroke', 'placeholder',
+  'line', 'ink', 'sub', 'primary', 'on-primary', 'field', 'field-fill', 'field-stroke', 'placeholder',
   'avatar', 'attention', 'online', 'danger',
 ];
 
 describe('design token contrast', () => {
-  it('defines all 20 tokens for light and dark', () => {
+  it('defines all required tokens for light and dark', () => {
     for (const t of TOKENS) {
       expect(light[t], `light ${t}`).toBeDefined();
       expect(dark[t], `dark ${t}`).toBeDefined();

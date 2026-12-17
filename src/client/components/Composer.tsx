@@ -200,7 +200,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           }}
           onKeyDown={onKeyDown}
           aria-describedby={replyTo || editing ? COMPOSER_CONTEXT_ID : undefined}
-          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
+          className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field-fill px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
         />
         <Button
           type="submit"
