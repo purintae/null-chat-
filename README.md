@@ -98,8 +98,11 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-17 | `fedd567c` | PR #21: the room's set-a-password banner has "ตั้งเลย", which opens the set-password sheet over the room (F12) | none |
 | 2026-12-17 | `9d32cd0d` | PR #23: "มีบัญชีอยู่แล้ว" offers signing in with an admin code under the two ways in (F13) | none |
 | 2026-12-17 | `68486247` | PRs #24–#27: Activity accept/decline names include who is asking (F17); entry pages are a centred 680 px card on screens 800 px and wider (F14); the room keeps space for messages at large text sizes and on short screens, with a one-line password banner there (F16); the room header's name and status are one tap target (F15) | none |
+| 2026-12-17 | `db80bbc2` | PRs #29–#30: the header's back and + buttons stop growing at 56 px at large text sizes; on screens 800 px and wider the way-in set-password sheet is a centred dialog | none |
 
-Rollback target for the current deploy (`68486247`) is `9d32cd0d` (`npx wrangler rollback 9d32cd0d --env production`;
+Rollback target for the current deploy (`db80bbc2`) is `68486247` (`npx wrangler rollback 68486247 --env production`;
+D1 bookmark before it `00000049-00000000-00005144-d189f9d2d83a831071b92760119d3372`, recorded at 2026-12-17T08:19:35Z just before
+the deploy, no migrations). Rollback target for the PRs #24–#27 deploy (`68486247`) is `9d32cd0d` (`npx wrangler rollback 9d32cd0d --env production`;
 D1 bookmark before it `00000048-00000000-00005144-c2f2465fe37def8800d09700bb36820d`, recorded at 2026-12-17T05:31:19Z just before
 the deploy, no migrations). Rollback target for the PR #23 deploy (`9d32cd0d`) is `fedd567c` (`npx wrangler rollback fedd567c --env production`;
 D1 bookmark before it `00000047-00000000-00005144-7edda1d069b6f7b4dd543d014ea23684`, no migrations). Rollback target for the PR #21 deploy (`fedd567c`) is `e241bc00` (`npx wrangler rollback e241bc00 --env production`;
