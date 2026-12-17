@@ -522,6 +522,17 @@ export function Room({ roomId }: { roomId: string }) {
         style={{ bottom: 'var(--kb, 0px)' }}
         className={`absolute inset-x-0 z-10 px-[16px] pt-[8px] pb-[max(8px,calc(var(--safe-b,env(safe-area-inset-bottom))_+_4px))] ${bottomChrome.className}`}
       >
+        {/* Fade the existing wash to solid behind the composer, then cover the transparent
+            iOS keyboard toolbar. Keep this out of the measured bar height. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0"
+          style={{
+            bottom: 'calc(0px - var(--kb, 0px))',
+            height: 'calc(var(--kb, 0px) + min(32px, var(--kb, 0px)))',
+            background: 'linear-gradient(to bottom, transparent, var(--color-bg) min(32px, var(--kb, 0px)))',
+          }}
+        />
         {bottomChrome.backdrop}
         <div className="relative">
           {slot === 'closed' && summary ? (
