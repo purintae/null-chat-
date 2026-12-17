@@ -11,6 +11,7 @@ import { ListRow } from '../ui/ListRow';
 import { LoadError, Loading } from '../ui/LoadError';
 import { Screen } from '../ui/Screen';
 import { SearchField } from '../ui/SearchField';
+import { FriendCount } from './FriendCount';
 import { NavBar } from '../ui/TopBar';
 
 /**
@@ -46,36 +47,36 @@ export function FriendPicker() {
     body = <p className="px-[32px] py-[48px] text-center text-secondary text-sub">ไม่พบเพื่อนที่ตรงกับคำค้นหา</p>;
   } else {
     body = (
-      <>
-        <h2 className="px-[16px] pt-[12px] pb-[4px] text-caption font-bold text-sub">เพื่อน {friends.length} คน</h2>
-        <ul>
-          {shown.map((p) => {
-            // Presence from the rooms list, as on the friends tab (one source for every dot).
-            const online = peerOnline(p);
-            return (
-              <li key={p.userId}>
-                <ListRow
-                  leading={<Avatar name={p.profileName} avatarId={p.avatarId} size={48} online={online} />}
-                  title={p.profileName}
-                  subtitle={p.username}
-                  label={friendRowLabel(p, online)}
-                  // A friend always has a direct room; without one the row just can't be opened.
-                  onClick={p.roomId ? () => nav.replace({ name: 'room', roomId: p.roomId! }) : undefined}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </>
+      <ul>
+        {shown.map((p) => {
+          // Presence from the rooms list, as on the friends tab (one source for every dot).
+          const online = peerOnline(p);
+          return (
+            <li key={p.userId}>
+              <ListRow
+                leading={<Avatar name={p.profileName} avatarId={p.avatarId} size={48} online={online} />}
+                title={p.profileName}
+                subtitle={p.username}
+                label={friendRowLabel(p, online)}
+                // A friend always has a direct room; without one the row just can't be opened.
+                onClick={p.roomId ? () => nav.replace({ name: 'room', roomId: p.roomId! }) : undefined}
+              />
+            </li>
+          );
+        })}
+      </ul>
     );
   }
 
   return (
     <Screen bar={<NavBar onBack={nav.back} title="แชทใหม่" />}>
       {friends !== null && friends.length > 0 && (
-        <div className="px-[16px] py-[8px]">
-          <SearchField value={query} onChange={setQuery} label="ค้นหาเพื่อน" />
-        </div>
+        <>
+          <div className="px-[16px] py-[8px]">
+            <SearchField value={query} onChange={setQuery} label="ค้นหาเพื่อน" />
+          </div>
+          <FriendCount query={query} shown={shown.length} total={friends.length} />
+        </>
       )}
       {body}
     </Screen>
