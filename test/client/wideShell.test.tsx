@@ -204,6 +204,28 @@ it('at 1024 px: the rail with the four tabs, the chats list and the empty main a
   expect(host.querySelector('[role="tablist"]')).toBeNull();
 });
 
+it.each([393, 1024])('New Chat counts the filtered friends at %i px and restores the total on clear', async (width) => {
+  await (await import('@/client/pages')).FriendPicker.preload();
+  await mount(width, { name: 'newChat' });
+  await vi.waitFor(() => expect(text('เพื่อน 2 คน')).toBe(true));
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="ค้นหาเพื่อน"]')!;
+  const query = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await query('   ');
+  expect(text('เพื่อน 2 คน')).toBe(true);
+  await query('@mint');
+  expect(text('พบ 1 จาก 2 คน')).toBe(true);
+  await query('aaaaaa');
+  expect(text('พบ 2 จาก 2 คน')).toBe(true);
+  await query('missing');
+  expect(text('ไม่พบเพื่อนที่ตรงกับคำค้นหา')).toBe(true);
+  expect(text('พบ 0 จาก 2 คน')).toBe(true);
+  await click(row('ล้างคำค้นหา'));
+  expect(text('เพื่อน 2 คน')).toBe(true);
+});
+
 it('Chats filters by @username and invite link without searching message previews', async () => {
   await mount(393);
   await vi.waitFor(() => expect(row('Mint')).toBeDefined());

@@ -1,6 +1,7 @@
 import { ChevronRight, Plus, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { usernameFromInput, isUsernameFormat } from '@/shared/names';
+import { FriendCount } from '../components/FriendCount';
 import { FriendOverlay } from '../components/FriendOverlay';
 import { filterPeople, friendRowLabel, sortPeople } from '../lib/friends';
 import { useNav } from '../nav/NavProvider';
@@ -52,9 +53,7 @@ export function Friends() {
   } else {
     body = (
       <section aria-labelledby="friends-count">
-        <h2 id="friends-count" className={shown.length ? 'px-[16px] pt-[12px] pb-[4px] text-caption font-bold text-sub' : 'sr-only'}>
-          {query.trim() ? 'พบ ' + shown.length + ' จาก ' + friends.length + ' คน' : 'เพื่อน ' + friends.length + ' คน'}
-        </h2>
+        <FriendCount id="friends-count" query={query} shown={shown.length} total={friends.length} />
         {shown.length === 0 ? (
           <div className="flex flex-col items-center gap-4 px-4 py-12">
             <p className="text-secondary text-sub">ไม่พบในรายชื่อเพื่อน</p>
