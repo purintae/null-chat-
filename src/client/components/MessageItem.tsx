@@ -93,6 +93,12 @@ export function MessageItem(p: Props) {
   const deleted = message.deletedAt !== null;
   const failed = message.status === 'failed';
   const reactions = useReactions();
+  const [heart, setHeart] = useState(0);
+  useEffect(() => {
+    if (!heart) return;
+    const timer = setTimeout(() => setHeart(0), 550);
+    return () => clearTimeout(timer);
+  }, [heart]);
   const enabled = canReact(reactions, message);
   const menuable = hasActions(actions) || enabled;
   const lastTap = useRef<Tap | null>(null);
@@ -203,7 +209,8 @@ export function MessageItem(p: Props) {
         tap.t - origin.t < DOUBLE_TAP_MS && Math.hypot(tap.x - origin.x, tap.y - origin.y) <= 8) {
       if (isDoubleTap(lastTap.current, tap)) {
         lastTap.current = null;
-        reactions?.toggle(message, '❤️');
+        reactions?.select(message, '❤️');
+        setHeart(n => n + 1);
       } else lastTap.current = tap;
     } else lastTap.current = null;
     if (t && e.type === 'pointerup' && swipeArmed(t)) p.onSwipeReply();
@@ -271,6 +278,9 @@ export function MessageItem(p: Props) {
             sliding ? 'transition-[scale,box-shadow]' : 'transition-[scale,box-shadow,translate]'
           } duration-200 ease-out ${wide ? 'w-[262px] overflow-hidden' : 'gap-[4px] px-[14px] py-[9px]'} ${bubble} ${failed ? 'opacity-75' : ''} ${lift} ${ring} ${FOCUS_RING}`}
         >
+          {heart > 0 && !deleted && (
+            <span key={heart} aria-hidden className="reaction-heart pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-[inherit] text-[32px]">❤️</span>
+          )}
           {p.reply && !deleted && (
             <div className={wide ? 'px-[14px] pt-[9px]' : 'contents'}>
               <ReplyQuote reply={p.reply} mine={mine} tabStop={p.tabStop} onJump={p.onJumpToReply} />

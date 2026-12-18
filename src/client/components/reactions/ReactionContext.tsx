@@ -15,8 +15,10 @@ export interface Panel {
 interface Controls {
   me: string;
   peer: string;
+  avatarId?: string | null;
   writable: boolean;
-  toggle(message: LocalMessage, emoji: string): void;
+  select(message: LocalMessage, emoji: string): void;
+  remove(message: LocalMessage, emoji: string): void;
   open(panel: Panel): void;
   panel: Panel | null;
 }
@@ -27,10 +29,11 @@ export function canReact(c: Controls | null, m: LocalMessage) {
   return !!c?.writable && m.status === 'sent' && m.deletedAt === null && m.type !== 'system';
 }
 
-export function ReactionProvider({ messages, me, peer, write, children }: {
+export function ReactionProvider({ messages, me, peer, avatarId, write, children }: {
   messages: ReadonlyMap<string, LocalMessage>;
   me: string;
   peer: string;
+  avatarId?: string | null;
   write?: (id: string, emoji: string, active: boolean) => void;
   children: ReactNode;
 }) {
@@ -40,17 +43,18 @@ export function ReactionProvider({ messages, me, peer, write, children }: {
   useEffect(() => {
     if (gone && panel) open(null);
   }, [panel, gone]);
-  function toggle(m: LocalMessage, emoji: string) {
+  function change(m: LocalMessage, emoji: string, active: boolean) {
     if (!write || m.deletedAt !== null || m.status !== 'sent') return;
     const items = messages.get(m.id)?.reactions?.items ?? EMPTY;
-    write(m.id, emoji, !items.some(r => r.emoji === emoji && r.userId === me));
+    if (items.some(r => r.emoji === emoji && r.userId === me) !== active) write(m.id, emoji, active);
   }
   return (
-    <Context.Provider value={{ me, peer, writable: !!write, toggle, open, panel }}>
+    <Context.Provider value={{ me, peer, avatarId, writable: !!write, open, panel,
+      select: (m, emoji) => change(m, emoji, true), remove: (m, emoji) => change(m, emoji, false) }}>
       {children}
       {panel && message && !gone && (
         <Suspense fallback={null}>
-          <ReactionPanel key={panel.id} panel={panel} message={message} onClose={() => open(null)} />
+          <ReactionPanel key={panel.id + ':' + panel.hover} panel={panel} message={message} onClose={() => open(null)} />
         </Suspense>
       )}
     </Context.Provider>

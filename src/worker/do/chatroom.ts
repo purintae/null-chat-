@@ -1,4 +1,4 @@
-import { applyReaction, type ReactionState } from '../../shared/reactions';
+import { applyReaction, singleReactions, type ReactionState } from '../../shared/reactions';
 import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
@@ -376,9 +376,10 @@ export class ChatRoom extends DurableObject<Env> {
     if (input && (!validEmoji(input.emoji) || typeof input.active !== 'boolean')) return { ok: false, reason: 'invalid' };
     const row = sql.exec<FullMessageRow>('SELECT * FROM messages WHERE id = ?', id).toArray()[0];
     if (!row || row.deleted_at !== null || row.type === 'system') return { ok: false, reason: 'not_found' };
-    const state: ReactionState = row.reactions ? JSON.parse(row.reactions) : { version: 0, items: [] };
+    const state: ReactionState = row.reactions ? singleReactions(JSON.parse(row.reactions)) : { version: 0, items: [] };
     if (!input) return { ok: true, state };
-    const change = { actor: userId, emoji: input.emoji, active: input.active, at: Date.now() };
+    const previous = state.items.find(r => r.userId === userId)?.emoji ?? null;
+    const change = { actor: userId, previous, emoji: input.emoji, active: input.active, at: Date.now() };
     const cursor = this.nextCursor();
     const next = applyReaction(state, change, cursor);
     if (next.items === state.items) return { ok: true, state };
@@ -430,10 +431,12 @@ export class ChatRoom extends DurableObject<Env> {
       .exec('SELECT payload FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?', cursor, SYNC_GAP_MAX + 1)
       .toArray();
     if (rows.length > SYNC_GAP_MAX) return { reset: true };
+    const events = rows.map(r => JSON.parse(r.payload as string) as RoomEvent);
+    // Legacy add/add/remove deltas cannot be replayed as replacements. Fetch the snapshot.
+    if (events.some(e => e.kind === 'message.reaction' && e.change && e.change.previous === undefined)) return { reset: true };
     return {
       reset: false,
-      events: rows.map((r) => {
-        const ev = JSON.parse(r.payload as string) as RoomEvent;
+      events: events.map(ev => {
         // Events stored before files existed carry no `attachments`.
         if (ev.kind === 'message.created') ev.message.attachments ??= [];
         return ev;
@@ -726,7 +729,7 @@ export class ChatRoom extends DurableObject<Env> {
       threadId: r.thread_id,
       flags: r.flags ?? 0,
       linkPreview: parsePreview(r.link_preview),
-      ...(r.reactions && !r.deleted_at ? { reactions: JSON.parse(r.reactions) as ReactionState } : {}),
+      ...(r.reactions && !r.deleted_at ? { reactions: singleReactions(JSON.parse(r.reactions)) } : {}),
       createdAt: r.created_at,
       editedAt: r.edited_at,
       deletedAt: r.deleted_at,

@@ -263,3 +263,13 @@ body {
     animation: none !important;
   }
 }
+
+@keyframes reaction-heart {
+  0% { opacity: 0; transform: scale(.65); }
+  30% { opacity: 1; transform: scale(1.12); }
+  65% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reaction-heart { animation: reaction-heart 550ms ease-out both; }
+}

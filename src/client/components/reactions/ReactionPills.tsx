@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createLongPress, swallowReleaseClick } from '../../lib/messageActions';
 import { fitPills, grouped, EMPTY } from '../../lib/reactions';
 import type { LocalMessage } from '../../store';
+import { useLayout } from '../../ui/layout';
 import { FOCUS_RING } from '../../ui/Button';
 import { useReactions } from './ReactionContext';
 
@@ -61,6 +62,7 @@ function Pill({ message, emoji, count, selected, tabStop }: {
   message: LocalMessage; emoji: string; count: number; selected: boolean; tabStop: boolean;
 }) {
   const c = useReactions()!;
+  const desktop = useLayout() !== 'narrow';
   const button = useRef<HTMLButtonElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pointer = useRef(0);
@@ -77,18 +79,19 @@ function Pill({ message, emoji, count, selected, tabStop }: {
   useEffect(() => () => { clearTimeout(timer.current); hold.end(); }, [hold]);
   return (
     <button ref={button} type="button" tabIndex={tabStop ? 0 : -1}
-      aria-haspopup="dialog" aria-expanded={!!button.current && c.panel?.anchor === button.current}
-      aria-label={`${emoji} ${count} คน`} aria-pressed={selected}
-      className={`${pill} ${FOCUS_RING} touch-manipulation cursor-pointer select-none tabular-nums [-webkit-touch-callout:none] ${selected ? 'relative bg-primary text-on-primary after:absolute after:bottom-[3px] after:h-[2px] after:w-3 after:rounded-full after:bg-current' : glass}`}
+      aria-haspopup="dialog" aria-expanded={!!button.current && !c.panel?.hover && c.panel?.anchor === button.current}
+      aria-description={selected ? 'คุณเลือกแล้ว ดูรายละเอียด' : 'ดูรายละเอียด'}
+      aria-label={`${emoji} ${count} คน`} data-selected={selected}
+      className={`${pill} ${FOCUS_RING} touch-manipulation cursor-pointer select-none tabular-nums [-webkit-touch-callout:none] ${selected ? 'bg-chip text-ink shadow-xs ring-2 ring-inset ring-ink/65 backdrop-blur-md' : glass}`}
       onPointerEnter={e => {
-        if (e.pointerType === 'mouse' && !e.buttons && (!c.panel || c.panel.hover)) {
+        if (desktop && e.pointerType === 'mouse' && !e.buttons && (!c.panel || c.panel.hover)) {
           clearTimeout(timer.current);
           timer.current = setTimeout(() => show(true), 240);
         }
       }}
       onPointerLeave={() => { clearTimeout(timer.current); hold.end(); }}
       onFocus={e => {
-        if (e.currentTarget.matches(':focus-visible') && !e.currentTarget.dataset.restoring) show(false);
+        if (desktop && e.currentTarget.matches(':focus-visible') && !e.currentTarget.dataset.restoring && (!c.panel || c.panel.hover)) show(true);
       }}
       onContextMenu={e => e.preventDefault()}
       onPointerDown={e => {
@@ -101,8 +104,7 @@ function Pill({ message, emoji, count, selected, tabStop }: {
       onPointerUp={() => hold.end()} onPointerCancel={() => hold.end()}
       onClick={e => {
         if (long.current && e.detail) return;
-        if (c.writable) c.toggle(message, emoji);
-        else show(false);
+        show(false);
       }}
     ><span>{emoji}</span>{count > 1 && count}</button>
   );
