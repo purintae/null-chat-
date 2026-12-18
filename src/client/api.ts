@@ -1,3 +1,4 @@
+import type { ReactionState } from '@/shared/reactions';
 import type { ActivityPage } from '@/shared/activity';
 import type { AttachmentKind } from '@/shared/files';
 import type { Message, RoomSummary } from '@/shared/protocol';
@@ -15,12 +16,13 @@ export class ApiError extends Error {
 }
 
 /** A `Blob` body goes as it is, typed by its own type; anything else is sent as JSON. */
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const sentAt = Date.now();
   const raw = body instanceof Blob;
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
+    ...(signal && { signal }),
     headers: body === undefined ? undefined : { 'content-type': raw ? body.type || 'application/octet-stream' : 'application/json' },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
@@ -132,6 +134,8 @@ export const api = {
     const live = rooms.filter(r => members.delete(r.id));
     return [...live, ...Array.from(members, id => ({ id, unavailable: true as const }))];
   },
+  reactions: (roomId: string, id: string, change?: {emoji: string; active: boolean}) =>
+    call<ReactionState>(change ? 'POST' : 'GET', `/rooms/${enc(roomId)}/messages/${enc(id)}/reactions`, change, AbortSignal.timeout(10000)),
   sentTexts: (roomId: string, ids: string[]) => post<Message[]>(`/rooms/${enc(roomId)}/sent-texts`, { ids }),
   /** My notifications for one room (spec 6.4). 204 No Content: resolves with nothing. */
   setRoomNotify: (roomId: string, notify: RoomSummary['notify']) => patch<null>(`/rooms/${enc(roomId)}/notify`, { notify }),

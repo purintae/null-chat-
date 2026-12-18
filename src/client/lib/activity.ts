@@ -134,7 +134,7 @@ export function settledOutcomes(items: readonly ActivityItem[], outcomes: Readon
 
 // ---- sections and rows ---------------------------------------------------------------------------
 
-const SHOWN: ReadonlySet<ActivityKind> = new Set(['friend.request', 'friend.accepted', 'login.request', 'login.new']);
+const SHOWN: ReadonlySet<ActivityKind> = new Set(['message.reaction', 'friend.request', 'friend.accepted', 'login.request', 'login.new']);
 
 /** A deleted account has no username (and an item may name no one). */
 const gone = (i: ActivityItem) => !i.actor || i.actor.username === '';
@@ -200,7 +200,7 @@ export function deviceKind(label: string): DeviceKind {
 
 /** `avatar` is the name its initial comes from, `avatarId` the photo (both empty for a deleted account). */
 export type RowLeading = { avatar: string; avatarId: string | null } | { device: DeviceKind } | { shield: true };
-export type RowOpen = { to: 'room'; userId: string } | { to: 'devices' };
+export type RowOpen = { to: 'message'; roomId: string; messageId: string } | { to: 'room'; userId: string } | { to: 'devices' };
 
 /**
  * One row of the activity list (spec 9.1's table). The sentence is `lead` + `bold` (the name or the
@@ -239,6 +239,18 @@ export function rowModel(i: ActivityItem, now: number): RowModel | null {
   const when = activityTime(i.createdAt, now);
   const line = (...parts: (string | false | undefined)[]) => parts.filter((p): p is string => !!p).join(' · ');
   switch (i.kind) {
+    case 'message.reaction': {
+      const name = personName(i);
+      const { roomId, reactions } = i.data;
+      if (!roomId || !i.refId || !reactions?.length) return null;
+      return {
+        leading: { avatar: name, avatarId: i.actor?.avatarId ?? null },
+        lead: '', bold: name, tail: ' ส่งรีแอคชันให้ข้อความของคุณ',
+        detail: line(Array.from(new Set(reactions.map(r => r.emoji))).join(' '), when),
+        live: false, actions: null,
+        open: { to: 'message', roomId, messageId: i.refId },
+      };
+    }
     case 'friend.request': {
       const name = personName(i);
       const outcome = i.resolution ? FRIEND_OUTCOME[i.resolution] : undefined;

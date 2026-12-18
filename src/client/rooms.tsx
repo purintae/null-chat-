@@ -1,3 +1,4 @@
+import { useReactionWrites } from './useReactionWrites';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
@@ -67,6 +68,7 @@ export interface RoomMeta {
  * the list when a press happens, `currentRooms`) never re-renders with the rooms.
  */
 export interface RoomActions {
+  react?(room: string, id: string, emoji: string, active: boolean): void;
   refreshRooms(): Promise<void>;
   /** The rooms list as it is now, for a handler to read when it runs (it re-renders nothing). */
   currentRooms(): RoomSummary[] | null;
@@ -845,14 +847,15 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const peerOnline = useCallback((peer: Peer) => presence[peer.userId] ?? peer.online, [presence]);
   const currentRooms = useCallback(() => roomsRef.current, []);
 
+  const { react, display } = useReactionWrites(states, meId, status === 'open', update);
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify }),
-    [refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify],
+    () => ({ refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(
-    () => ({ states, meta, outboxStatus, typingUsers, changeFailures }),
-    [states, meta, outboxStatus, typingUsers, changeFailures],
+    () => ({ states: display, meta, outboxStatus, typingUsers, changeFailures }),
+    [display, meta, outboxStatus, typingUsers, changeFailures],
   );
   return (
     <ActionsContext.Provider value={actions}>

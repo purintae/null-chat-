@@ -34,7 +34,7 @@ import { serverNow } from '../clock';
  */
 export function Activity() {
   const nav = useNav();
-  const { items, unseen, seenAt, hasMore, failed, more, loadMore, markSeen, refresh } = useActivity();
+  const { items, unseen, seenAt, hasMore, failed, more, loadMore, markSeen, reportView, refresh } = useActivity();
   const onTab = nav.tab === 'activity';
   // On screen: the tab's root on the phone, the selected tab beside any page on the desktop.
   const showing = useListShowing('activity');
@@ -44,6 +44,12 @@ export function Activity() {
   const [openSeenAt, setOpenSeenAt] = useState<number | null>(null);
   if (!onTab && openSeenAt !== null) setOpenSeenAt(null);
   if (onTab && openSeenAt === null && items !== null) setOpenSeenAt(seenAt);
+
+  useEffect(() => {
+    if (!showing || !awake || openSeenAt === null) return;
+    reportView?.(true);
+    return () => reportView?.(false);
+  }, [showing, awake, openSeenAt, reportView]);
 
   // Seen at once on open, and what arrives while the list is on screen.
   useEffect(() => {
@@ -275,6 +281,10 @@ function useOpenRow() {
   const nav = useNav();
   const rooms = useRoomActions();
   return (open: RowOpen) => {
+    if (open.to === 'message') {
+      nav.push({ name: 'room', roomId: open.roomId, messageId: open.messageId });
+      return;
+    }
     if (open.to === 'devices') {
       nav.push({ name: 'more', page: 'devices' });
       return;

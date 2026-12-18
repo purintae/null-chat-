@@ -1,4 +1,4 @@
-export type ActivityKind = 'friend.request' | 'friend.accepted' | 'login.request' | 'login.new' | 'admin.storage';
+export type ActivityKind = 'message.reaction' | 'friend.request' | 'friend.accepted' | 'login.request' | 'login.new' | 'admin.storage';
 export type ActivityResolution = 'accepted' | 'declined' | 'blocked' | 'approved' | 'denied' | 'expired';
 
 /** `username` is '' and `avatarId` null for a deleted account. */
@@ -10,7 +10,17 @@ export interface ActivityActor {
   isFriend: boolean;
 }
 
+export interface ReactionNotice {
+  roomId: string;
+  messageId: string;
+  cursor: number;
+  /** null removes every group on unsend. */
+  change: import('./reactions').ReactionChange | null;
+}
+
 export interface ActivityData {
+  roomId?: string;
+  reactions?: { userId: string; emoji: string }[];
   deviceLabel?: string;
   method?: 'password' | 'admin_code';
   expiresAt?: number;

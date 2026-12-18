@@ -80,6 +80,7 @@ export function useMessageMenu(o: {
         <MessageMenu
           key={menu.id}
           anchor={menu.anchor}
+          message={message}
           open={menu.open}
           mine={mine}
           canReply={actions.reply}

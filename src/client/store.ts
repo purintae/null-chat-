@@ -1,3 +1,4 @@
+import { applyReaction, type ReactionState } from '@/shared/reactions';
 import type { AttachmentKind } from '@/shared/files';
 import type { Message, RoomEvent } from '@/shared/protocol';
 
@@ -26,6 +27,7 @@ export type LocalMessage = Message & {
 };
 
 export interface PendingOp {
+  reactionEvents?: Extract<RoomEvent, {kind: 'message.reaction'}>[];
   edit?: { text: string; entities: Message['entities']; editedAt: number };
   deletedAt?: number;
   /** The latest `message.preview` seen before the message (null clears it). */
@@ -156,7 +158,7 @@ export function markAcked(state: RoomState, id: string, ack: { seq: number; crea
 }
 
 function tombstone(m: LocalMessage, deletedAt: number): LocalMessage {
-  return { ...m, text: null, entities: [], attachmentIds: [], attachments: [], linkPreview: null, deletedAt };
+  return { ...m, reactions: undefined, text: null, entities: [], attachmentIds: [], attachments: [], linkPreview: null, deletedAt };
 }
 
 /**
@@ -174,6 +176,9 @@ function mergeServerCopy(
     m = existing;
   } else {
     m = { ...incoming, status: 'sent' };
+    if (m.deletedAt === null && existing?.reactions && existing.reactions.version > (m.reactions?.version ?? 0)) {
+      m.reactions = existing.reactions;
+    }
     if (existing && (existing.editedAt ?? 0) > (incoming.editedAt ?? 0)) {
       m = { ...m, text: existing.text, entities: existing.entities, editedAt: existing.editedAt };
     }
@@ -189,6 +194,9 @@ function mergeServerCopy(
   const op = ops[incoming.id];
   if (!op) return { message: m, ops };
   if (m.deletedAt === null) {
+    for (const ev of op.reactionEvents ?? []) {
+      if (ev.change) m = { ...m, reactions: applyReaction(m.reactions, ev.change, ev.cursor) };
+    }
     if (op.edit && op.edit.editedAt > (m.editedAt ?? 0)) m = { ...m, ...op.edit };
     if (op.preview !== undefined) m = { ...m, linkPreview: op.preview };
     if (op.deletedAt !== undefined) m = tombstone(m, op.deletedAt);
@@ -238,6 +246,17 @@ function applyOne(d: Draft, e: RoomEvent): void {
       d.messages.set(e.message.id, r.message);
       d.pendingOps = r.ops;
       d.order = place(d.messages, d.order, e.message.id);
+      return;
+    }
+    case 'message.reaction': {
+      if (!e.change) return;
+      const m = d.messages.get(e.id);
+      if (!m) {
+        const op = d.pendingOps[e.id] ?? {};
+        d.pendingOps = { ...d.pendingOps, [e.id]: { ...op, reactionEvents: [...(op.reactionEvents ?? []), e] } };
+      } else if (m.deletedAt === null) {
+        d.messages.set(e.id, { ...m, reactions: applyReaction(m.reactions, e.change, e.cursor) });
+      }
       return;
     }
     case 'message.edited': {
@@ -298,4 +317,11 @@ export function applyEvents(state: RoomState, events: RoomEvent[]): RoomState {
   const stale = cursor < seen;
   if (cursor === state.cursor && seen === state.seen && stale === state.stale) return state;
   return { ...state, messages: d.messages, order: d.order, members: d.members, pendingOps: d.pendingOps, cursor, seen, stale };
+}
+
+/** HTTP confirmations can precede the room stream. Never advance the shared room cursor here. */
+export function reconcileReactions(state: RoomState, id: string, reactions: ReactionState): RoomState {
+  const m = state.messages.get(id);
+  if (!m || m.deletedAt !== null || (m.reactions?.version ?? 0) >= reactions.version) return state;
+  return { ...state, messages: new Map(state.messages).set(id, { ...m, reactions }) };
 }

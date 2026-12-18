@@ -1,12 +1,21 @@
+import { QUICK_REACTIONS } from '../lib/reactions';
+import type { LocalMessage } from '../store';
+import { canReact, useReactions } from './reactions/ReactionContext';
 import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
-import { Copy, Pencil, Reply, Undo2, type LucideIcon } from 'lucide-react';
+import { Copy, Pencil, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
 import { isHoldRelease } from '../lib/messageActions';
 import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from '../ui/menu';
 
+// The full grid cell is tappable. Paint every state on the square inside it so
+// neither the seven-column layout nor iOS Dynamic Type stretches the circle.
+const QUICK_TARGET = 'group/quick flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center outline-none';
+const QUICK_CIRCLE = 'pointer-events-none grid aspect-square w-full max-w-[40px] place-items-center rounded-full leading-none group-focus-visible/quick:ring-2 group-focus-visible/quick:ring-ink';
+
 interface Props {
+  message?: LocalMessage;
   /** The bubble the menu belongs to: it opens against it and focus goes back to it. */
   anchor: HTMLElement;
   /** False once it is closing: the kit fades it out, then `onClosed` runs. */
@@ -46,6 +55,11 @@ export function MessageMenu(p: Props) {
   // Where focus goes once it has closed: the composer after reply or edit (it takes the focus
   // itself), the bubble after Escape or copy (and it is unsend's dialog's opener). A press outside
   // leaves focus where the press landed, as UI SDK does for every menu.
+  const c = useReactions();
+  const message = p.message;
+  const quick = !!message && canReact(c, message);
+  const quickOnly = quick && p.anchor.hasAttribute('data-quick-reactions');
+  const picker = useRef(false);
   const toComposer = useRef(false);
   const choose = (run: () => void, composer = false) => () => {
     toComposer.current = composer;
@@ -80,7 +94,12 @@ export function MessageMenu(p: Props) {
         p.onClose();
       }}
       onOpenChangeComplete={(isOpen) => {
-        if (!isOpen) p.onClosed();
+        if (!isOpen) {
+          if (picker.current && c && message && quick) {
+            c.open({ id: message.id, anchor: p.anchor, filter: null, picker: true, hover: false });
+          }
+          p.onClosed();
+        }
       }}
     >
       <MenuContent
@@ -97,11 +116,34 @@ export function MessageMenu(p: Props) {
             {...SURFACE_CARD}
             // GlassMenu's submenu card, word for word in its motion: it fades in where it lies and
             // out again, from the bubble's side; no scale with reduced motion (spec 13).
-            className={`min-w-[232px] ${MENU_SURFACE}`}
+            className={`${quick ? "w-[min(322px,calc(100vw-24px))]" : "min-w-[232px]"} ${MENU_SURFACE}`}
           />
         }
       >
-        <div className="flex flex-col">
+        {quick && c && message && (
+          <div className="grid w-full grid-cols-7" role="group" aria-label="รีแอคชันด่วน">
+            {QUICK_REACTIONS.map(emoji => {
+              const selected = message.reactions?.items.some(r => r.userId === c.me && r.emoji === emoji);
+              return (
+                <MenuItem key={emoji} label={emoji} aria-label={emoji} aria-description={selected ? 'เลือกแล้ว กดเพื่อถอน' : undefined}
+                  onSelect={choose(() => c.toggle(message, emoji))}
+                  className={QUICK_TARGET}>
+                  <span aria-hidden className={`${QUICK_CIRCLE} text-[23px] group-data-[highlighted]/quick:bg-chip ${selected ? 'bg-chip ring-1 ring-inset ring-ink' : ''}`}>
+                    {emoji}
+                  </span>
+                </MenuItem>
+              );
+            })}
+            <MenuItem label="เลือกอีโมจิ" aria-label="เลือกอีโมจิ" onSelect={choose(() => { picker.current = true; })}
+              className={QUICK_TARGET}>
+              <span aria-hidden className={`${QUICK_CIRCLE} bg-chip group-data-[highlighted]/quick:bg-ink/15`}>
+                <Plus size={20} />
+              </span>
+            </MenuItem>
+          </div>
+        )}
+        {quick && !quickOnly && <MenuSeparator className={MENU_SEPARATOR} />}
+        {!quickOnly && <div className="flex flex-col">
           {p.canReply && <Item label="ตอบกลับ" icon={Reply} onSelect={choose(p.onReply, true)} />}
           {p.canCopy && <Item label="คัดลอก" icon={Copy} onSelect={choose(p.onCopy)} />}
           {p.canEdit && <Item label="แก้ไข" icon={Pencil} onSelect={choose(p.onEdit, true)} />}
@@ -111,7 +153,7 @@ export function MessageMenu(p: Props) {
               <Item label="ยกเลิกส่ง" icon={Undo2} destructive onSelect={choose(p.onUnsend)} />
             </>
           )}
-        </div>
+        </div>}
       </MenuContent>
     </Menu>
   );

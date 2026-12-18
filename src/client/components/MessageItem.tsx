@@ -1,4 +1,7 @@
-import { Ellipsis, RefreshCw, Reply } from 'lucide-react';
+import { canReact, useReactions } from './reactions/ReactionContext';
+import { ReactionPills } from './reactions/ReactionPills';
+import { isDoubleTap, type Tap, DOUBLE_TAP_MS } from '../lib/zoom';
+import { Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import { splitLinks } from '../lib/linkify';
@@ -89,7 +92,11 @@ export function MessageItem(p: Props) {
   const capWidth = narrow ? 'max-w-[75%]' : 'max-w-[min(65%,480px)]';
   const deleted = message.deletedAt !== null;
   const failed = message.status === 'failed';
-  const menuable = hasActions(actions);
+  const reactions = useReactions();
+  const enabled = canReact(reactions, message);
+  const menuable = hasActions(actions) || enabled;
+  const lastTap = useRef<Tap | null>(null);
+  const down = useRef<Tap | null>(null);
   const files = deleted ? [] : viewAttachments(message);
   const hasFiles = files.length > 0;
   const caption = !deleted && message.text !== null && message.text.trim() !== '' ? message.text : null;
@@ -154,6 +161,10 @@ export function MessageItem(p: Props) {
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     slid.current = false;
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
+    const target = e.target as Element;
+    down.current = enabled && target.closest('[data-reaction-text]') && !target.closest('a,button')
+      ? {x: e.clientX, y: e.clientY, t: e.timeStamp} : null;
+    if (!down.current) lastTap.current = null;
     if (menuable) {
       endPress();
       holding.current = e.pointerId;
@@ -185,6 +196,16 @@ export function MessageItem(p: Props) {
     endPress();
     const t = swipe.current;
     swipe.current = null;
+    const origin = down.current;
+    down.current = null;
+    const tap = {x:e.clientX, y:e.clientY, t:e.timeStamp};
+    if (enabled && origin && !slid.current && e.type === 'pointerup' &&
+        tap.t - origin.t < DOUBLE_TAP_MS && Math.hypot(tap.x - origin.x, tap.y - origin.y) <= 8) {
+      if (isDoubleTap(lastTap.current, tap)) {
+        lastTap.current = null;
+        reactions?.toggle(message, '❤️');
+      } else lastTap.current = tap;
+    } else lastTap.current = null;
     if (t && e.type === 'pointerup' && swipeArmed(t)) p.onSwipeReply();
     setSlide(AT_REST);
   }
@@ -272,7 +293,7 @@ export function MessageItem(p: Props) {
             <p className={`text-body ${meta}`}>ยกเลิกข้อความแล้ว</p>
           ) : (
             linked !== null && (
-              <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${wide ? `px-[14px] pt-[9px] ${card ? 'pb-[9px]' : ''}` : ''}`}>
+              <p data-reaction-text="" className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${wide ? `px-[14px] pt-[9px] ${card ? 'pb-[9px]' : ''}` : ''}`}>
                 {linked.map((part, i) =>
                   part.href === null ? (
                     part.text
@@ -295,10 +316,17 @@ export function MessageItem(p: Props) {
         </div>
         {/* Where there is a mouse, "…" shows beside the bubble on hover (spec 4.4 A). Out of the tab order
             (Enter on the bubble does the same); still there for a screen reader's touch navigation. */}
-        {(menuable || (actions.reply && p.onReply && !narrow)) && !p.lifted && (
-          <div className={`pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center ${mine ? 'right-full mr-1 flex-row' : 'left-full ml-1 flex-row'}`}>
+        {(menuable || (actions.reply && p.onReply && !narrow)) && (!p.lifted || (enabled && !narrow)) && (
+          <div className={`${p.lifted ? 'invisible' : ''} pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center ${mine ? 'right-full mr-1 flex-row' : 'left-full ml-1 flex-row'}`}>
             {/* The hover reply is the desktop's (R25): on the phone width it is not there at all, so the
                 phone's accessibility tree is as before; the swipe and the menu reply there. */}
+            {enabled && !narrow && (
+              <button type="button" aria-label="ส่งรีแอคชัน" data-quick-reactions="" tabIndex={-1}
+                onClick={e => p.onOpenMenu(e.currentTarget)}
+                className="pointer-events-none flex size-8 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100">
+                <SmilePlus aria-hidden className="size-5" />
+              </button>
+            )}
             {actions.reply && p.onReply && !narrow && (
               <button
                 type="button"
@@ -326,6 +354,9 @@ export function MessageItem(p: Props) {
         )}
       </div>
 
+      {!deleted && !!message.reactions?.items.length && (
+        <ReactionPills message={message} mine={mine} tabStop={p.tabStop} />
+      )}
       {mine && hasFiles && p.upload ? (
         <UploadLine upload={p.upload} onRetry={p.onRetry} onRemove={p.onCancel} />
       ) : null}

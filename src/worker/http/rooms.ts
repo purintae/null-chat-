@@ -162,3 +162,23 @@ roomRoutes.get('/rooms/:id/messages', async (c) => {
     return c.json({ error: 'not_found' }, 404);
   }
 });
+
+// Both reads (including uncertain timeout recovery) and writes are membership checked in the room.
+roomRoutes.on(['GET', 'POST'], '/rooms/:id/messages/:messageId/reactions', async c => {
+  const userId = c.get('user').id;
+  const { id, messageId } = c.req.param();
+  if (!id || !messageId || id.length > 64 || messageId.length > 64) return c.json({ error: 'invalid' }, 400);
+  let input: { emoji: string; active: boolean } | undefined;
+  if (c.req.method === 'POST') {
+    const body = await c.req.json<{emoji?: unknown; active?: unknown}>().catch(() => null);
+    if (typeof body?.emoji !== 'string' || typeof body.active !== 'boolean') return c.json({ error: 'invalid' }, 400);
+    input = { emoji: body.emoji, active: body.active };
+  }
+  const member = await c.env.DB.prepare('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?')
+    .bind(id, userId).first();
+  if (!member) return c.json({ error: 'not_found' }, 404);
+  const result = await roomStub(c.env, id).reaction(userId, messageId, input);
+  if (!result.ok) return c.json({ error: result.reason }, result.reason === 'invalid' ? 400 : result.reason === 'not_allowed' ? 403 : 404);
+  c.header('Cache-Control', 'no-store');
+  return c.json(result.state);
+});
