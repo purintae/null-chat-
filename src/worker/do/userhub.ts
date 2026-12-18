@@ -200,6 +200,36 @@ export class UserHub extends DurableObject<Env> {
          created_at INTEGER, fails INTEGER DEFAULT 0)`,
     );
     this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room_badge (room_id TEXT PRIMARY KEY, unread INTEGER, cursor INTEGER NOT NULL DEFAULT 0)');
+    this.migrateReactionActivity();
+  }
+
+  /** At most ACTIVITY_KEEP rows. Newest group wins, then last addition in the group.
+   * Preserve row id, timestamp and seen watermark. No notifications during compaction. */
+  private migrateReactionActivity() {
+    const { kv, sql } = this.ctx.storage;
+    const marker = 'single-reaction-v4';
+    if (kv.get(marker)) return;
+    this.ctx.storage.transactionSync(() => {
+      const kept = new Set<string>();
+      const rows = sql.exec<RawActivity>(
+        "SELECT * FROM activity WHERE kind = 'message.reaction' ORDER BY created_at DESC, id DESC",
+      ).toArray().map(toActivityRow);
+      for (const row of rows) {
+        const old = row.data.reactions;
+        if (!old) continue;
+        const reactions = [...old].reverse().filter(r => {
+          const key = JSON.stringify([row.data.roomId, row.refId, r.userId]);
+          if (kept.has(key)) return false;
+          kept.add(key);
+          return true;
+        }).reverse();
+        if (reactions.length === old.length) continue;
+        if (!reactions.length) sql.exec('DELETE FROM activity WHERE id = ?', row.id);
+        else sql.exec('UPDATE activity SET data = ?, actor_user_id = ? WHERE id = ?',
+          JSON.stringify({...row.data, reactions}), reactions[0]!.userId, row.id);
+      }
+      kv.put(marker, true);
+    });
   }
 
   /**
@@ -260,9 +290,13 @@ export class UserHub extends DurableObject<Env> {
         for (const row of rows) sql.exec('DELETE FROM activity WHERE id = ?', row.id);
         return rows.length > 0;
       }
-      const same = (r: {userId: string; emoji: string}) => r.userId === change.actor && r.emoji === change.emoji;
+      const same = (r: {userId: string; emoji: string}) => r.userId === change.actor;
       const existing = rows.find(row => row.data.reactions?.some(same));
-      if (change.active === !!existing) return false;
+      const current = existing?.data.reactions?.find(same);
+      if (change.active) {
+        // Editing an already-pruned activity must not create a fresh badge.
+        if (current?.emoji === change.emoji || (!current && change.previous)) return false;
+      } else if (current?.emoji !== change.emoji) return false;
       const target = existing ?? rows.find(r => r.createdAt > (view ?? seen));
       const reactions = (target?.data.reactions ?? []).filter(r => !same(r));
       if (change.active) reactions.push({userId: change.actor, emoji: change.emoji});

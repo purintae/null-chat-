@@ -1,3 +1,4 @@
+import { singleReactions } from '@/shared/reactions';
 import { LOCAL_MESSAGES_PER_ROOM } from '@/shared/limits';
 import type { RoomSummary } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
@@ -69,7 +70,7 @@ export async function loadRoomSnapshots(db: AccountDb): Promise<Record<string, R
     for (const room of await req.add(tx.objectStore('rooms').getAll())) {
       const rows = (await req.add(tx.objectStore('messages').getAll(roomRange(room.roomId)))).sort((a, b) => a.seq - b.seq);
       states[room.roomId] = {
-        messages: new Map(rows.map((m) => [m.id, { ...m, status: 'sent' as const }])),
+        messages: new Map(rows.map((m) => [m.id, { ...m, ...(m.reactions && { reactions: singleReactions(m.reactions) }), status: 'sent' as const }])),
         order: rows.map((m) => m.id),
         cursor: room.cursor,
         seen: room.cursor,

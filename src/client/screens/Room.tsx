@@ -602,7 +602,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   );
 
   const view = (
-    <ReactionProvider me={me.id} peer={peerName} messages={state?.messages ?? NO_MESSAGES}
+    <ReactionProvider me={me.id} peer={peerName} avatarId={peer?.avatarId} messages={state?.messages ?? NO_MESSAGES}
       write={react && roomOpen && status === 'open' ? (id, emoji, active) => react(roomId, id, emoji, active) : undefined}>
       {roomContent}
     </ReactionProvider>

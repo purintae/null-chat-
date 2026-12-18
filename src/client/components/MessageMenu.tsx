@@ -59,7 +59,7 @@ export function MessageMenu(p: Props) {
   const message = p.message;
   const quick = !!message && canReact(c, message);
   const quickOnly = quick && p.anchor.hasAttribute('data-quick-reactions');
-  const picker = useRef(false);
+  const nextPanel = useRef<{filter: string | null; picker: boolean} | null>(null);
   const toComposer = useRef(false);
   const choose = (run: () => void, composer = false) => () => {
     toComposer.current = composer;
@@ -95,8 +95,8 @@ export function MessageMenu(p: Props) {
       }}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) {
-          if (picker.current && c && message && quick) {
-            c.open({ id: message.id, anchor: p.anchor, filter: null, picker: true, hover: false });
+          if (nextPanel.current && c && message && quick) {
+            c.open({ id: message.id, anchor: p.anchor, ...nextPanel.current, hover: false });
           }
           p.onClosed();
         }
@@ -125,8 +125,11 @@ export function MessageMenu(p: Props) {
             {QUICK_REACTIONS.map(emoji => {
               const selected = message.reactions?.items.some(r => r.userId === c.me && r.emoji === emoji);
               return (
-                <MenuItem key={emoji} label={emoji} aria-label={emoji} aria-description={selected ? 'เลือกแล้ว กดเพื่อถอน' : undefined}
-                  onSelect={choose(() => c.toggle(message, emoji))}
+                <MenuItem key={emoji} label={emoji} aria-label={emoji} aria-description={selected ? 'เลือกแล้ว ดูรายละเอียด' : undefined}
+                  onSelect={choose(() => {
+                    if (selected) nextPanel.current = {filter: emoji, picker: false};
+                    else c.select(message, emoji);
+                  })}
                   className={QUICK_TARGET}>
                   <span aria-hidden className={`${QUICK_CIRCLE} text-[23px] group-data-[highlighted]/quick:bg-chip ${selected ? 'bg-chip ring-1 ring-inset ring-ink' : ''}`}>
                     {emoji}
@@ -134,7 +137,7 @@ export function MessageMenu(p: Props) {
                 </MenuItem>
               );
             })}
-            <MenuItem label="เลือกอีโมจิ" aria-label="เลือกอีโมจิ" onSelect={choose(() => { picker.current = true; })}
+            <MenuItem label="เลือกอีโมจิ" aria-label="เลือกอีโมจิ" onSelect={choose(() => { nextPanel.current = {filter: null, picker: true}; })}
               className={QUICK_TARGET}>
               <span aria-hidden className={`${QUICK_CIRCLE} bg-chip group-data-[highlighted]/quick:bg-ink/15`}>
                 <Plus size={20} />

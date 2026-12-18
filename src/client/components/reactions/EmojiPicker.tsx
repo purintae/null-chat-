@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import categories from 'unicode-emoji-json/data-by-group.json';
 import { EMPTY, recentEmoji } from '../../lib/reactions';
@@ -13,11 +13,26 @@ const names: Record<string, string> = {
 };
 const labels = new Map(categories.flatMap(group => group.emojis.map(e => [e.emoji, e.name] as const)));
 
-export default function EmojiPicker({message}: {message: LocalMessage}) {
+export default function EmojiPicker({message, onDone}: {message: LocalMessage; onDone(): void}) {
   const c = useReactions()!;
   const selected = new Set((message.reactions?.items ?? EMPTY).filter(r => r.userId === c.me).map(r => r.emoji));
-  // Freeze membership and order until the picker is reopened; only aria-pressed changes during taps.
-  const [mine] = useState(() => Array.from(selected));
+  const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(closing.current), []);
+  function choose(button: HTMLButtonElement, emoji: string) {
+    if (closing.current) return;
+    if (!selected.has(emoji)) {
+      c.select(message, emoji);
+      onDone();
+      return;
+    }
+    // Same choice gives feedback without a write, including results from search.
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      button.classList.add('outline-2', 'outline-ink');
+    } else {
+      button.animate?.([{scale:'1'}, {scale:'1.16'}, {scale:'1'}], {duration:150});
+    }
+    closing.current = setTimeout(onDone, 150);
+  }
   const [recent] = useState(() => recentEmoji(c.me));
   const [query, setQuery] = useState('');
   const groups = useMemo(() => {
@@ -35,7 +50,7 @@ export default function EmojiPicker({message}: {message: LocalMessage}) {
           {list.map(emoji => (
             <button type="button" key={emoji} aria-label={emoji} title={labels.get(emoji)} aria-pressed={selected.has(emoji)}
               className={`flex min-h-[42px] cursor-pointer items-center justify-center rounded-[14px] text-[24px] hover:bg-chip aria-pressed:bg-chip aria-pressed:ring-2 aria-pressed:ring-inset aria-pressed:ring-ink ${FOCUS_RING}`}
-              onClick={() => c.toggle(message, emoji)}>{emoji}</button>
+              onClick={e => choose(e.currentTarget, emoji)}>{emoji}</button>
           ))}
         </div>
       </section>
@@ -49,7 +64,6 @@ export default function EmojiPicker({message}: {message: LocalMessage}) {
           placeholder="ค้นหาอีโมจิ" aria-label="ค้นหาอีโมจิ" className="h-[42px] min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-sub" />
       </label>
       <div key={query} className="h-[min(46dvh,370px)] overflow-y-auto overscroll-contain">
-        {!query.trim() && section('รีแอคชันของคุณ', mine)}
         {!query.trim() && section('ใช้ล่าสุด', recent)}
         {groups.map(g => section(g.title, g.items))}
         {!groups.length && <p className="py-5 text-center text-sub">ไม่พบอีโมจิ</p>}

@@ -1,4 +1,4 @@
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, evictDurableObject, runInDurableObject } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { get, openSocket, post, signup } from './helpers';
 import type { RoomSummary } from '../../src/shared/protocol';
@@ -22,7 +22,7 @@ async function fixture() {
   return { owner, a, b, room, react, id };
 }
 
-it('persists multiple emoji, deduplicates requests, never creates chat unread or self activity', async () => {
+it('replaces only the actor’s emoji, deduplicates requests, never creates chat unread or self activity', async () => {
   const {room, a, b, react, owner, id} = await fixture();
   await react('👍', true, a);
   expect((await owner.activityPage(null, 30)).rows).toHaveLength(0);
@@ -31,24 +31,27 @@ it('persists multiple emoji, deduplicates requests, never creates chat unread or
   await react('❤️');
   await room.edit(a, id, 'edited');
   const state = (await room.history(b, {}))[0]!.reactions!;
-  expect(state.items.map(r => r.emoji)).toEqual(['👍','👍','❤️']);
+  expect(state.items.map(r => r.emoji)).toEqual(['👍','❤️']);
   expect(state.version).toBe(4);
   expect((await room.summary(a))?.unread).toBe(0);
   expect((await room.summary(b))?.unread).toBe(1);
   expect(await room.eventsSince(b, 1)).toMatchObject({ events: [
     {kind:'message.reaction'}, {kind:'message.reaction'}, {kind:'message.reaction'}, {kind:'message.edited'},
   ]});
-  await expect.poll(async () => (await owner.activityPage(null, 30)).rows[0]?.data.reactions?.length).toBe(2);
+  await expect.poll(async () => (await owner.activityPage(null, 30)).rows[0]?.data.reactions?.[0]?.emoji).toBe('❤️');
   const before = await owner.activityPage(null, 30);
   expect(before.unseen).toBe(1);
   await owner.activityMarkSeen(before.rows[0]!.createdAt);
   await react('🔥');
-  await expect.poll(async () => (await owner.activityPage(null, 30)).rows.length).toBe(2);
+  await expect.poll(async () => (await owner.activityPage(null, 30)).rows[0]?.data.reactions?.[0]?.emoji).toBe('🔥');
   await react('👍', false);
-  await expect.poll(async () => (await owner.activityPage(null, 30)).rows.at(-1)?.data.reactions?.length).toBe(1);
-  expect((await owner.activityPage(null, 30)).unseen).toBe(1);
+  expect(await owner.activityPage(null, 30)).toMatchObject({unseen:0,rows:[{
+    id:before.rows[0]!.id, createdAt:before.rows[0]!.createdAt, data:{reactions:[{userId:b,emoji:'🔥'}]},
+  }]});
   await react('🔥', false);
-  await expect.poll(async () => (await owner.activityPage(null, 30)).unseen).toBe(0);
+  await expect.poll(async () => (await owner.activityPage(null, 30)).rows.length).toBe(0);
+  await react('🔥');
+  await expect.poll(async () => (await owner.activityPage(null, 30)).unseen).toBe(1);
   await room.unsend(a, id);
   await expect.poll(async () => (await owner.activityPage(null, 30)).rows.length).toBe(0);
   expect((await room.history(a, {}))[0]?.reactions).toBeUndefined();
@@ -89,9 +92,12 @@ it('shares activity visibility across sockets and never double counts a redelive
   await view(one, false);
   await add(2,'❤️');
   await add(2,'❤️');
-  expect(await hub.activityPage(null, 30)).toMatchObject({unseen:0,rows:[{data:{reactions:[{emoji:'👍'},{emoji:'❤️'}]}}]});
+  expect(await hub.activityPage(null, 30)).toMatchObject({unseen:0,rows:[{data:{reactions:[{emoji:'❤️'}]}}]});
   await view(two, false);
   await add(3,'🔥');
+  expect(await hub.activityPage(null, 30)).toMatchObject({unseen:0,rows:[{data:{reactions:[{emoji:'🔥'}]}}]});
+  await hub.receiveReaction({roomId:'r',messageId:'m',cursor:4,
+    change:{active:true,at:Date.now(),actor:'other',emoji:'👍'}});
   expect((await hub.activityPage(null, 30)).unseen).toBe(1);
   expect((await hub.activityPage(null, 30)).rows).toHaveLength(2);
   one.ws.close();
@@ -112,4 +118,46 @@ it('authorizes the HTTP endpoint and binds the actor to the session', async () =
   expect((await get(path,c.cookie)).status).toBe(404);
   expect((await post(path,{emoji:'👍',active:true,actor:a.user.id},b.cookie)).status).toBe(200);
   expect(await (await get(path,a.cookie)).json()).toMatchObject({items:[{userId:b.user.id,emoji:'👍'}]});
+});
+
+it('normalizes legacy groups by actor timestamp, without emitting an activity or replaying old toggles', async () => {
+  const {room, id, a, b, owner} = await fixture();
+  await runInDurableObject(room, (_, state) => {
+    state.storage.sql.exec('UPDATE messages SET reactions = ? WHERE id = ?', JSON.stringify({
+      version:1, items:[
+        {userId:a, emoji:'👍', at:1, order:1},
+        {userId:b, emoji:'👍', at:3, order:1},
+        {userId:b, emoji:'🔥', at:2, order:2},
+      ],
+    }),id);
+  });
+  const expected = [{userId:a,emoji:'👍'},{userId:b,emoji:'👍'}];
+  expect((await room.history(a,{}))[0]?.reactions?.items).toMatchObject(expected);
+  expect(await room.reaction(b,id)).toMatchObject({state:{items:expected}});
+  expect((await owner.activityPage(null, 30)).rows).toHaveLength(0);
+  await room.reaction(b,id,{emoji:'❤️', active:true});
+  expect((await room.history(a,{}))[0]?.reactions?.items).toMatchObject([{userId:a,emoji:'👍'},{userId:b,emoji:'❤️'}]);
+  await runInDurableObject(room, (_,state) => {
+    state.storage.sql.exec("UPDATE events SET payload = json_remove(payload,'$.change.previous') WHERE kind='message.reaction'");
+  });
+  expect(await room.eventsSince(a,0)).toEqual({reset:true});
+});
+
+it('compacts legacy Activity across visits and within a group without creating a badge on restart', async () => {
+  const {owner, id, b} = await fixture();
+  await runInDurableObject(owner, (_, state) => {
+    state.storage.kv.delete('single-reaction-v4');
+    state.storage.kv.put('activity_seen_at', 20);
+    for (const [at, emojis] of [[10, ['👍']], [20, ['😂','🔥']]] as const) {
+      const data = {roomId:'r', reactions:emojis.map(emoji => ({userId:b, emoji}))};
+      state.storage.sql.exec("INSERT INTO activity (id, kind, actor_user_id, ref_id, data, created_at) VALUES (?, 'message.reaction', ?, ?, ?, ?)",
+        String(at), b, id, JSON.stringify(data), at);
+    }
+  });
+  for (let i = 0; i < 2; i++) {
+    await evictDurableObject(owner);
+    expect(await owner.activityPage(null, 30)).toMatchObject({
+      seenAt:20, unseen:0, rows:[{id:'20', createdAt:20, data:{reactions:[{userId:b,emoji:'🔥'}]}}],
+    });
+  }
 });

@@ -11,6 +11,8 @@ type Update = (room: string, fn: (s: RoomState) => RoomState) => RoomState;
 export function useReactionWrites(states: States, me: string, online: boolean, update: Update) {
   const [pending, setPending] = useState<Intent[]>([]);
   const jobs = useRef(new Map<string, Intent[]>());
+  const confirmed = useRef(states);
+  confirmed.current = states;
   const connected = useRef(online);
   connected.current = online;
   useEffect(() => () => jobs.current.clear(), []);
@@ -25,13 +27,18 @@ export function useReactionWrites(states: States, me: string, online: boolean, u
     if (jobs.current.has(key)) return;
     jobs.current.set(key, queue);
     const current = () => jobs.current.get(key) === queue;
+    let snapshot = confirmed.current[room]?.messages.get(id)?.reactions;
     const sync = (state: Awaited<ReturnType<typeof api.reactions>>) => {
-      if (current()) update(room, s => reconcileReactions(s, id, state));
+      if (current()) snapshot = update(room, s => reconcileReactions(s, id, state)).messages.get(id)?.reactions;
     };
     void (async () => {
       while (queue.length && current()) {
         const job = queue[0]!;
         if (!connected.current) break;
+        const latest = confirmed.current[room]?.messages.get(id)?.reactions;
+        if (latest && latest.version > (snapshot?.version ?? 0)) snapshot = latest;
+        const existing = snapshot?.items.some(r => r.userId === me);
+        const failure = !job.active ? 'ถอนรีแอคชันไม่สำเร็จ' : existing ? 'เปลี่ยนรีแอคชันไม่สำเร็จ' : 'เพิ่มรีแอคชันไม่สำเร็จ';
         try {
           sync(await api.reactions(room, id, {emoji: job.emoji, active: job.active}));
           if (current() && job.active) recentEmoji(me, job.emoji);
@@ -39,13 +46,13 @@ export function useReactionWrites(states: States, me: string, online: boolean, u
           if (!current()) return;
           const rejected = error instanceof ApiError && error.status < 500 && error.status !== 408;
           if (rejected) {
-            toast('ส่งรีแอคชันไม่สำเร็จ');
+            toast(failure);
           } else {
             try {
               const actual = await api.reactions(room, id);
               sync(actual);
               if (actual.items.some(r => r.userId === me && r.emoji === job.emoji) !== job.active) {
-                toast('ส่งรีแอคชันไม่สำเร็จ');
+                toast(failure);
               }
             } catch {
               // On reconnect the ordinary cursor catch-up resolves the unknown outcome.
