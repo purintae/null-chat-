@@ -101,8 +101,15 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-17 | `68486247` | PRs #24–#27: Activity accept/decline names include who is asking (F17); entry pages are a centred 680 px card on screens 800 px and wider (F14); the room keeps space for messages at large text sizes and on short screens, with a one-line password banner there (F16); the room header's name and status are one tap target (F15) | none |
 | 2026-12-17 | `db80bbc2` | PRs #29–#30: the header's back and + buttons stop growing at 56 px at large text sizes; on screens 800 px and wider the way-in set-password sheet is a centred dialog | none |
 | 2026-12-18 | `87c12b61` | PR #32 adds Message Reactions and shared Activity seen state in direct chats | No D1 changes. ChatRoom adds a SQLite column and an outbox table on initialization. |
+| 2026-12-18 | `ebc9b597` | PR #34 ships Message Reactions V.0.4 with one choice per person per message, explicit removal and unchanged Seen status on replacement | No D1 changes. ChatRoom normalizes legacy choices on read and UserHub compacts Activity on startup. |
 
-The current deploy (`87c12b61`) can roll back to `db80bbc2` with `npx wrangler rollback db80bbc2 --env production`.
+The current deploy (`ebc9b597`, main `5890039`) can roll back to `87c12b61` with `npx wrangler rollback 87c12b61 --env production`.
+The pre-deploy D1 bookmark was `00000051-00000000-00005145-9000dc629a4b277c9d649441addc3359` at 2026-12-18T07:01:16Z.
+Use that same pre-deploy time as the reference for [Durable Object recovery](docs/runbooks/restore.md) if needed.
+The preflight found no duplicate active choices for a person on a message in either ChatRoom or UserHub.
+Rolling back the Worker alone cannot restore compacted data.
+
+The PR #32 deploy (`87c12b61`) can roll back to `db80bbc2` with `npx wrangler rollback db80bbc2 --env production`.
 The pre-deploy D1 bookmark was `0000004e-00000000-00005145-a9162c1898b28c990631e5e94a4cc35d` at 2026-12-18T01:53:36Z.
 Reaction data lives in Durable Objects. A Worker rollback leaves their SQLite data in place.
 
