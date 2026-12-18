@@ -44,7 +44,8 @@ npx wrangler deploy
 ```
 
 `CLOUDFLARE_ENV` is read at build time; a plain `npm run build` builds dev again, so build without it
-before the next dev deploy.
+before the next dev deploy. Both builds can write to `dist/null_chat_dev/`. Check the generated
+Worker name, `ENVIRONMENT`, bindings and route with `npx wrangler deploy --dry-run` before uploading.
 
 Run the migrations and the deploy back to back: new code needs the new tables, while the old code keeps
 working on them (migrations only add), so a rollback to the previous version stays safe.
@@ -99,8 +100,13 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-17 | `9d32cd0d` | PR #23: "มีบัญชีอยู่แล้ว" offers signing in with an admin code under the two ways in (F13) | none |
 | 2026-12-17 | `68486247` | PRs #24–#27: Activity accept/decline names include who is asking (F17); entry pages are a centred 680 px card on screens 800 px and wider (F14); the room keeps space for messages at large text sizes and on short screens, with a one-line password banner there (F16); the room header's name and status are one tap target (F15) | none |
 | 2026-12-17 | `db80bbc2` | PRs #29–#30: the header's back and + buttons stop growing at 56 px at large text sizes; on screens 800 px and wider the way-in set-password sheet is a centred dialog | none |
+| 2026-12-18 | `87c12b61` | PR #32 adds Message Reactions and shared Activity seen state in direct chats | No D1 changes. ChatRoom adds a SQLite column and an outbox table on initialization. |
 
-Rollback target for the current deploy (`db80bbc2`) is `68486247` (`npx wrangler rollback 68486247 --env production`;
+The current deploy (`87c12b61`) can roll back to `db80bbc2` with `npx wrangler rollback db80bbc2 --env production`.
+The pre-deploy D1 bookmark was `0000004e-00000000-00005145-a9162c1898b28c990631e5e94a4cc35d` at 2026-12-18T01:53:36Z.
+Reaction data lives in Durable Objects. A Worker rollback leaves their SQLite data in place.
+
+Rollback target for the PRs #29–#30 deploy (`db80bbc2`) is `68486247` (`npx wrangler rollback 68486247 --env production`;
 D1 bookmark before it `00000049-00000000-00005144-d189f9d2d83a831071b92760119d3372`, recorded at 2026-12-17T08:19:35Z just before
 the deploy, no migrations). Rollback target for the PRs #24–#27 deploy (`68486247`) is `9d32cd0d` (`npx wrangler rollback 9d32cd0d --env production`;
 D1 bookmark before it `00000048-00000000-00005144-c2f2465fe37def8800d09700bb36820d`, recorded at 2026-12-17T05:31:19Z just before
