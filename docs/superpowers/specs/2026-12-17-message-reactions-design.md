@@ -2,7 +2,7 @@
 
 **Design Spec V.0.4 · แผน 3 · Single Reaction · 18 ธันวาคม 2569**
 
-แผน 3 ใน v1.x · Direct Chat · ขอบเขตการส่งมอบรอบนี้คือ Dev · เวอร์ชันที่ใช้งานบน Prod คือ [V.0.2](https://github.com/purintae/null-chat-/blob/10744d61a399fc725e089472c722280ff67f96e7/docs/superpowers/specs/2026-12-17-message-reactions-design.md)
+แผน 3 ใน v1.x · Direct Chat · Jean ทดสอบบน iPhone ผ่านแล้ว ขึ้น Prod วันที่ 18 ธ.ค. 2569 ใน [PR #34](https://github.com/purintae/null-chat-/pull/34) · เวอร์ชันก่อนหน้า [V.0.2](https://github.com/purintae/null-chat-/blob/10744d61a399fc725e089472c722280ff67f96e7/docs/superpowers/specs/2026-12-17-message-reactions-design.md)
 
 **หนึ่งคนเลือกได้หนึ่ง Emoji ต่อข้อความ** เลือกตัวใหม่เพื่อเปลี่ยน แตะ Pill เพื่อดูรายชื่อ ถอนผ่าน × ข้าง Emoji ของตัวเองใน Reaction Details เท่านั้น การเลือกตัวเดิมซ้ำไม่ถอน ไม่เพิ่ม Count และไม่สร้าง Activity
 
@@ -16,7 +16,7 @@
 
 V.0.4 แทน Draft V.0.3 ที่เคยให้เลือกหลายตัว คงเลขข้อ 1–30 และบันทึกผล Review R1–R9 ไว้เทียบย้อนหลัง การตัดสินใจรอบ Single Reaction แทนกติกาเปิด Picker ค้างใน R7.1 ดู [ผล Review และ Migration](#review-notes)
 
-| Review | V.0.2 บน Prod | V.0.4 บน Dev | ข้อ |
+| Review | V.0.2 เดิม | V.0.4 บน Prod | ข้อ |
 |---|---|---|---|
 | R1 · B | แตะ Pill เพื่อเพิ่มหรือถอน | แตะเพื่อดูรายชื่อที่กรองตาม Emoji เสมอ | 8, 10–11 |
 | R2 · B | Selected พื้นทึบ มีขีดใต้ Emoji | Glass เข้มขึ้นเล็กน้อย ขอบหนาขึ้น เอาขีดออก | 4–5 |
@@ -385,7 +385,7 @@ Highlight ตัวปัจจุบันทุกตำแหน่งใน 
 - ChatRoom และ Cache อ่านข้อมูลเดิมเป็นหนึ่งตัวต่อคน บันทึกรูปแบบใหม่เมื่อมีการเปลี่ยนครั้งถัดไป ถ้าการตาม Event ต้องผ่านคำสั่งแบบเดิม ให้โหลด Snapshot เพื่อไม่ตีความการถอนผิดตัว
 - UserHub รวมรายการเมื่อเริ่มทำงานครั้งแรกต่อบัญชี ใช้รายการใหม่สุดและตัวที่เพิ่มท้ายสุดในรายการ คง Seen และเวลาเดิม ลบรายการว่าง ไม่สร้าง Activity หรือเพิ่ม Badge ข้อมูลนี้อยู่ใน Durable Objects ไม่มี D1 migration
 - ตรวจด้วยข้อมูลจำลองที่ลำดับ Emoji ต่างจากเวลากด ทดสอบการอ่านซ้ำ การเปลี่ยนจากสองเครื่อง และการถอนตัวเก่าหลังอีกเครื่องเปลี่ยนแล้ว
-- ขอบเขตครั้งนี้คือ Dev เท่านั้น ก่อนขึ้น Prod ให้ประเมินจำนวนข้อมูลที่ได้รับผลกระทบและเตรียมจุดกู้คืนข้อมูลแยกจากการ Rollback โค้ด
+- ก่อนขึ้น Prod ตรวจข้อมูลรวมของ ChatRoom และ UserHub แล้วไม่พบหลาย Emoji ต่อคนต่อข้อความ ดูเวอร์ชันและเวลาสำหรับกู้คืนใน [Production deploy](../../../README.md#production-deploy)
 
 
 ## References
