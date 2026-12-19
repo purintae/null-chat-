@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import { isInlineMime } from '../../shared/files';
 import type { AppEnv } from '../env';
-import type { AttachmentRow } from './service';
+import { blobKey, type AttachmentRow } from './service';
 
 type Range = { offset: number; length: number } | 'unsatisfiable' | null;
 
@@ -65,7 +65,8 @@ export async function serveAttachment(c: Context<AppEnv>, thumb: boolean): Promi
   const headers = new Headers({
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': 'sandbox',
-    'Cache-Control': 'private, max-age=31536000, immutable',
+    // A shared object can be revoked by an uploader outside this room.
+    'Cache-Control': row.room_id && row.r2_key !== blobKey(row.room_id, row.id) ? 'private, no-store' : 'private, max-age=31536000, immutable',
     'Accept-Ranges': 'bytes',
   });
   if (range === 'unsatisfiable') {

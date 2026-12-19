@@ -69,3 +69,6 @@ export function kindFor(declared: AttachmentKind, mime: string): AttachmentKind 
   if (mime.startsWith('video/')) return 'video';
   return 'file';
 }
+
+/** What the viewer shows: a picture or video, and (R61) a file whose mime is a picture the browser shows inline. */
+export const isViewable = (a: Pick<Attachment, 'kind' | 'mime'>): boolean => a.kind === 'image' || a.kind === 'video' || (a.kind === 'file' && isInlineMime(a.mime));

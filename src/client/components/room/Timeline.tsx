@@ -42,6 +42,7 @@ export function Timeline(p: {
   onJump(id: string): void;
   onOpenMenu(id: string, anchor: HTMLElement): void;
   onReply(id: string): void;
+  onForward?(id: string): void;
 }) {
   const { state, meId, peerName } = p;
   const ids = useMemo(() => p.items.flatMap((item) => (item.kind === 'message' && state.messages.has(item.id) ? [item.id] : [])), [p.items, state.messages]);
@@ -118,6 +119,7 @@ export function Timeline(p: {
                 onOpenMenu={(anchor) => p.onOpenMenu(m.id, anchor)}
                 onSwipeReply={() => p.onReply(m.id)}
                 onReply={() => p.onReply(m.id)}
+                onForward={p.onForward && (() => p.onForward?.(m.id))}
                 onFocused={() => setFocused(m.id)}
               />
             </li>

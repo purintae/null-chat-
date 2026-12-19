@@ -206,6 +206,7 @@ export function useOtherRoomToast() {
         const room = currentRooms()?.find((r) => r.id === m.roomId);
         const message = otherRoomToast({
           events: m.events,
+          livePair: m.livePair,
           roomId: m.roomId,
           meId,
           openRoomId: nav.route.name === 'room' || nav.route.name === 'viewer' ? nav.route.roomId : null,

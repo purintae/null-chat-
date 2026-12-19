@@ -1,3 +1,4 @@
+import { forwardRoutes } from './forward';
 import { Hono } from 'hono';
 import { serveBuildAsset } from './assets';
 import { runDailyCleanup } from './cron';
@@ -29,6 +30,7 @@ app.route('/', sessionRoutes);
 app.route('/', adminRoutes);
 app.route('/', friendRoutes);
 app.route('/', roomRoutes);
+app.route('/', forwardRoutes);
 app.route('/', fileRoutes);
 app.route('/', activityRoutes);
 app.route('/', pushRoutes);

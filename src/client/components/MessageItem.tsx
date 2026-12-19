@@ -1,9 +1,10 @@
+import { FORWARDED } from '@/shared/forward';
 import { canReact, useReactions } from './reactions/ReactionContext';
 import { ReactionPills } from './reactions/ReactionPills';
 import { isDoubleTap, type Tap, DOUBLE_TAP_MS } from '../lib/zoom';
-import { Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
+import { Forward, Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
-import { createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
+import { canForward, createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import { splitLinks } from '../lib/linkify';
 import type { OutboxStatus } from '../files/outbox';
 import { clockTime } from '../lib/format';
@@ -61,6 +62,7 @@ interface Props {
   onSwipeReply(): void;
   /** The hover "ตอบกลับ" button (desktop): the same reply as the swipe. */
   onReply?(): void;
+  onForward?(): void;
   /** The bubble (or the quote in it) took focus: it becomes the list's tab stop. */
   onFocused(): void;
 }
@@ -100,7 +102,8 @@ export function MessageItem(p: Props) {
     return () => clearTimeout(timer);
   }, [heart]);
   const enabled = canReact(reactions, message);
-  const menuable = hasActions(actions) || enabled;
+  const allowForward = !!p.onForward && canForward(message);
+  const menuable = hasActions(actions) || enabled || allowForward;
   const lastTap = useRef<Tap | null>(null);
   const down = useRef<Tap | null>(null);
   const files = deleted ? [] : viewAttachments(message);
@@ -281,6 +284,11 @@ export function MessageItem(p: Props) {
           {heart > 0 && !deleted && (
             <span key={heart} aria-hidden className="reaction-heart pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-[inherit] text-[32px]">❤️</span>
           )}
+          {!deleted && !!(message.flags & FORWARDED) && (
+            <span className={`flex items-center gap-1 text-caption ${meta} ${wide ? 'px-[14px] py-2' : ''}`}>
+              <Forward aria-hidden className="size-4" />ส่งต่อ
+            </span>
+          )}
           {p.reply && !deleted && (
             <div className={wide ? 'px-[14px] pt-[9px]' : 'contents'}>
               <ReplyQuote reply={p.reply} mine={mine} tabStop={p.tabStop} onJump={p.onJumpToReply} />
@@ -288,7 +296,7 @@ export function MessageItem(p: Props) {
           )}
           {hasFiles && (
             <AttachmentBody
-              roomId={message.roomId}
+              roomId={message.flags & FORWARDED ? null : message.roomId}
               messageId={message.id}
               mine={mine}
               files={files}
@@ -346,6 +354,12 @@ export function MessageItem(p: Props) {
                 className="pointer-events-none flex size-8 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100"
               >
                 <Reply aria-hidden className="size-5" />
+              </button>
+            )}
+            {allowForward && !narrow && (
+              <button type="button" aria-label="ส่งต่อ" tabIndex={p.tabStop ? 0 : -1} onClick={p.onForward}
+                className="pointer-events-none flex size-8 cursor-pointer items-center justify-center rounded-full text-sub opacity-0 hover:bg-chip focus-visible:opacity-100 pointer-fine:group-hover/msg:pointer-events-auto pointer-fine:group-hover/msg:opacity-100">
+                <Forward aria-hidden className="size-5" />
               </button>
             )}
             {menuable && (

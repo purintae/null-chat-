@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, type ReactNode } from 'react';
 import { copyText } from '../../lib/clipboard';
-import { menuReducer, messageActions, type MenuState } from '../../lib/messageActions';
+import { canForward, menuReducer, messageActions, type MenuState } from '../../lib/messageActions';
 import type { LocalMessage } from '../../store';
 import { useConfirm } from '../../ui/confirm';
 import { toast } from '../../ui/toast';
@@ -21,6 +21,7 @@ export function useMessageMenu(o: {
   peerName: string;
   roomOpen: boolean;
   onReply(id: string): void;
+  onForward?(id: string): void;
   onEdit(id: string, text: string): void;
   /** False when it could not be sent (offline). */
   unsend(id: string): boolean;
@@ -88,6 +89,7 @@ export function useMessageMenu(o: {
           canEdit={actions.edit}
           canUnsend={actions.unsend}
           onReply={() => o.onReply(menu.id)}
+          onForward={message && canForward(message) && o.onForward ? () => o.onForward?.(menu.id) : undefined}
           onCopy={() => void copyText(message.text ?? '').then((ok) => toast(ok ? 'คัดลอกแล้ว' : FAILED))}
           onEdit={() => o.onEdit(menu.id, message.text ?? '')}
           onUnsend={() => void askUnsend(menu.id, menu.anchor)}

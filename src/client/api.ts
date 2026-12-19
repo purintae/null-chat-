@@ -1,3 +1,4 @@
+import type { StartForward, StartResult, ForwardResult } from '@/shared/forward';
 import type { ReactionState } from '@/shared/reactions';
 import type { ActivityPage } from '@/shared/activity';
 import type { AttachmentKind } from '@/shared/files';
@@ -95,6 +96,11 @@ export interface CreateAttachmentBody {
 }
 
 export const api = {
+  startForward: (room: string, body: StartForward, signal: AbortSignal) =>
+    call<StartResult>('POST', `/rooms/${enc(room)}/forward`, body, signal),
+  forwardReceipt: (token: string, room: string) => get<{ sent: boolean }>(`/forward/${enc(token)}/${enc(room)}`),
+  forward: (token: string, room: string) => post<ForwardResult>(`/forward/${enc(token)}/${enc(room)}`),
+  closeForward: (token: string) => del<null>(`/forward/${enc(token)}`),
   signup: (profileName: string) => post<{ user: Me }>('/signup', { profileName }),
   me: () => get<{ user: Me }>('/me'),
   updateProfile: (profileName: string) => patch<{ user: Me }>('/me', { profileName }),

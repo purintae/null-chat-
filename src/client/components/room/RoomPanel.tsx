@@ -1,3 +1,4 @@
+import { GlassScope } from '../../ui/GlassScope';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import type { RoomSummary } from '@/shared/protocol';
@@ -98,7 +99,9 @@ export function RoomPanel({ room, mode, onClose }: { room: RoomSummary; mode: 'd
           <X aria-hidden className="size-[20px]" />
         </button>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[16px] pb-[24px]">{content(room)}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-[16px] pb-[24px]">
+        <GlassScope active={float}>{content(room)}</GlassScope>
+      </div>
     </aside>
   );
 }

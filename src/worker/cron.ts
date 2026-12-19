@@ -1,3 +1,4 @@
+import { cleanForwards } from './forward';
 import { SESSION_IDLE_REVOKE_MS } from '../shared/limits';
 import type { Env } from './env';
 import { deleteOrphanUploads } from './files/service';
@@ -47,6 +48,7 @@ export async function runDailyCleanup(env: Env, now: number): Promise<CleanupRep
     }
   }
 
+  await cleanForwards(env, now).catch(() => console.error('forward-cleanup-failed'));
   let orphanUploads = 0;
   try {
     orphanUploads = await deleteOrphanUploads(env, now);

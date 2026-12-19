@@ -951,8 +951,8 @@ export class UserHub extends DurableObject<Env> {
    * devices that are off screen. Cheapest checks first: D1 is asked only when someone would get a push.
    * Nothing here throws: a failed push must not look like a failed delivery.
    */
-  async onRoomEvent(roomId: string, event: RoomEvent, unread: number): Promise<void> {
-    await this.deliver({ t: 'events', roomId, events: [event] });
+  async onRoomEvent(roomId: string, event: RoomEvent, unread: number, preceding?: RoomEvent): Promise<void> {
+    await this.deliver({ t: 'events', roomId, events: preceding ? [preceding, event] : [event], ...(preceding ? { livePair: true } : {}) });
     try {
       this.ctx.storage.sql.exec(
         // Monotonic by event cursor: a late, older event must not overwrite a newer unread.

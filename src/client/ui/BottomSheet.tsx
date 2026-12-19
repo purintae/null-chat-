@@ -1,3 +1,4 @@
+import { GlassScope } from './GlassScope';
 import { ArrowLeft, X } from 'lucide-react';
 import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from '@ui-sdk/react/drawer';
@@ -62,16 +63,18 @@ export function BottomSheet({
         // The bottom safe area is for the home indicator; the keyboard covers it while it is up.
         className="mx-auto flex max-h-[calc(100%_-_16px_-_env(safe-area-inset-top))] w-full max-w-[560px] flex-col gap-[16px] rounded-t-[28px] bg-bg px-[16px] pt-[8px] pb-[calc(env(safe-area-inset-bottom)_+_16px)] text-ink shadow-[0_-4px_24px_rgb(0_0_0/0.12)] outline-none in-data-keyboard:pb-[16px]"
       >
-        <div aria-hidden data-grabber className="mx-auto h-[5px] w-[36px] shrink-0 rounded-full bg-sub/40" />
-        <div className="flex shrink-0 items-center justify-between gap-[12px]">
-          {onBack && <Button kind="ghost" size="md" iconOnly icon={ArrowLeft} label="ย้อนกลับ" disabled={busy || !open} onClick={onBack} />}
-          <DrawerTitle className="min-w-0 flex-1 text-title font-bold">{title}</DrawerTitle>
-          <Button kind="secondary" size="md" iconOnly icon={X} label="ปิด" disabled={busy || !open} onClick={onClose} />
-        </div>
-        {/* Keep the header fixed. Clip glass canvases before they create phantom scroll range. */}
-        <div className="-mx-1 -mt-[8px] -mb-1 min-h-0 overflow-y-auto overscroll-contain">
-          <div className="overflow-clip px-1 pt-[8px] pb-1">{children}</div>
-        </div>
+        <GlassScope>
+          <div aria-hidden data-grabber className="mx-auto h-[5px] w-[36px] shrink-0 rounded-full bg-sub/40" />
+          <div className="flex shrink-0 items-center justify-between gap-[12px]">
+            {onBack && <Button kind="ghost" size="md" iconOnly icon={ArrowLeft} label="ย้อนกลับ" disabled={busy || !open} onClick={onBack} />}
+            <DrawerTitle className="min-w-0 flex-1 text-title font-bold">{title}</DrawerTitle>
+            <Button kind="secondary" size="md" iconOnly icon={X} label="ปิด" disabled={busy || !open} onClick={onClose} />
+          </div>
+          {/* Keep the header fixed. Clip glass canvases before they create phantom scroll range. */}
+          <div className="-mx-1 -mt-[8px] -mb-1 min-h-0 overflow-y-auto overscroll-contain">
+            <div className="overflow-clip px-1 pt-[8px] pb-1">{children}</div>
+          </div>
+        </GlassScope>
       </DrawerContent>
     </Drawer>
   );

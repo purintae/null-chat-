@@ -1,3 +1,4 @@
+import { useForward } from '../components/useForward';
 import { ReactionProvider } from '../components/reactions/ReactionContext';
 import { PanelRight } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
@@ -57,7 +58,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const nav = useNav();
   // Keep presence in this room (no extra push) and continue sending delivery receipts.
   // Only the visible timeline may advance read receipts or follow new messages.
-  const covered = nav.route.name === 'viewer';
+  const forward = useForward();
+  const covered = nav.route.name === 'viewer' || forward.active;
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
@@ -350,7 +352,12 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // Files dropped on the room join the composer's tray (desktop spec 7.4), when the attach menu would work:
   // the composer is there, its summary is known (`waiting`) and no message is being edited.
   const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null, (files) => addFiles.current?.(files));
+  const openForward = (id: string) => {
+    const message = state?.messages.get(id);
+    if (message) forward.open(message);
+  };
   const menu = useMessageMenu({
+    onForward: openForward,
     messages: state?.messages ?? NO_MESSAGES,
     meId: me.id,
     peerName,
@@ -452,6 +459,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
           onOpenMedia={onOpenMedia}
           onJump={(id) => void jumpTo(id)}
           onOpenMenu={menu.openMenu}
+          onForward={openForward}
           onReply={target.reply}
         />
       </div>
@@ -596,6 +604,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       )}
 
       {menu.overlay}
+      {forward.dialog}
       {drop.over && <DropOverlay name={peerName} />}
       {passwordSheet}
     </div>

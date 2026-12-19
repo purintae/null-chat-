@@ -1,3 +1,4 @@
+import { FORWARDED, FORWARD_NOTE, WITH_NOTE, type Snapshot } from '../../shared/forward';
 import { applyReaction, singleReactions, type ReactionState } from '../../shared/reactions';
 import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
@@ -22,6 +23,7 @@ export type UnsendResult = { ok: true } | { ok: false; reason: 'not_allowed' | '
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface OwnMessageRow extends Record<string, SqlStorageValue> {
+  flags: number;
   sender_id: string;
   deleted_at: number | null;
 }
@@ -272,6 +274,70 @@ export class ChatRoom extends DurableObject<Env> {
     return result as SendResult;
   }
 
+  /** Source authorization is read-only. A closed direct chat retains its history. */
+  async forwardSource(user: string, id: string): Promise<Message | null> {
+    const { roomId } = this.requireMember(user);
+    const row = this.ctx.storage.sql
+      .exec<FullMessageRow>("SELECT * FROM messages WHERE id=? AND deleted_at IS NULL AND type IN ('text','attachment')", id)
+      .toArray()[0];
+    return row ? this.toMessage(roomId, row) : null;
+  }
+
+  /** Stable IDs come from the server-side reservation, never the caller's message body. */
+  async forward(user: string, id: string, noteId: string, snapshot: Snapshot): Promise<boolean> {
+    if (this.frozen) return false;
+    const sql = this.ctx.storage.sql;
+    const { roomId } = this.requireMember(user);
+    const events = this.ctx.storage.transactionSync(() => {
+      if (sql.exec('SELECT 1 FROM messages WHERE id=? AND sender_id=?', id, user).toArray().length) return [];
+      if (!sql.exec('SELECT 1 FROM members WHERE user_id=? AND can_send=1', user).toArray().length) return null;
+      const created = Date.now();
+      const add = (
+        key: string,
+        text: string | null,
+        files: Attachment[],
+        preview: LinkPreview | null,
+        flags: number,
+      ): RoomEvent => {
+        const seq = this.nextCursor();
+        const row = sql
+          .exec<FullMessageRow>(
+            `INSERT INTO messages (id,seq,sender_id,type,text,entities,attachment_ids,attachments,flags,link_preview,created_at)
+           VALUES (?,?,?,?,?,'[]',?,?,?,?,?) RETURNING *`,
+            key,
+            seq,
+            user,
+            files.length ? 'attachment' : 'text',
+            text,
+            JSON.stringify(files.map((f) => f.id)),
+            JSON.stringify(files),
+            flags,
+            preview ? JSON.stringify(preview) : null,
+            created,
+          )
+          .one();
+        const event: RoomEvent = { kind: 'message.created', cursor: seq, message: this.toMessage(roomId, row) };
+        this.appendEvent(event);
+        return event;
+      };
+      const first = add(
+        id,
+        snapshot.text,
+        snapshot.attachments,
+        snapshot.linkPreview,
+        FORWARDED | (snapshot.note ? WITH_NOTE : 0),
+      );
+      return snapshot.note ? [first, add(noteId, snapshot.note, [], null, FORWARD_NOTE)] : [first];
+    });
+    if (!events) return false;
+    if (events.length) {
+      this.publish(roomId, events[0]!, events[1]);
+      const url = firstUrl(snapshot.note);
+      if (url) this.startPreview(noteId, url);
+    }
+    return true;
+  }
+
   /**
    * Edits the sender's own, still-visible message. Its link preview follows the first link (spec 7.6): the
    * same link keeps it; a different one fetches a new preview, which replaces the old when it arrives; a link
@@ -288,7 +354,10 @@ export class ChatRoom extends DurableObject<Env> {
       if (text.trim() === '') return { ok: false, reason: 'invalid' };
       if (text.length > MESSAGE_MAX) return { ok: false, reason: 'too_long' };
 
-      const before = sql.exec<PreviewRow>('SELECT sender_id, text, link_preview, deleted_at FROM messages WHERE id = ?', id).one();
+      if (own.row.flags & FORWARDED) return { ok: false, reason: 'not_allowed' };
+      const before = sql
+        .exec<PreviewRow>('SELECT sender_id, text, link_preview, deleted_at FROM messages WHERE id = ?', id)
+        .one();
       const editedAt = Date.now();
       sql.exec('UPDATE messages SET text = ?, edited_at = ? WHERE id = ?', text, editedAt, id);
       const event: RoomEvent = {
@@ -485,6 +554,12 @@ export class ChatRoom extends DurableObject<Env> {
         .reverse();
     }
     const roomId = this.roomId();
+    // A page boundary through a two-bubble forward expands by one row on that side.
+    const start = rows[0],
+      end = rows.at(-1);
+    const adjacent = (seq: number) => sql.exec<FullMessageRow>('SELECT * FROM messages WHERE seq=?', seq).toArray();
+    if (start && (start.flags ?? 0) & FORWARD_NOTE) rows.unshift(...adjacent(start.seq - 1));
+    if (end && (end.flags ?? 0) & WITH_NOTE) rows.push(...adjacent(end.seq + 1));
     return rows.map((r) => this.toMessage(roomId, r));
   }
 
@@ -750,7 +825,7 @@ export class ChatRoom extends DurableObject<Env> {
     if (typeof roomId !== 'string') return { ok: false, reason: 'not_allowed' };
     const member = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
     if (!member || member.can_send !== 1) return { ok: false, reason: 'not_allowed' };
-    const row = sql.exec<OwnMessageRow>('SELECT sender_id, deleted_at FROM messages WHERE id = ?', id).toArray()[0];
+    const row = sql.exec<OwnMessageRow>('SELECT sender_id, deleted_at, flags FROM messages WHERE id = ?', id).toArray()[0];
     if (!row) return { ok: false, reason: 'not_found' };
     if (row.sender_id !== userId) return { ok: false, reason: 'not_allowed' };
     return { ok: true, roomId, row };
@@ -878,7 +953,7 @@ export class ChatRoom extends DurableObject<Env> {
   }
 
   /** Fans an already-stored event out to every member without blocking the caller. */
-  private publish(roomId: string, event: RoomEvent): void {
+  private publish(roomId: string, event: RoomEvent, note?: RoomEvent): void {
     const sql = this.ctx.storage.sql;
     // These events can change a member's unread count (and so the app badge): send each member their own.
     const counts = event.kind === 'message.created' || event.kind === 'message.deleted' || event.kind === 'member.read';
@@ -899,7 +974,7 @@ export class ChatRoom extends DurableObject<Env> {
             ).n
           : null,
       }));
-    this.ctx.waitUntil(this.fanOut(roomId, members, [event]));
+    this.ctx.waitUntil(this.fanOut(roomId, members, note ? [event, note] : [event]));
   }
 
   /**
@@ -914,12 +989,14 @@ export class ChatRoom extends DurableObject<Env> {
     this.ctx.waitUntil(this.fanOut(roomId, members, events));
   }
 
-  /** Best effort: one unreachable hub must not stop the others. An unread count only ever comes with one event. */
+  /** Best effort: one unreachable hub must not stop the others. Use the final cursor for the badge and notification. */
   private async fanOut(roomId: string, members: { id: string; unread: number | null }[], events: RoomEvent[]): Promise<void> {
     await Promise.allSettled(
       members.map((m) => {
         const hub = this.env.USER_HUB.get(this.env.USER_HUB.idFromName(m.id));
-        return m.unread === null ? hub.deliver({ t: 'events', roomId, events }) : hub.onRoomEvent(roomId, events[0]!, m.unread);
+        return m.unread === null
+          ? hub.deliver({ t: 'events', roomId, events })
+          : hub.onRoomEvent(roomId, events.at(-1)!, m.unread, events[1] ? events[0] : undefined);
       }),
     );
   }
