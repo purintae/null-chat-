@@ -1,3 +1,4 @@
+import { FORWARD_NOTE } from '@/shared/forward';
 import { singleReactions } from '@/shared/reactions';
 import { LOCAL_MESSAGES_PER_ROOM } from '@/shared/limits';
 import type { RoomSummary } from '@/shared/protocol';
@@ -33,10 +34,13 @@ function stored(m: LocalMessage): StoredMessage {
  * local files) are left out; so are buffered ops and `stale`.
  */
 function keptMessages(state: RoomState): LocalMessage[] {
-  return [...state.messages.values()]
+  const kept = [...state.messages.values()]
     .filter((m) => m.status === 'sent' && m.seq > 0 && !m.localAttachments?.length)
     .sort((a, b) => b.seq - a.seq)
     .slice(0, LOCAL_MESSAGES_PER_ROOM);
+  // Do not hydrate a note without its adjacent forwarded message at the cache boundary.
+  if ((kept.at(-1)?.flags ?? 0) & FORWARD_NOTE) kept.pop();
+  return kept;
 }
 
 /**

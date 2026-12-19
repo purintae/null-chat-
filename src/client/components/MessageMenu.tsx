@@ -2,7 +2,7 @@ import { QUICK_REACTIONS } from '../lib/reactions';
 import type { LocalMessage } from '../store';
 import { canReact, useReactions } from './reactions/ReactionContext';
 import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
-import { Copy, Pencil, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
+import { Forward, Copy, Pencil, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
@@ -30,6 +30,7 @@ interface Props {
   /** Copy: the message has text. */
   canCopy: boolean;
   onReply(): void;
+  onForward?(): void;
   onCopy(): void;
   onEdit(): void;
   onUnsend(): void;
@@ -148,6 +149,7 @@ export function MessageMenu(p: Props) {
         {quick && !quickOnly && <MenuSeparator className={MENU_SEPARATOR} />}
         {!quickOnly && <div className="flex flex-col">
           {p.canReply && <Item label="ตอบกลับ" icon={Reply} onSelect={choose(p.onReply, true)} />}
+          {p.onForward && <Item label="ส่งต่อ" icon={Forward} onSelect={choose(p.onForward)} />}
           {p.canCopy && <Item label="คัดลอก" icon={Copy} onSelect={choose(p.onCopy)} />}
           {p.canEdit && <Item label="แก้ไข" icon={Pencil} onSelect={choose(p.onEdit, true)} />}
           {p.canUnsend && (

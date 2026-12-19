@@ -8,7 +8,7 @@ storage and R2 for files.
 
 ```sh
 npm install
-npm run db:migrate:local   # required once on a fresh checkout (local D1), otherwise signup fails
+npm run db:migrate:local   # on a fresh checkout and after pulling new D1 migrations
 npm run dev                # Vite + the Worker on http://localhost:5173
 npm run typecheck          # worker, browser and service worker
 npm run build

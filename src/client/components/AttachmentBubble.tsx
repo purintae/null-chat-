@@ -62,7 +62,7 @@ function useLoad(url: string | null) {
  * One picture or video in its box: the blurred placeholder, the thumb fading in over it (not under reduced motion).
  * The thumb is the one kept on this device when there is one (spec 7.3), else the network's, kept once it loads.
  */
-function MediaTile({ a, roomId, tabStop, openable, onOpen, more }: { a: ViewAttachment; roomId: string; tabStop: boolean; openable: boolean; onOpen(): void; more?: number }) {
+function MediaTile({ a, roomId, tabStop, openable, onOpen, more }: { a: ViewAttachment; roomId: string | null; tabStop: boolean; openable: boolean; onOpen(): void; more?: number }) {
   const thumb = useThumbSrc(a.id, roomId, a.thumbUrl);
   const load = useLoad(thumb.src);
   const video = a.kind === 'video';
@@ -219,7 +219,7 @@ export function UploadLine({ upload, onRetry, onRemove }: { upload: OutboxStatus
 // ---- the media block: one picture or video, or an album ----
 
 function MediaBlock(p: {
-  roomId: string;
+  roomId: string | null;
   messageId: string;
   media: ViewAttachment[];
   tabStop: boolean;
@@ -442,7 +442,7 @@ function FileRow({ a, mine, tabStop, upload, onCancel, onOpen }: { a: ViewAttach
  */
 export function AttachmentBody(p: {
   /** The message's room: a thumb kept on the device is kept with its room. */
-  roomId: string;
+  roomId: string | null;
   messageId: string;
   mine: boolean;
   files: ViewAttachment[];

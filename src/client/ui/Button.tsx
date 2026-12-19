@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import type { ButtonHTMLAttributes, MouseEvent } from 'react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { ScopedGlassButton } from './ScopedGlassButton';
 
 /** The focus ring everywhere (spec 13): ink, 2 px, 2 px out. */
 export const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink';
@@ -106,7 +106,7 @@ export function Button({ kind = 'primary', size = 'lg', icon: Icon, iconOnly = f
   }
 
   return (
-    <GlassButton
+    <ScopedGlassButton
       material="tinted"
       size={size}
       type={type}
@@ -117,6 +117,6 @@ export function Button({ kind = 'primary', size = 'lg', icon: Icon, iconOnly = f
       {...rest}
     >
       {iconOnly ? undefined : label}
-    </GlassButton>
+    </ScopedGlassButton>
   );
 }

@@ -1,3 +1,4 @@
+import { FORWARD_NOTE, WITH_NOTE } from '@/shared/forward';
 import { applyReaction, type ReactionState } from '@/shared/reactions';
 import type { AttachmentKind } from '@/shared/files';
 import type { Message, RoomEvent } from '@/shared/protocol';
@@ -304,12 +305,20 @@ export function applyEvents(state: RoomState, events: RoomEvent[]): RoomState {
   let cursor = state.cursor;
   let seen = state.seen;
   let gap = false;
-  for (const e of sorted) {
+  for (const [index, e] of sorted.entries()) {
     seen = Math.max(seen, e.cursor);
     if (gap || e.cursor <= cursor) continue;
     if (e.cursor > cursor + 1) {
       gap = true;
       continue;
+    }
+    // Keep the cursor before an incomplete forward. The regular gap recovery then requests both events.
+    if (e.kind === 'message.created' && (e.message.flags & WITH_NOTE)) {
+      const note = sorted[index + 1];
+      if (note?.kind !== 'message.created' || note.cursor !== e.cursor + 1 || !(note.message.flags & FORWARD_NOTE)) {
+        gap = true;
+        continue;
+      }
     }
     applyOne(d, e);
     cursor = e.cursor;

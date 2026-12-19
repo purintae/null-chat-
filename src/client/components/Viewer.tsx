@@ -1,4 +1,6 @@
-import { Share, X } from 'lucide-react';
+import { GlassScope } from '../ui/GlassScope';
+import { useForward } from './useForward';
+import { Forward, Share, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { peerDisplayName } from '../copy';
 import { fileUrl } from '../lib/media';
@@ -267,8 +269,13 @@ function VideoStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
  * still there, as it was. It pages through the room's loaded pictures and videos (viewerItems) and
  * is always dark, in both themes. No transitions, so reduced motion needs nothing.
  */
-export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId: string }) {
+export function Viewer({ roomId, attachmentId, preview }: {
+  roomId: string;
+  attachmentId: string;
+  preview?: { items: ViewerItem[]; close: () => void };
+}) {
   const nav = useNav();
+  const forward = useForward(nav.back);
   const { me } = useSession();
   const { states } = useRoomsData();
   const { rooms } = useRoomsList();
@@ -278,9 +285,10 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
 
   const state = states[roomId];
   const { items, index } = useMemo(() => {
+    if (preview) return { items: preview.items, index: preview.items.findIndex((a) => a.id === curId) };
     const messages = state ? state.order.map((id) => state.messages.get(id)).filter((m): m is NonNullable<typeof m> => !!m) : [];
     return viewerItems(messages, curId);
-  }, [state, curId]);
+  }, [state, curId, preview]);
   // The shown item went away (it was unsent while open): stay near where it was; nothing left closes.
   const at = index >= 0 ? index : Math.min(lastIndex.current, items.length - 1);
   const item = items[at];
@@ -292,10 +300,10 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
     if (itemId !== undefined && itemId !== curId) setCurId(itemId);
   }, [itemId, curId]);
   const empty = item === undefined;
-  const { back } = nav;
+  const back = preview?.close ?? nav.back;
   useEffect(() => {
-    if (empty) back();
-  }, [empty, back]);
+    if (empty && !forward.active) back();
+  }, [empty, back, forward.active]);
 
   const step = useCallback(
     (by: 1 | -1) => {
@@ -316,6 +324,7 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
   }, [attachmentId]);
 
   useEffect(() => {
+    if (forward.active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -327,7 +336,7 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
     };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [back, step]);
+  }, [back, step, forward.active]);
 
   // An image is fetched as a File once it is the current one, so "บันทึกหรือแชร์" can call share()
   // inside the tap (R49). A video is fetched on the tap.
@@ -379,13 +388,14 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
 
   return (
     <div role="dialog" aria-modal="true" aria-label="ดูรูปและวิดีโอ" className="absolute inset-0 z-40 overflow-hidden bg-media-bg text-media-ink">
-      {item &&
+      <GlassScope>{forward.dialog}</GlassScope>
+      {item && !forward.active &&
         (item.kind === 'video' ? (
           <VideoStage key={item.id} item={item} onStep={step} hasPrev={at > 0} hasNext={at < total - 1} />
         ) : (
           <ImageStage key={item.id} item={item} onStep={step} hasPrev={at > 0} hasNext={at < total - 1} />
         ))}
-      <div className="pointer-events-none absolute inset-x-[16px] top-[calc(env(safe-area-inset-top)_+_4px)] grid grid-cols-[48px_1fr_48px] items-center">
+      <div className="pointer-events-none absolute inset-x-[16px] top-[calc(env(safe-area-inset-top)_+_4px)] grid grid-cols-[minmax(48px,1fr)_auto_minmax(48px,1fr)] items-center">
         <button ref={closeButton} type="button" aria-label="ปิด" onClick={back} className={`group/round pointer-events-auto ${ROUND}`}>
           <span aria-hidden className={ROUND_FILL} />
           <X aria-hidden className="relative size-[22px]" />
@@ -396,10 +406,22 @@ export function Viewer({ roomId, attachmentId }: { roomId: string; attachmentId:
           </span>
           <span className="sr-only">{item ? spoken : ''}</span>
         </p>
-        <button type="button" aria-label="บันทึกหรือแชร์" aria-busy={saving} disabled={!item || saving} onClick={save} className={`group/round pointer-events-auto ${ROUND}`}>
-          <span aria-hidden className={ROUND_FILL} />
-          <Share aria-hidden className="relative size-[22px]" />
-        </button>
+        <div className="flex justify-self-end">
+          {!preview && item && (
+            <button type="button" aria-label="ส่งต่อ" className={`group/round pointer-events-auto ${ROUND}`}
+              onClick={() => {
+                const message = state?.messages.get(item.messageId);
+                if (message && message.deletedAt === null) forward.open(message, item.id);
+              }}>
+              <span aria-hidden className={ROUND_FILL} />
+              <Forward aria-hidden className="relative size-[22px]" />
+            </button>
+          )}
+          <button type="button" aria-label="บันทึกหรือแชร์" aria-busy={saving} disabled={!item || saving} onClick={save} className={`group/round pointer-events-auto ${ROUND}`}>
+            <span aria-hidden className={ROUND_FILL} />
+            <Share aria-hidden className="relative size-[22px]" />
+          </button>
+        </div>
       </div>
       {item && (
         <div className={`pointer-events-none absolute bottom-[calc(env(safe-area-inset-bottom)_+_26px)] left-[16px] flex max-w-[calc(100%_-_32px)] flex-col gap-[2px] ${TEXT_SHADOW}`}>

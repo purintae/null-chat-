@@ -1,3 +1,4 @@
+import { GlassScope } from './GlassScope';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog';
 import { answerOf, createConfirmQueue, type ConfirmAnswer } from './confirmQueue';
@@ -112,6 +113,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               return opener?.isConnected ? opener : undefined;
             }}
           >
+            <GlassScope />
             <GlassDialogTitle className="text-(length:--text-title)! leading-(--text-title--line-height)! font-bold!">{ask.title}</GlassDialogTitle>
             {ask.body !== undefined && ask.body !== null && (
               <GlassDialogDescription className="text-(length:--text-secondary)! leading-(--text-secondary--line-height)! text-sub! opacity-100!">{ask.body}</GlassDialogDescription>

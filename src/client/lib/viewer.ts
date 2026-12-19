@@ -1,4 +1,5 @@
-import { isInlineMime, type Attachment } from '@/shared/files';
+export { isViewable } from '@/shared/files';
+import { isViewable, type Attachment } from '@/shared/files';
 import type { LocalMessage } from '../store';
 import { clockTime } from './format';
 import { dateLabel } from './timeline';
@@ -9,9 +10,6 @@ export interface ViewerItem extends Attachment {
   senderId: string;
   createdAt: number;
 }
-
-/** What the viewer shows: a picture or video, and (R61) a file whose mime is a picture the browser shows inline. */
-export const isViewable = (a: Pick<Attachment, 'kind' | 'mime'>): boolean => a.kind === 'image' || a.kind === 'video' || (a.kind === 'file' && isInlineMime(a.mime));
 
 /**
  * What the viewer pages through (R48, R61): the pictures and videos of the loaded room, in seq order and

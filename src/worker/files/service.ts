@@ -72,7 +72,7 @@ export function storageLimits(env: Env): { warnBytes: number; blockBytes: number
   };
 }
 
-const USED_SQL = 'SELECT COALESCE(SUM(size + thumb_size), 0) FROM attachments WHERE deleted_at IS NULL';
+const USED_SQL = 'SELECT COALESCE(SUM(bytes), 0) FROM (SELECT MAX(size + thumb_size) AS bytes FROM attachments WHERE deleted_at IS NULL GROUP BY r2_key)';
 
 /** Bytes in use, counted from D1 (the reservation made at create, plus thumbs once uploaded). */
 export async function storageUsed(env: Env): Promise<number> {
@@ -556,7 +556,14 @@ interface DeletedKeys extends Record<string, unknown> {
 
 /** One `delete(keys[])` per 1000 keys: R2 calls count as subrequests. A failing chunk is logged, the rest still go. */
 async function purgeR2(env: Env, rows: DeletedKeys[]): Promise<void> {
-  const keys = rows.flatMap((r) => (r.thumb_key ? [r.r2_key, r.thumb_key] : [r.r2_key]));
+  if (!rows.length) return;
+  // Clones are created only from live rows. Once the last reference is gone no new one can appear.
+  const unique = new Map(rows.map(row => [row.r2_key, row]));
+  const { results } = await env.DB.prepare(
+    'SELECT DISTINCT r2_key FROM attachments WHERE deleted_at IS NULL AND r2_key IN (SELECT value FROM json_each(?))',
+  ).bind(JSON.stringify([...unique.keys()])).all<{ r2_key: string }>();
+  for (const row of results) unique.delete(row.r2_key);
+  const keys = [...unique.values()].flatMap(r => r.thumb_key ? [r.r2_key, r.thumb_key] : [r.r2_key]);
   for (let i = 0; i < keys.length; i += R2_DELETE_CHUNK) {
     try {
       await env.FILES.delete(keys.slice(i, i + R2_DELETE_CHUNK));

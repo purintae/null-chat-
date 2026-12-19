@@ -1,3 +1,4 @@
+import { GlassScope } from '../ui/GlassScope';
 import { Search } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { GlassDialog, GlassDialogContent, GlassDialogTitle } from '@/components/liquid-glass/glass-dialog';
@@ -71,6 +72,7 @@ export function QuickSwitcher({ entries, onOpen, onClose }: { entries: SwitchEnt
         // Near the top, not in the middle: the list grows downwards as it fills (Figma C3).
         className="mt-[96px]! max-h-[calc(100dvh-128px)]! w-[min(560px,calc(100%-32px))]! gap-0! rounded-[24px]! p-0!"
       >
+        <GlassScope />
         <GlassDialogTitle className="sr-only">ไปที่แชท</GlassDialogTitle>
         <div className="flex h-[56px] shrink-0 items-center gap-[12px] border-b border-line px-[16px]">
           <Search aria-hidden className="size-[20px] shrink-0 text-sub" />

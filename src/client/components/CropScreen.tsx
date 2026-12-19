@@ -1,3 +1,4 @@
+import { GlassScope } from '../ui/GlassScope';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { circleDiameter, clampView, initialView, panBy, pinchTo, sourceSquare, zoomAbout, type SourceSquare, type View } from '../lib/crop';
@@ -211,10 +212,12 @@ export function CropScreen({
         )}
       </div>
       <p className="mt-[16px] px-[16px] text-center text-caption text-media-ink/80">ลากเพื่อเลื่อน ใช้สองนิ้วเพื่อซูม</p>
-      <div className="mt-[40px] grid grid-cols-2 gap-[8px] px-[16px] pb-[max(env(safe-area-inset-bottom),22px)]">
-        <Button kind="secondary" size="lg" full label="ยกเลิก" disabled={busy} onClick={onCancel} className="bg-media-ink/14! text-media-ink!" />
-        <Button kind="primary" size="lg" full label="ใช้รูปนี้" disabled={!ready} onClick={confirm} className="bg-media-ink! text-media-bg!" />
-      </div>
+      <GlassScope>
+        <div className="mt-[40px] grid grid-cols-2 gap-[8px] px-[16px] pb-[max(env(safe-area-inset-bottom),22px)]">
+          <Button kind="secondary" size="lg" full label="ยกเลิก" disabled={busy} onClick={onCancel} className="bg-media-ink/14! text-media-ink!" />
+          <Button kind="primary" size="lg" full label="ใช้รูปนี้" disabled={!ready} onClick={confirm} className="bg-media-ink! text-media-bg!" />
+        </div>
+      </GlassScope>
     </div>,
     host,
   );

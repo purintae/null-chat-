@@ -18,6 +18,7 @@ export interface Env {
   /** VAPID `sub` claim, a contact URL. */
   VAPID_SUBJECT: string;
   /** Optional overrides of the storage caps in bytes (src/shared/limits.ts has the defaults). Only dev sets them. */
+  FORWARD_PER_MINUTE?: string;
   STORAGE_WARN_BYTES?: string;
   STORAGE_BLOCK_BYTES?: string;
   /**

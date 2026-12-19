@@ -1,6 +1,6 @@
 import { BellOff, ChevronLeft, ChevronRight, type LucideIcon } from 'lucide-react';
 import type { MouseEvent, ReactNode } from 'react';
-import { GlassButton } from '@/components/liquid-glass/glass-button';
+import { ScopedGlassButton } from './ScopedGlassButton';
 import { useNav } from '../nav/NavProvider';
 import { GLASS_FOCUS_RING, capClass } from './Button';
 import { useLayout } from './layout';
@@ -120,7 +120,7 @@ export function scrollEdge(edge: 'top' | 'bottom', chrome: Chrome) {
 export function BarButton({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick?: (event: MouseEvent<HTMLElement>) => unknown }) {
   const chrome = CHROME;
   return (
-    <GlassButton
+    <ScopedGlassButton
       size="lg"
       material={chrome === 'floating' ? 'clear' : 'tinted'}
       aria-label={label}

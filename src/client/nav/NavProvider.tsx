@@ -27,6 +27,8 @@ export interface Nav {
   push(r: Route): void;
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
+  /** A transient layer can consume system Back without leaving the underlying page. */
+  interceptBack?(handler: () => void): () => void;
   /** Goes to a tab's root: only from a tab root on the phone, from anywhere (closing the page) when wide. */
   switchTab(t: Tab): void;
   /**
@@ -202,6 +204,11 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       const next = model.fromRoute(r).state;
       if (!model.sameScreens(next, cur.current)) startOver(next);
     };
+    let layer: (() => void) | undefined;
+    const interceptBack = (handler: () => void) => {
+      layer = handler;
+      return () => { if (layer === handler) layer = undefined; };
+    };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);
       pending = undefined;
@@ -211,10 +218,16 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
         rewrite(cur.current);
         return;
       }
+      if (layer) {
+        const current = cur.current;
+        history.pushState(entry(model.historyIndex(current)), '', toPath(model.top(current)));
+        layer();
+        return;
+      }
       // The browser already animated an edge swipe; a view transition on top would play twice.
       commit(model.afterPop(cur.current, entryIndex(e.state), location.pathname), !e.hasUAVisualTransition);
     };
-    return { push, pushFromPage, replace, switchTab, back, reset, onPop };
+    return { push, pushFromPage, replace, switchTab, back, reset, onPop, interceptBack };
   }, []);
 
   // A layout effect: it runs before any child's useEffect, so a child that navigates as it mounts
@@ -264,6 +277,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       wide,
       push: api.push,
       back: api.back,
+      interceptBack: api.interceptBack,
       switchTab: api.switchTab,
       replace: api.replace,
       reset: api.reset,

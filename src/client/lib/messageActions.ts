@@ -1,3 +1,4 @@
+import { FORWARDED } from '@/shared/forward';
 import type { LocalMessage } from '../store';
 import { swipeReplyState } from './gesture';
 
@@ -7,6 +8,10 @@ export const LONG_PRESS_MS = 500;
 export const PRESS_SLOP_PX = 8;
 /** A swiped bubble follows the finger this far at most (spec 7.2, D9). */
 export const SWIPE_MAX_PX = 72;
+
+export function canForward(m: LocalMessage) {
+  return m.status === 'sent' && !m.localAttachments?.length && m.deletedAt === null && m.type !== 'system';
+}
 
 export interface MessageActions {
   reply: boolean;
@@ -25,14 +30,14 @@ export interface MessageActions {
  *   blocked or removed, my messages in that room can no longer be changed.
  */
 export function messageActions(
-  m: Pick<LocalMessage, 'status' | 'deletedAt' | 'text'>,
+  m: Pick<LocalMessage, 'status' | 'deletedAt' | 'text'> & { flags?: number },
   c: { mine: boolean; roomOpen: boolean },
 ): MessageActions {
   const live = m.deletedAt === null;
   const stored = m.status === 'sent';
   const hasText = live && m.text !== null && m.text !== '';
   const canChange = c.mine && live && stored && c.roomOpen;
-  return { reply: live && stored && c.roomOpen, copy: hasText, edit: canChange && hasText, unsend: canChange };
+  return { reply: live && stored && c.roomOpen, copy: hasText, edit: canChange && hasText && !((m.flags ?? 0) & FORWARDED), unsend: canChange };
 }
 
 export function hasActions(a: MessageActions): boolean {

@@ -2,6 +2,7 @@ import { applyD1Migrations, env } from 'cloudflare:test';
 import { beforeEach } from 'vitest';
 
 const TABLES = [
+  'forward_deliveries', 'forward_windows', 'forward_sessions',
   'attachments',
   'app_state',
   'room_members',

@@ -58,7 +58,7 @@ export type ClientMsg =
 export type ServerMsg =
   | { t: 'ack'; id: string; seq: number; createdAt: number }
   | { t: 'nack'; id: string; reason: 'not_allowed' | 'too_long' | 'not_found' | 'invalid' }
-  | { t: 'events'; roomId: string; events: RoomEvent[] }
+  | { t: 'events'; roomId: string; events: RoomEvent[]; livePair?: boolean }
   | { t: 'reset'; roomId: string }
   | { t: 'typing'; roomId: string; userId: string }
   | { t: 'online'; userId: string; online: boolean }
