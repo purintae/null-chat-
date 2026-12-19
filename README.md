@@ -102,8 +102,16 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-17 | `db80bbc2` | PRs #29–#30: the header's back and + buttons stop growing at 56 px at large text sizes; on screens 800 px and wider the way-in set-password sheet is a centred dialog | none |
 | 2026-12-18 | `87c12b61` | PR #32 adds Message Reactions and shared Activity seen state in direct chats | No D1 changes. ChatRoom adds a SQLite column and an outbox table on initialization. |
 | 2026-12-18 | `ebc9b597` | PR #34 ships Message Reactions V.0.4 with one choice per person per message, explicit removal and unchanged Seen status on replacement | No D1 changes. ChatRoom normalizes legacy choices on read and UserHub compacts Activity on startup. |
+| 2026-12-19 | `a6b9e882` | PR #36 ships Forward Message V.0.5 in direct chats and isolates Liquid Glass buttons across overlays | 0006 adds forward sessions, quota windows, delivery receipts and attachment indexes. |
 
-The current deploy (`ebc9b597`, main `5890039`) can roll back to `87c12b61` with `npx wrangler rollback 87c12b61 --env production`.
+The current deploy (`a6b9e882`, main `a6b8471`) passed health, sign-in shell, asset and signed-out Forward checks.
+The pre-migration D1 recovery reference is 2026-12-19T04:10:10Z. The exact bookmark is kept outside Git.
+Migration 0006 is additive. Leave it in place during a Worker recovery.
+**Shared files need reference-aware cleanup.** The previous Worker (`ebc9b597`) can delete an R2 object
+that a forwarded message still uses. Once files have been forwarded, prefer a corrective deploy that
+retains the live-reference check in `src/worker/files/service.ts` and the cleanup in `src/worker/forward.ts`.
+
+The PR #34 deploy (`ebc9b597`, main `5890039`) can roll back to `87c12b61` with `npx wrangler rollback 87c12b61 --env production`.
 The pre-deploy D1 bookmark was `00000051-00000000-00005145-9000dc629a4b277c9d649441addc3359` at 2026-12-18T07:01:16Z.
 Use that same pre-deploy time as the reference for [Durable Object recovery](docs/runbooks/restore.md) if needed.
 The preflight found no duplicate active choices for a person on a message in either ChatRoom or UserHub.
