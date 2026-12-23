@@ -2,7 +2,7 @@
 
 **Design Spec V.0.1 · Jean Review ผ่านแล้ว · แผน 3 · Direct Chat · 23 ธันวาคม 2569**
 
-**สถานะ 23 ธ.ค. 2569** Jean Review ผ่าน เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-pinned-messages-plan.md) ดู[ผลทดสอบ](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `e28a6079` จุดย้อนกลับ `1a410adc` รอ Jean ลองบน iPhone จริง ยังไม่ขึ้น Production
+**สถานะ 23 ธ.ค. 2569** Jean Review ผ่าน เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-pinned-messages-plan.md) ดู[ผลทดสอบ](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `e28a6079` จุดย้อนกลับ `1a410adc` Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ยังไม่ขึ้น Production
 
 ปักข้อความสำคัญในห้องไว้ใต้หัวห้องได้สูงสุด 3 ข้อความ ทั้งสองคนเห็นหมุดชุดเดียวกัน ปักและเอาออกได้เท่ากัน แตะแถบเพื่อไปที่ข้อความนั้น แล้วแถบเลื่อนไปหมุดถัดไป
 
@@ -324,7 +324,7 @@ export interface RoomPins { version: number; pins: PinRef[]; messages: Message[]
 | P20 | ผ่านบางส่วน | Chrome 375 × 560, 390, 800, 1060, 1440 px และตัวอักษร 200% โหมดมืดดูที่ 390 และ 1060 px |
 | P22 | ผ่านบางส่วน | Keyboard ใน Chrome ครบ **ยังไม่ได้ลอง VoiceOver** |
 
-**ยังไม่ได้ลอง** iPhone จริงและแอปที่ติดตั้งบน Home Screen, คีย์บอร์ดบน iPhone ขณะมีแถบ และ VoiceOver เป็นของรอบ Dev
+**รอบ Dev** Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ไม่ได้แยกผลรายข้อ จึงยังไม่ถือว่ามีผล VoiceOver
 
 **บั๊กที่เจอระหว่างลองและแก้แล้วพร้อมเทสต์**
 1. ปิด Sheet แล้วแชทกระโดดไปท้ายห้องใน Chrome เพราะเบราว์เซอร์ชดเชยตำแหน่งเองแล้วโค้ดบวกซ้ำ
