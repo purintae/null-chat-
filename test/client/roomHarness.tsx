@@ -2,10 +2,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { ActivityPage } from '@/shared/activity';
+import type { ReactionState } from '@/shared/reactions';
 import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, SearchResult, ServerMsg } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import type { FriendLists, HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
+import type { AccountDb } from '@/client/local/db';
 import type { Nav } from '@/client/nav/NavProvider';
 import type { RoomState } from '@/client/store';
 
@@ -23,6 +25,7 @@ const apiMock = vi.hoisted(() => ({
   pins: vi.fn<(roomId: string) => Promise<RoomPins>>(),
   pin: vi.fn<(roomId: string, id: string, replace?: string) => Promise<RoomPins>>(),
   unpin: vi.fn<(roomId: string, id: string) => Promise<RoomPins>>(),
+  reactions: vi.fn<(roomId: string, id: string, change?: { emoji: string; active: boolean }) => Promise<ReactionState>>(),
   friends: vi.fn<() => Promise<FriendLists>>(async () => ({ friends: [], incoming: [], outgoing: [], blocked: [] })),
   activity: vi.fn<() => Promise<ActivityPage>>(async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false })),
   activitySeen: vi.fn(async () => null),
@@ -190,6 +193,7 @@ beforeEach(() => {
   apiMock.pins.mockReset().mockResolvedValue({ version: 0, pins: [], messages: [] });
   apiMock.pin.mockReset();
   apiMock.unpin.mockReset();
+  apiMock.reactions.mockReset();
   spies.push(
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       if (!isScroller(this)) return 0;
@@ -249,11 +253,11 @@ function NavProbe() {
 }
 
 /** Opens r1 on the phone from what this device holds, the socket connected (unless `offline`). */
-export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState> } = {}): Promise<FakeWS> {
+export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb } = {}): Promise<FakeWS> {
   const summaries = opts.summaries ?? [summary('r1', state.cursor)];
   if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
   else apiMock.rooms.mockResolvedValue(summaries);
-  const local: LocalAccount = { userId: 'me', db: null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
+  const local: LocalAccount = { userId: 'me', db: opts.db ?? null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
   await act(async () =>
     root.render(
       <LocalContext.Provider value={local}>

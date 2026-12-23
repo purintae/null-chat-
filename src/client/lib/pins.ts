@@ -27,13 +27,12 @@ export function cycleNext(c: Cycle, items: readonly PinRef[]): Cycle {
   return i < 0 ? c : { ...c, shown: items.at(i - 1)!.messageId };
 }
 
-/** How long the bar looks for a message in older pages before the sheet shows it instead. */
+/** How long the bar waits for a message that is not loaded before the sheet shows it instead. */
 export const PIN_JUMP_MS = 3_000;
 
 /** Why the list can not be scrolled to a pinned message, and what the sheet says about it. */
-export type Miss = 'old' | 'offline' | 'slow';
+export type Miss = 'offline' | 'slow';
 export const MISS_TEXT: Record<Miss, string> = {
-  old: 'ข้อความนี้เก่าเกินกว่าจะเลื่อนไปหาในแชทได้',
   offline: 'ออฟไลน์อยู่ จึงเลื่อนไปหาในแชทไม่ได้',
   slow: 'ยังเลื่อนไปหาข้อความนี้ในแชทไม่ได้',
 };

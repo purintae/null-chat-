@@ -5,7 +5,7 @@ import { messageActions, rovingStop, rovingTarget } from '../../lib/messageActio
 import { messageStatus, type PeerCursors } from '../../lib/messageStatus';
 import { showsStatusLine } from '../../lib/room';
 import type { TimelineItem } from '../../lib/timeline';
-import type { RoomState } from '../../store';
+import type { LocalMessage } from '../../store';
 import type { OpenMedia } from '../AttachmentBubble';
 import { MENU_HINT_ID, MessageItem } from '../MessageItem';
 
@@ -19,7 +19,12 @@ import { MENU_HINT_ID, MessageItem } from '../MessageItem';
  */
 export function Timeline(p: {
   items: TimelineItem[];
-  state: RoomState;
+  /** The messages of the stretch on screen, by id. */
+  messages: ReadonlyMap<string, LocalMessage>;
+  /** The message a reply is to, wherever this device has it; null: the room has no such message; undefined: not known. */
+  original(id: string): LocalMessage | null | undefined;
+  /** An older stretch keeps nothing on this device: neither do its pictures. */
+  keepThumbs: boolean;
   meId: string;
   peerName: string;
   cursors: PeerCursors;
@@ -44,8 +49,8 @@ export function Timeline(p: {
   onReply(id: string): void;
   onForward?(id: string): void;
 }) {
-  const { state, meId, peerName } = p;
-  const ids = useMemo(() => p.items.flatMap((item) => (item.kind === 'message' && state.messages.has(item.id) ? [item.id] : [])), [p.items, state.messages]);
+  const { messages, meId, peerName } = p;
+  const ids = useMemo(() => p.items.flatMap((item) => (item.kind === 'message' && messages.has(item.id) ? [item.id] : [])), [p.items, messages]);
   const [focused, setFocused] = useState<string | null>(null);
   const stop = rovingStop(ids, focused);
 
@@ -84,10 +89,10 @@ export function Timeline(p: {
               </li>
             );
           }
-          const m = state.messages.get(item.id);
+          const m = messages.get(item.id);
           if (!m) return null;
           const mine = m.senderId === meId;
-          const orig = m.replyToId ? state.messages.get(m.replyToId) : undefined;
+          const orig = m.replyToId ? p.original(m.replyToId) : undefined;
           const reply = m.replyToId
             ? {
                 senderName: orig ? (orig.senderId === meId ? 'คุณ' : peerName) : '',
@@ -111,6 +116,7 @@ export function Timeline(p: {
                 editing={p.editingId === m.id}
                 tabStop={stop === m.id}
                 upload={p.outbox[m.id]}
+                keepThumbs={p.keepThumbs}
                 retryDisabled={!p.roomOpen}
                 onRetry={() => p.onRetry(m.id)}
                 onCancel={() => p.onCancel(m.id)}

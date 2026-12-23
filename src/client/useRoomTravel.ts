@@ -36,12 +36,15 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
     const asking = new Set<string>();
 
     return {
-      async goTo(roomId, id, { signal } = {}) {
+      async goTo(roomId, id, { signal, beforeMerge } = {}) {
         if (signal?.aborted) return 'stopped';
         const state = current(roomId);
         if (!state) return 'failed';
         if (state.messages.has(id)) {
-          update(roomId, closeRange);
+          if (state.range) {
+            beforeMerge?.();
+            update(roomId, closeRange);
+          }
           return 'found';
         }
         if (state.range?.messages.has(id)) return 'found';
@@ -55,6 +58,7 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
           const at = page.findIndex((m) => m.id === id);
           if (at < 0 || token(roomId) !== loaded) return 'failed';
           const hasOlder = at >= PAGE / 2 || page.length >= PAGE;
+          beforeMerge?.();
           put(roomId, hasOlder, (s) => openRange(s, id, page, hasOlder));
           return 'found';
         } catch (error) {

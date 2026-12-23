@@ -1,12 +1,13 @@
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { Message, RoomPins } from '@/shared/protocol';
+import { ApiError } from '@/client/api';
 import { apiMock, byRole, choose, click, drop, event, frames, held, list, msg, nav, openMenu, openRoom, pinsOf, range, reads, ref, resizeHeader, scroller, settle, summary, text, toasts, topOf } from './roomHarness';
 
 const [FROM, TO] = [4_941, 5_000];
 const OLD = 'สรุป: ดูที่ https://example.com/plan ก่อนนะ';
 const photo = { id: 'pic', kind: 'image' as const, mime: 'image/jpeg', size: 1, name: null, width: 10, height: 10, durationMs: null, placeholder: null, hasThumb: true };
-/** Far older than what this device holds, and than 20 pages reach. */
+/** Far older than what this device holds. */
 const old = msg(1, { text: OLD });
 const withPhoto = msg(1, { text: OLD, type: 'attachment', attachments: [photo], attachmentIds: ['pic'] });
 /** Pinned in this order: a loaded message, then the old one, so the bar opens on the old one. */
@@ -41,22 +42,45 @@ const scrollTo = (top: number) =>
     scroller()!.dispatchEvent(new Event('scroll'));
   });
 
-it('20 pages back and not there: the sheet opens with the whole message', async () => {
-  apiMock.history.mockImplementation(pages);
+it('an old pin is gone to, however old', async () => {
+  apiMock.history.mockResolvedValue([old, ...range(2, 25).map((s) => msg(s))]);
+  await openRoom(room());
+  expect(bar().textContent).toContain('2 จาก 2');
+  await tap();
+  await frames();
+  expect(apiMock.history.mock.calls).toEqual([['r1', { aroundId: 'r1-m1', limit: 50 }, expect.any(AbortSignal)]]);
+  expect(sheet()).toBeNull();
+  expect(document.querySelector('[data-msg-id="r1-m1"]')!.className).toContain('ring-ink');
+  expect(bar().textContent).toContain('1 จาก 2');
+  // The other one is among the latest messages: they show again.
+  await tap();
+  await frames();
+  expect(document.querySelector('[data-msg-id="r1-m4990"]')!.className).toContain('ring-ink');
+  expect(document.getElementById('msg-r1-m1')).toBeNull();
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+});
+
+it('a pin that is not in the room any more: no sheet, and it says so', async () => {
+  apiMock.history.mockRejectedValue(new ApiError(404, 'not_found'));
   await openRoom(room());
   await tap();
-  await settle(100);
-  expect(apiMock.history).toHaveBeenCalledTimes(20);
+  await settle(50);
+  expect(sheet()).toBeNull();
+  expect(toasts()).toEqual(['ไม่พบข้อความต้นทาง']);
+});
+
+it('more than 3 s: the sheet opens with the whole message', async () => {
+  await openSheet();
   const s = sheet()!;
   expect(s.textContent).toContain(OLD);
-  expect(s.textContent).toContain('ข้อความนี้เก่าเกินกว่าจะเลื่อนไปหาในแชทได้');
+  expect(s.textContent).toContain('ยังเลื่อนไปหาข้อความนี้ในแชทไม่ได้');
   expect(s.textContent).toContain('Mint');
   expect(s.textContent).toMatch(/13 ธ\.ค\. 2569 09:00/);
   expect(s.querySelector('a')!.getAttribute('href')).toBe('https://example.com/plan');
   expect(byRole('button').map((b) => b.textContent!.trim() || b.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['คัดลอก', 'เอาหมุดออก', 'ปิด']));
 });
 
-it('slower than 3 s: the sheet opens, and paging stops', async () => {
+it('slower than 3 s: the sheet opens, and the page that comes after that changes nothing', async () => {
   const release = hang();
   await openRoom(room());
   await tap();
@@ -68,6 +92,7 @@ it('slower than 3 s: the sheet opens, and paging stops', async () => {
   await release();
   await settle();
   expect(apiMock.history).toHaveBeenCalledTimes(1);
+  expect(document.getElementById('msg-r1-m5000')).not.toBeNull();
 });
 
 it('a page that fails: the sheet opens at once', async () => {
@@ -113,6 +138,7 @@ it.each([['Safari', false], ['Chrome, which anchors the list itself', true]])('a
   list.anchoring = anchoring;
   const release = hang();
   await openRoom(room());
+  await scrollTo(0); // asks for the page before
   await scrollTo(1_000);
   const at = topOf('r1-m4965');
   await tap();

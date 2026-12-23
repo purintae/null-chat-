@@ -106,13 +106,13 @@ it('taps while it is on its way count once', async () => {
   expect(bar()!.textContent).toContain('2 จาก 3');
 });
 
-it('an older pin is paged back to, and a new one shows at once', async () => {
-  apiMock.history.mockResolvedValue(range(51, 100).map((s) => msg(s)));
+it('an older pin is gone to in one request, and a new one shows at once', async () => {
+  apiMock.history.mockResolvedValue(range(35, 84).map((s) => msg(s)));
   await openRoom(held(range(101, 140).map((s) => msg(s)), pinsOf(140, msg(60), msg(120))));
   await tap();
   await tap();
   expect(ringed()).toEqual(['r1-m60']);
-  expect(apiMock.history).toHaveBeenCalledTimes(1);
+  expect(apiMock.history.mock.calls).toEqual([['r1', { aroundId: 'r1-m60', limit: 50 }, expect.any(AbortSignal)]]);
   await tap();
   await event({ cursor: 141, kind: 'room.pins', pins: [ref(60), ref(120), ref(130)], actor: 'me' });
   expect(bar()!.textContent).toContain('ข้อความ 130');

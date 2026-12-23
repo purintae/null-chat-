@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { projectReactions, recentEmoji, type Intent } from './lib/reactions';
+import { findMessage } from './oldRange';
 import { reconcileReactions, type RoomState } from './store';
 import { toast } from './ui/toast';
 
 type States = Record<string, RoomState>;
 type Update = (room: string, fn: (s: RoomState) => RoomState) => RoomState;
+/** What is on a message now, in an older stretch of the room too. */
+const reactionsOn = (s: RoomState | undefined, id: string) => (s && findMessage(s, id))?.reactions;
 
 /** Writes for the same message run in tap order. Never resend an uncertain write. */
 export function useReactionWrites(states: States, me: string, online: boolean, update: Update) {
@@ -27,15 +30,15 @@ export function useReactionWrites(states: States, me: string, online: boolean, u
     if (jobs.current.has(key)) return;
     jobs.current.set(key, queue);
     const current = () => jobs.current.get(key) === queue;
-    let snapshot = confirmed.current[room]?.messages.get(id)?.reactions;
+    let snapshot = reactionsOn(confirmed.current[room], id);
     const sync = (state: Awaited<ReturnType<typeof api.reactions>>) => {
-      if (current()) snapshot = update(room, s => reconcileReactions(s, id, state)).messages.get(id)?.reactions;
+      if (current()) snapshot = reactionsOn(update(room, s => reconcileReactions(s, id, state)), id);
     };
     void (async () => {
       while (queue.length && current()) {
         const job = queue[0]!;
         if (!connected.current) break;
-        const latest = confirmed.current[room]?.messages.get(id)?.reactions;
+        const latest = reactionsOn(confirmed.current[room], id);
         if (latest && latest.version > (snapshot?.version ?? 0)) snapshot = latest;
         const existing = snapshot?.items.some(r => r.userId === me);
         const failure = !job.active ? 'ถอนรีแอคชันไม่สำเร็จ' : existing ? 'เปลี่ยนรีแอคชันไม่สำเร็จ' : 'เพิ่มรีแอคชันไม่สำเร็จ';

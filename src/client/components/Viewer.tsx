@@ -23,6 +23,7 @@ import {
   type Transform,
 } from '../lib/zoom';
 import { useNav } from '../nav/NavProvider';
+import { shownList } from '../oldRange';
 import { useRoomsData, useRoomsList } from '../rooms';
 import { useSession } from '../session';
 
@@ -266,7 +267,7 @@ function VideoStage({ item, onStep, hasPrev, hasNext }: { item: ViewerItem; onSt
 /**
  * The full-screen viewer (spec 7.4, Figma P7), over the room it was opened from. Opened by the nav
  * stack's viewer route: close, Escape and the back or edge swipe all pop that route, so the room is
- * still there, as it was. It pages through the room's loaded pictures and videos (viewerItems) and
+ * still there, as it was. It pages through the pictures and videos of what the room shows (viewerItems) and
  * is always dark, in both themes. No transitions, so reduced motion needs nothing.
  */
 export function Viewer({ roomId, attachmentId, preview }: {
@@ -284,11 +285,12 @@ export function Viewer({ roomId, attachmentId, preview }: {
   const lastIndex = useRef(0);
 
   const state = states[roomId];
+  const shown = useMemo(() => state && shownList(state, false), [state]);
   const { items, index } = useMemo(() => {
     if (preview) return { items: preview.items, index: preview.items.findIndex((a) => a.id === curId) };
-    const messages = state ? state.order.map((id) => state.messages.get(id)).filter((m): m is NonNullable<typeof m> => !!m) : [];
+    const messages = shown ? shown.order.map((id) => shown.messages.get(id)).filter((m): m is NonNullable<typeof m> => !!m) : [];
     return viewerItems(messages, curId);
-  }, [state, curId, preview]);
+  }, [shown, curId, preview]);
   // The shown item went away (it was unsent while open): stay near where it was; nothing left closes.
   const at = index >= 0 ? index : Math.min(lastIndex.current, items.length - 1);
   const item = items[at];
@@ -410,7 +412,7 @@ export function Viewer({ roomId, attachmentId, preview }: {
           {!preview && item && (
             <button type="button" aria-label="ส่งต่อ" className={`group/round pointer-events-auto ${ROUND}`}
               onClick={() => {
-                const message = state?.messages.get(item.messageId);
+                const message = shown?.messages.get(item.messageId);
                 if (message && message.deletedAt === null) forward.open(message, item.id);
               }}>
               <span aria-hidden className={ROUND_FILL} />

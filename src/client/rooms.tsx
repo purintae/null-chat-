@@ -46,15 +46,10 @@ const ROOM_RETRY_MS = 1000;
  * starts from what it has: after the start while the socket connects, and again once it is open.
  */
 const CATCH_UP_WAIT_MS = 3000;
-/** Pages fetched at most while looking for a replied-to message that is not in memory. */
-const JUMP_MAX_PAGES = 20;
 
 export type LoadStatus = 'loading' | 'ready' | 'error';
-/**
- * Where going to a message ended. `missing`: the room has no such message; `failed`: nobody could say.
- * `too_old` is only `ensureMessage`'s: further back than JUMP_MAX_PAGES, or not there at all.
- */
-export type Reach = 'found' | 'missing' | 'too_old' | 'failed' | 'stopped';
+/** Where going to a message ended. `missing`: the room has no such message; `failed`: nobody could say. */
+export type Reach = 'found' | 'missing' | 'failed' | 'stopped';
 export interface RoomMeta {
   status: LoadStatus;
   hasMore: boolean;
@@ -89,9 +84,10 @@ export interface RoomActions {
   /**
    * Has a message on screen's list, however old: with the latest ones when it is loaded there (an older
    * stretch closes), else in the older stretch around it (RoomState `range`), asked for in one request.
-   * `signal` ends it at once, and the page that comes after that changes nothing.
+   * `signal` ends it at once, and the page that comes after that changes nothing. `beforeMerge` runs just
+   * before the list changes to have the message; not when it is on the list already.
    */
-  goTo(roomId: string, id: string, o?: { signal?: AbortSignal }): Promise<Reach>;
+  goTo(roomId: string, id: string, o?: { signal?: AbortSignal; beforeMerge?(): void }): Promise<Reach>;
   /**
    * The page before the older stretch that is open, else before the latest messages; resolves true when there
    * may be more. False can also mean that the page was dropped, as the reader had left that stretch when it
@@ -112,11 +108,6 @@ export interface RoomActions {
   loadQuotes(roomId: string, ids: string[], beforeMerge?: () => void): Promise<void>;
   /** Keeps a message of the older stretch for a reply to it, which outlives the stretch. */
   keepQuote(roomId: string, id: string): void;
-  /**
-   * Make sure a message is in memory (paging back if needed). `signal` ends the looking at once, even with a
-   * page on its way (that one still joins the list when it comes, after `beforeMerge`).
-   */
-  ensureMessage(roomId: string, id: string, o?: { signal?: AbortSignal; beforeMerge?(): void }): Promise<Reach>;
   send(roomId: string, text: string, replyToId?: string): boolean;
   /**
    * A message with files (already prepared). Shows the pending message(s) at once and queues the uploads; more
@@ -506,35 +497,6 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   );
 
   const travel = useRoomTravel({ current: currentRoom, update, setMeta, loadToken });
-  const { loadOlder } = travel;
-
-  const ensureMessage = useCallback(
-    async (roomId: string, id: string, { signal, beforeMerge }: { signal?: AbortSignal; beforeMerge?(): void } = {}): Promise<Reach> => {
-      const stopped = signal && new Promise<'stopped'>((done) => signal.addEventListener('abort', () => done('stopped'), { once: true }));
-      const here = () => statesRef.current[roomId]?.messages.has(id) ?? false;
-      // Message ids carry no seq, so `history({around})` has nothing to aim at:
-      // page backwards until the message turns up.
-      for (let i = 0; i < JUMP_MAX_PAGES; i++) {
-        if (here()) return 'found';
-        if (signal?.aborted) return 'stopped';
-        const state = statesRef.current[roomId];
-        if (!state) return 'failed';
-        if (oldestSeq(state) <= 1) return 'too_old';
-        const token = loadToken.current[roomId];
-        try {
-          const page = loadOlder(roomId, beforeMerge);
-          const more = await (stopped ? Promise.race([page, stopped]) : page);
-          if (more === 'stopped') return more;
-          // The room was loaded again meanwhile: this page went nowhere.
-          if (!more && !here()) return loadToken.current[roomId] === token ? 'too_old' : 'failed';
-        } catch {
-          return 'failed';
-        }
-      }
-      return here() ? 'found' : 'too_old';
-    },
-    [loadOlder],
-  );
 
   // ---- sending --------------------------------------------------------------
 
@@ -887,8 +849,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const { react, display } = useReactionWrites(states, meId, status === 'open', update);
   const { loadPins, pin, unpin } = usePins({ current: currentRoom, online: status === 'open', update, refreshRooms });
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, ...travel, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
-    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, travel, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
+    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(

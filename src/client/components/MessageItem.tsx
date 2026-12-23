@@ -49,6 +49,8 @@ interface Props {
   tabStop: boolean;
   /** What its files are doing (my pending message with files); undefined once it is confirmed. */
   upload: OutboxStatus | undefined;
+  /** Its pictures' thumbs may stay on this device. */
+  keepThumbs?: boolean;
   retryDisabled?: boolean;
   onRetry(): void;
   /** ✕ on a file still being prepared or uploaded. */
@@ -89,6 +91,9 @@ function reducedMotion(): boolean {
  */
 export function MessageItem(p: Props) {
   const { message, mine, actions } = p;
+  // As it was when the bubble came on screen: an older stretch that joins the latest messages does not turn to
+  // this device for pictures that already show, which would blank them for a moment.
+  const [keepThumbs] = useState(p.keepThumbs ?? true);
   // Off the phone the bubble may be narrower than the room is wide (desktop spec 5.3).
   const narrow = useLayout() === 'narrow';
   const capWidth = narrow ? 'max-w-[75%]' : 'max-w-[min(65%,480px)]';
@@ -296,7 +301,7 @@ export function MessageItem(p: Props) {
           )}
           {hasFiles && (
             <AttachmentBody
-              roomId={message.flags & FORWARDED ? null : message.roomId}
+              roomId={message.flags & FORWARDED || !keepThumbs ? null : message.roomId}
               messageId={message.id}
               mine={mine}
               files={files}

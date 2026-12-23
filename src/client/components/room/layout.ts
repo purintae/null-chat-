@@ -128,6 +128,48 @@ export function useKeyboardInsets(root: RefObject<HTMLElement | null>, onChange:
 /** When to read the viewport again after a focus change: iOS's keyboard takes about a third of a second to come up. */
 const KEYBOARD_SETTLE_MS = [100, 250, 400, 650];
 
+/** A row of the list and where it stood: from the top of the screen, and from the top of the list's content. */
+export interface HeldRow {
+  id: string;
+  top: number;
+  offset: number;
+}
+
+const topIn = (list: HTMLElement, row: Element) => row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+
+/**
+ * The first message on screen, just before the rows change: `putBack` has it stand there again after. One
+ * whose top shows, if there is one: it stays put even when the message it is cut off by grows.
+ */
+export function heldRow(list: HTMLElement): HeldRow | null {
+  const edge = parseFloat(getComputedStyle(list).paddingTop) || 0;
+  let row: Element | null = null;
+  for (const next of list.querySelectorAll('[id^="msg-"]')) {
+    const top = topIn(list, next);
+    if (row && top >= list.clientHeight) break;
+    row = next;
+    if (top >= edge) break;
+  }
+  return row && { id: row.id, top: topIn(list, row), offset: topIn(list, row) + list.scrollTop };
+}
+
+/**
+ * Puts a held row back where it stood, and gives how much came in above it. Measured, never added blindly:
+ * Chrome may have moved the list by itself already (scroll anchoring), Safari never does. When nothing came
+ * in above it the list is left alone: the reader may be scrolling it at this moment.
+ */
+export function putBack(list: HTMLElement, held: HeldRow): number {
+  const row = document.getElementById(held.id);
+  if (!row) return 0;
+  // Read first: that is when Chrome's own move shows.
+  const { scrollTop } = list;
+  const top = topIn(list, row);
+  const added = top + scrollTop - held.offset;
+  if (Math.abs(added) < 1) return 0;
+  list.scrollTop = scrollTop + top - held.top;
+  return added;
+}
+
 /**
  * Scrolls the list (never the page: no scrollIntoView, which also scrolls every scrollable
  * ancestor) so `target` sits at the top of what shows between the bars, or in its middle.
