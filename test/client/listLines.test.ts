@@ -59,7 +59,7 @@ describe('an empty item', () => {
     expect(enter(before)).toBe(after);
   });
 
-  it.each(['- |', '1. |', 'นม\n- |', '- นม\n2. |', '- นม\n\n- |', '- นม\n- |ไข่'])('is only a mark when no item of its kind comes right before it, or it has words after the caret: %j', (field) => {
+  it.each(['- |', '1. |', 'นม\n- |', '- นม\n2. |', '1. นม\n50. |', '- นม\n\n- |', '- นม\n- |ไข่'])('is only a mark when it is not the next one of the item right before it, or it has words after the caret: %j', (field) => {
     expect(enter(field)).toBeNull();
   });
 });
@@ -81,7 +81,7 @@ describe('what is sent', () => {
     expect(dropEmptyItem(typed)).toBe(sent);
   });
 
-  it.each(['', '-', '1.', '- ', 'นม\n-', '- นม\n2.', '- นม\n\n-', '- นม', '- นม\n- ไข่', '- นม\n- \n- ไข่', 'นม \n'])('keeps the rest as typed: %j', (typed) => {
+  it.each(['', '-', '1.', '- ', 'นม\n-', '- นม\n2.', '1. นม\n20.', '- นม\n\n-', '- นม', '- นม\n- ไข่', '- นม\n- \n- ไข่', 'นม \n'])('keeps the rest as typed: %j', (typed) => {
     expect(dropEmptyItem(typed)).toBe(typed);
   });
 });

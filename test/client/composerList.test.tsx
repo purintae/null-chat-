@@ -121,7 +121,7 @@ it('a new line on the empty item ends the list', async () => {
 it.each(['none', 'refuses'])('the next item comes without the browser command too (%s)', async (kind) => {
   if (kind === 'refuses') doc.execCommand = () => false;
   const el = await mount();
-  await type(el, '- นมไข่');
+  await type(el, '- นม ไข่');
   el.setSelectionRange(4, 4);
   await newLine(el);
   expect(el.value).toBe('- นม\n- ไข่');
@@ -139,9 +139,14 @@ it('leaves other input to the browser: plain lines, a paste, an open composition
   await newLine(el);
   expect(el.value).toBe('นม\n');
   await type(el, '- ไข่');
-  expect(before(el, 'insertFromPaste').defaultPrevented).toBe(false);
-  await newLine(el, 'insertLineBreak', true);
+  await act(async () => {
+    expect(before(el, 'insertFromPaste').defaultPrevented).toBe(false);
+    put(el, '\n', el.selectionStart, el.selectionEnd, 'insertFromPaste');
+  });
   expect(el.value).toBe('นม\n- ไข่\n');
+  await type(el, '- ชา');
+  await newLine(el, 'insertLineBreak', true);
+  expect(el.value).toBe('นม\n- ไข่\n- ชา\n');
   expect(run).not.toHaveBeenCalled();
 });
 
@@ -186,4 +191,11 @@ it('a caption goes without the empty item', async () => {
   await type(el, '1. นม\n2. ');
   await submit();
   expect(onSendFiles).toHaveBeenCalledWith([expect.objectContaining({ name: 'a.txt' })], '1. นม');
+});
+
+it('an old message that ends in an empty item is saved as it is when nothing was changed', async () => {
+  const onEdit = vi.fn(() => true);
+  await mount({ onEdit, editing: { id: 'm1', text: '1. นม\n2.' } });
+  await submit();
+  expect(onEdit).toHaveBeenCalledWith('m1', '1. นม\n2.');
 });

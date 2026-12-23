@@ -182,7 +182,8 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     e?.preventDefault();
     if (!sendable) return;
     setError(null);
-    const words = dropEmptyItem(text);
+    // An edit that changed nothing stays so, whatever the message ends in.
+    const words = text === editing?.text ? text : dropEmptyItem(text);
     if (files > 0) {
       // A caption over the limit never gets here (the button is off and the counter is red), so no file is dropped by it.
       const { refused } = onSendFiles(

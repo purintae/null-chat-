@@ -29,11 +29,11 @@ function nextMark(mark: string): string {
   return `${String(Number(digits) + 1).padStart(digits.length, '0')}.`;
 }
 
-/** An empty item right after an item of its kind: what a new line left there, not words of the message. */
+/** An empty item with the mark a new line puts after the item before it: left there by one, not words of the message. */
 function isLeftover(item: Item | null, before: string): boolean {
   if (!item?.empty) return false;
   const prev = itemOf(before.slice(before.lastIndexOf('\n') + 1));
-  return prev !== null && !prev.empty && (prev.mark === '-') === (item.mark === '-');
+  return prev !== null && !prev.empty && item.mark === nextMark(prev.mark);
 }
 
 /**
