@@ -2,6 +2,7 @@ import { ArrowUp, Check } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { PreparedFile } from '../files/resize';
+import { dropEmptyItem, listBreak, type ListBreak } from '../lib/listLines';
 import { refusalToasts, type Refused } from '../lib/media';
 import { canSubmit, composerMaxLines, counterVisible, enterSends, fitTextarea } from '../lib/room';
 import { useDraft } from '../local/drafts';
@@ -41,6 +42,16 @@ function finePointer(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
 }
 
+/** Puts `text` over `[start, end)` as if it were typed, so the browser's undo still works; by hand where it has no such command. */
+function typeOver(el: HTMLTextAreaElement, text: string, start: number, end: number): void {
+  el.setSelectionRange(start, end);
+  if (text === '' ? document.execCommand?.('delete') : document.execCommand?.('insertText', false, text)) return;
+  el.setRangeText(text, start, end, 'end');
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const isNewLine = (e: InputEvent) => !e.isComposing && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
+
 /**
  * The composer (spec 7.2, Figma 02): a plain textarea (the kit has none) on `field` with a
  * `field-stroke` border, radius 24, 48 px and growing to about five lines, and the tinted glass send button.
@@ -49,6 +60,7 @@ function finePointer(): boolean {
  * closing the app, gone once sent (text or files) or emptied. Editing (D11) puts the message's text in
  * the field and turns send into "บันทึก" (`check`); that text is never saved, and the draft typed before
  * comes back once the edit is saved or cancelled. A reply keeps what is typed.
+ * A new line in a list typed as "-" or "1." starts with the next mark (listLines).
  * The + button picks files into a tray over the field (Figma P1); what is typed goes with them as their caption.
  */
 export function Composer({ roomId, disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onEdit, onCancel, onTyping, addFiles }: Props) {
@@ -113,6 +125,33 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     };
   }, []);
 
+  // A new line in a list (native events: React's onBeforeInput is another one, without the input type). The
+  // browser makes the new line, then the mark goes in after it: a browser scrolls the field to a line it
+  // made, not to one a command inserted.
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    let list: ListBreak | null = null;
+    const onBeforeInput = (e: InputEvent) => {
+      list = isNewLine(e) ? listBreak(el.value, el.selectionStart, el.selectionEnd) : null;
+      if (!list || !('clear' in list)) return;
+      e.preventDefault();
+      typeOver(el, '', ...list.clear);
+    };
+    const onInput = (e: Event) => {
+      const made = list;
+      list = null;
+      if (!made || 'clear' in made || !isNewLine(e as InputEvent)) return;
+      typeOver(el, made.next, el.selectionStart, el.selectionStart + made.skip);
+    };
+    el.addEventListener('beforeinput', onBeforeInput);
+    el.addEventListener('input', onInput);
+    return () => {
+      el.removeEventListener('beforeinput', onBeforeInput);
+      el.removeEventListener('input', onInput);
+    };
+  }, []);
+
   // Grow with the text, up to five lines (fewer when five would take over 30% of a short screen or
   // a large text size, F16); then it scrolls inside. Empty, it is one line whatever the placeholder does.
   const fit = useRef(() => {});
@@ -143,18 +182,20 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     e?.preventDefault();
     if (!sendable) return;
     setError(null);
+    // An edit that changed nothing stays so, whatever the message ends in.
+    const words = text === editing?.text ? text : dropEmptyItem(text);
     if (files > 0) {
       // A caption over the limit never gets here (the button is off and the counter is red), so no file is dropped by it.
       const { refused } = onSendFiles(
         tray.items.map((i) => i.file),
-        text,
+        words,
       );
       for (const t of refusalToasts(refused)) toast(t.title, { id: t.id, description: t.description });
       tray.clear();
       clearDraft();
       return;
     }
-    const ok = editing ? onEdit(editing.id, text) : onSend(text);
+    const ok = editing ? onEdit(editing.id, words) : onSend(words);
     // A saved edit gives the field back its draft; a sent message empties it (and the draft goes).
     if (ok && !editing) clearDraft();
     else if (!ok) setError('ส่งไม่ได้ในตอนนี้ ลองอีกครั้ง');
