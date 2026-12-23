@@ -1,3 +1,4 @@
+import { usePins, type PinOutcome } from './usePins';
 import { useReactionWrites } from './useReactionWrites';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
@@ -73,6 +74,13 @@ export interface RoomActions {
   refreshRooms(): Promise<void>;
   /** The rooms list as it is now, for a handler to read when it runs (it re-renders nothing). */
   currentRooms(): RoomSummary[] | null;
+  /** A loaded room as it is now, likewise. */
+  currentRoom(roomId: string): RoomState | undefined;
+  /** Asks for a room's pins; one request at a time, and silent when it fails. */
+  loadPins(roomId: string): Promise<void>;
+  /** Pins a message for both people (`replace` goes in the same step), or takes a pin away; failures are toasted. */
+  pin(roomId: string, id: string, replace?: string): Promise<PinOutcome>;
+  unpin(roomId: string, id: string): Promise<PinOutcome>;
   openRoom(roomId: string): Promise<void>;
   /** Older page; resolves true when there may be more. */
   loadOlder(roomId: string): Promise<boolean>;
@@ -850,11 +858,13 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const presence = useSameEntries(useMemo(() => presenceByUser(rooms, online), [rooms, online]));
   const peerOnline = useCallback((peer: Peer) => presence[peer.userId] ?? peer.online, [presence]);
   const currentRooms = useCallback(() => roomsRef.current, []);
+  const currentRoom = useCallback((roomId: string) => statesRef.current[roomId], []);
 
   const { react, display } = useReactionWrites(states, meId, status === 'open', update);
+  const { loadPins, pin, unpin } = usePins({ current: currentRoom, online: status === 'open', update, refreshRooms });
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
-    [refreshRooms, currentRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
+    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(

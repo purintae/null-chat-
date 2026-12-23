@@ -255,7 +255,7 @@ export function loadInitial(state: RoomState, init: { cursor: number; messages: 
 type Known = Pick<RoomState, 'messages' | 'pendingOps'>;
 
 /** This device was told the message was unsent, whether or not it is loaded. */
-const knownDeleted = (s: Known, id: string): boolean =>
+export const isUnsent = (s: Known, id: string): boolean =>
   (s.messages.get(id)?.deletedAt ?? null) !== null || s.pendingOps[id]?.deletedAt !== undefined;
 
 /** The loaded message when it is the server's copy, else the copy kept with the pins. */
@@ -272,7 +272,7 @@ function pinSource(s: Known & Pick<RoomState, 'pins'>, id: string): LocalMessage
 export function reconcilePins(state: RoomState, incoming: RoomPins): RoomState {
   const cur = state.pins;
   const newer = !cur || incoming.version >= cur.version;
-  const items = (newer ? incoming.pins : cur.items).filter((p) => !knownDeleted(state, p.messageId));
+  const items = (newer ? incoming.pins : cur.items).filter((p) => !isUnsent(state, p.messageId));
   const answered = new Map(incoming.messages.map((m) => [m.id, m]));
   const copies: PinnedState['copies'] = {};
   for (const { messageId: id } of items) {
@@ -312,7 +312,7 @@ function editCopy(d: Draft, id: string, change: (m: LocalMessage) => LocalMessag
 /** `live`: the event came alone, as it happened, not in a batch that catches this device up. */
 function applyPins(d: Draft, e: Extract<RoomEvent, { kind: 'room.pins' }>, live: boolean): void {
   if (d.pins && e.cursor <= d.pins.version) return; // an answer already had it
-  const items = e.pins.filter((p) => !knownDeleted(d, p.messageId));
+  const items = e.pins.filter((p) => !isUnsent(d, p.messageId));
   const copies: PinnedState['copies'] = {};
   for (const { messageId: id } of items) {
     const copy = pinSource(d, id);

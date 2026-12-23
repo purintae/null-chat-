@@ -14,6 +14,7 @@ import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '..
 import { Timeline } from '../components/room/Timeline';
 import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
+import { usePinActions } from '../components/room/usePinActions';
 import { usePanel } from '../components/room/usePanel';
 import { peerDisplayName } from '../copy';
 import { useFileDrop } from '../lib/fileDrop';
@@ -23,7 +24,7 @@ import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
-import type { LocalMessage } from '../store';
+import { pinsNeedLoad, type LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
@@ -63,7 +64,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { react, refreshRooms, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, loadPins, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -127,6 +128,14 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     setViewing(roomId);
     return () => setViewing(null);
   }, [roomId, openRoom, setViewing]);
+
+  // The room's pins: asked for when the room opens without them, and when one's content is not on this device.
+  // After a failure not before the next connection (or change of the pins), so it never loops.
+  const needsPins = ready && pinsNeedLoad(state);
+  const pinsVersion = state?.pins?.version;
+  useEffect(() => {
+    if (needsPins && status === 'open') void loadPins(roomId);
+  }, [needsPins, pinsVersion, status, roomId, loadPins]);
 
   const messages = useMemo(
     () => (state ? state.order.map((id) => state.messages.get(id)).filter((m): m is NonNullable<typeof m> => !!m) : []),
@@ -356,7 +365,10 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     const message = state?.messages.get(id);
     if (message) forward.open(message);
   };
+  const pinActions = usePinActions({ roomId, state, meId: me.id, peerName });
+  const pinItems = state?.pins?.items;
   const menu = useMessageMenu({
+    pins: pinItems && roomOpen && status === 'open' ? { has: (id) => pinItems.some((p) => p.messageId === id), ...pinActions } : undefined,
     onForward: openForward,
     messages: state?.messages ?? NO_MESSAGES,
     meId: me.id,

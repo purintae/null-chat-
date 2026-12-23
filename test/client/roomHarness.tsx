@@ -1,0 +1,255 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
+import type { ActivityPage } from '@/shared/activity';
+import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, ServerMsg } from '@/shared/protocol';
+import type { Me, Peer } from '@/shared/types';
+import type { FriendLists } from '@/client/api';
+import type { LocalAccount } from '@/client/local/context';
+import type { Nav } from '@/client/nav/NavProvider';
+import type { RoomState } from '@/client/store';
+
+/**
+ * One room with a friend (Mint) in the real shell, over a fake API and a socket the test drives, as in
+ * roomCatchUp.test.tsx: a laid-out list (every row 50 px, a 600 px list, the composer's top at 550 px).
+ * Importing it installs the mocks and the before/after hooks of the test file: import it before the app's code.
+ */
+const apiMock = vi.hoisted(() => ({
+  me: vi.fn(),
+  rooms: vi.fn<() => Promise<RoomSummary[]>>(),
+  history: vi.fn<(roomId: string, q: { before?: number; limit?: number }) => Promise<Message[]>>(),
+  pins: vi.fn<(roomId: string) => Promise<RoomPins>>(),
+  pin: vi.fn<(roomId: string, id: string, replace?: string) => Promise<RoomPins>>(),
+  unpin: vi.fn<(roomId: string, id: string) => Promise<RoomPins>>(),
+  friends: vi.fn<() => Promise<FriendLists>>(async () => ({ friends: [], incoming: [], outgoing: [], blocked: [] })),
+  activity: vi.fn<() => Promise<ActivityPage>>(async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false })),
+  activitySeen: vi.fn(async () => null),
+  sessions: vi.fn(async () => []),
+}));
+export { apiMock };
+vi.mock('@/client/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/client/api')>()), api: apiMock }));
+vi.mock('@/client/push/push', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/client/push/push')>()),
+  pushSupport: () => 'unsupported',
+  isPushOn: async () => false,
+  setBadge: () => {},
+  closeRoomNotifications: async () => {},
+  resyncPush: async () => {},
+  disablePush: async () => {},
+}));
+
+const { AppShell } = await import('@/client/AppShell');
+const { NavProvider, useNav } = await import('@/client/nav/NavProvider');
+const { LocalContext } = await import('@/client/local/context');
+const { DraftStore } = await import('@/client/local/drafts');
+const { SessionProvider } = await import('@/client/session');
+const { emptyRoom, loadInitial, reconcilePins } = await import('@/client/store');
+const { toast } = await import('@/client/ui/toast');
+// Lazy code is in before each start, so no test's clock runs while it loads.
+await (await import('@/client/pages')).Room.preload();
+await import('@/client/components/Viewer');
+
+/** A WebSocket the test drives. */
+export class FakeWS {
+  static all: FakeWS[] = [];
+  readyState = 0;
+  sent: string[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  constructor(public url: string) {
+    FakeWS.all.push(this);
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = 3;
+  }
+  static get last(): FakeWS {
+    return FakeWS.all[FakeWS.all.length - 1]!;
+  }
+}
+
+export const ME: Me = { id: 'me', username: 'ann-aaaaaa', profileName: 'Ann', isAdmin: false, hasPassword: true, avatarId: null };
+export const mint: Peer = { userId: 'u2', username: 'mint-aaaaaa', profileName: 'Mint', avatarId: null, online: false, roomId: 'r1' };
+const T0 = new Date(2026, 11, 13, 9, 0).getTime();
+export const msg = (seq: number, over: Partial<Message> = {}, roomId = 'r1'): Message => ({
+  id: `${roomId}-m${seq}`, roomId, seq, senderId: 'u2', type: 'text', text: `ข้อความ ${seq}`, entities: [], attachmentIds: [], attachments: [],
+  replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: T0 + seq * 1000, editedAt: null, deletedAt: null, ...over,
+});
+export const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+export const ref = (seq: number, by = 'u2', roomId = 'r1'): PinRef => ({ messageId: `${roomId}-m${seq}`, seq, by, at: seq });
+/** What the server answers for pins on `messages`, at `version`. */
+export const pinsOf = (version: number, ...messages: (Message | [Message, string])[]): RoomPins => {
+  const list = messages.map((m) => (Array.isArray(m) ? m : ([m, 'u2'] as const)));
+  return { version, pins: list.map(([m, by]) => ref(m.seq, by, m.roomId)), messages: list.map(([m]) => m) };
+};
+export const summary = (id: string, lastCursor: number, over: Partial<RoomSummary> = {}): RoomSummary => ({
+  id, kind: 'direct', peer: { ...mint, roomId: id }, lastCursor, lastMessage: msg(lastCursor, {}, id), unread: 0, canSend: true, notify: 'all', blockedByMe: false,
+  members: [
+    { userId: 'me', lastReadSeq: lastCursor, lastDeliveredSeq: lastCursor, canSend: true },
+    { userId: 'u2', lastReadSeq: lastCursor, lastDeliveredSeq: lastCursor, canSend: true },
+  ],
+  ...over,
+});
+/** A room as this device holds it: `messages`, all read, and its pins when they are known. */
+export const held = (messages: Message[], pins?: RoomPins, cursor = messages.at(-1)!.seq): RoomState => {
+  const s: RoomState = {
+    ...loadInitial(emptyRoom(), { cursor, messages }),
+    members: { me: { lastReadSeq: cursor, lastDeliveredSeq: cursor }, u2: { lastReadSeq: cursor, lastDeliveredSeq: cursor } },
+  };
+  return pins ? reconcilePins(s, pins) : s;
+};
+
+// ---- the laid-out list ----
+export const ROW = 50;
+export const VIEW = 600;
+export const BAR_TOP = 550;
+export const list = { scrollTop: 0 };
+export const scroller = () => document.querySelector<HTMLElement>('[data-chat-scroller]');
+const isScroller = (el: Element) => el.hasAttribute('data-chat-scroller');
+const rows = () => [...(scroller()?.querySelectorAll<HTMLElement>('[id^="msg-"], #unread-divider') ?? [])];
+export const contentHeight = () => Math.max(VIEW, rows().length * ROW);
+const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+/** Where a message's row starts, from the top of the list as it is scrolled now. */
+export const topOf = (id: string) => document.getElementById(`msg-${id}`)!.getBoundingClientRect().top;
+const spies: { mockRestore(): void }[] = [];
+
+export let host: HTMLDivElement;
+export let nav: Nav;
+let root: Root;
+
+const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+beforeAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = true;
+});
+afterAll(() => {
+  g.IS_REACT_ACT_ENVIRONMENT = false;
+});
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  vi.stubGlobal('WebSocket', FakeWS);
+  vi.stubGlobal('requestIdleCallback', () => 0);
+  vi.stubGlobal('cancelIdleCallback', () => {});
+  FakeWS.all = [];
+  list.scrollTop = 0;
+  apiMock.rooms.mockReset();
+  apiMock.history.mockReset().mockResolvedValue([]);
+  apiMock.pins.mockReset().mockResolvedValue({ version: 0, pins: [], messages: [] });
+  apiMock.pin.mockReset();
+  apiMock.unpin.mockReset();
+  spies.push(
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return isScroller(this) ? list.scrollTop : 0;
+    }),
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, v: number) {
+      if (isScroller(this)) list.scrollTop = Math.min(Math.max(0, v), contentHeight() - VIEW);
+    }),
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return isScroller(this) ? contentHeight() : 0;
+    }),
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return isScroller(this) ? VIEW : 0;
+    }),
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (isScroller(this)) return rect(0, VIEW);
+      if (this.style.bottom === 'var(--kb, 0px)') return rect(BAR_TOP, VIEW);
+      const i = rows().indexOf(this);
+      return i < 0 ? rect(0, 0) : rect(i * ROW - list.scrollTop, (i + 1) * ROW - list.scrollTop);
+    }),
+  );
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  // The toaster outlives the page: a toast left on it would show in the next test.
+  await act(async () => void toast.dismiss());
+  await settle(1_000);
+  await act(async () => root.unmount());
+  while (spies.length) spies.pop()!.mockRestore();
+  host.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+/** Lets `ms` pass, with what it starts. */
+export const settle = (ms = 1_500) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** Two animation frames and what they start. */
+export const frames = () =>
+  act(async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
+  });
+
+function NavProbe() {
+  nav = useNav();
+  return null;
+}
+
+/** Opens r1 on the phone from what this device holds, the socket connected (unless `offline`). */
+export async function openRoom(state: RoomState, opts: { offline?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState> } = {}): Promise<FakeWS> {
+  const summaries = opts.summaries ?? [summary('r1', state.cursor)];
+  if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
+  else apiMock.rooms.mockResolvedValue(summaries);
+  const local: LocalAccount = { userId: 'me', db: null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
+  await act(async () =>
+    root.render(
+      <LocalContext.Provider value={local}>
+        <SessionProvider me={ME} pendingAdd={null} clearPendingAdd={() => {}} onSignedOut={() => {}}>
+          <NavProvider initial={{ name: 'room', roomId: 'r1' }} wide={false}>
+            <NavProbe />
+            <AppShell />
+          </NavProvider>
+        </SessionProvider>
+      </LocalContext.Provider>,
+    ),
+  );
+  await vi.waitFor(() => expect(scroller()).not.toBeNull());
+  if (opts.offline) await drop();
+  else {
+    await connect();
+    await receive({ t: 'events', roomId: 'r1', events: [] });
+  }
+  await settle();
+  return FakeWS.last;
+}
+export const connect = () =>
+  act(async () => {
+    FakeWS.last.readyState = 1;
+    FakeWS.last.onopen?.();
+  });
+export const drop = () =>
+  act(async () => {
+    FakeWS.last.readyState = 3;
+    FakeWS.last.onclose?.({ code: 1006 });
+  });
+export const receive = (m: ServerMsg) => act(async () => FakeWS.last.onmessage?.({ data: JSON.stringify(m) }));
+export const event = (...events: RoomEvent[]) => receive({ t: 'events', roomId: 'r1', events });
+/** `read` frames this device sent. */
+export const reads = () =>
+  FakeWS.all.flatMap((ws) => ws.sent).filter((s) => s !== 'ping').map((s) => JSON.parse(s) as { t: string; seq?: number }).filter((f) => f.t === 'read').map((f) => f.seq!);
+
+export const click = (el: Element) =>
+  act(async () => {
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+  });
+const visible = (el: Element) => !el.closest('[hidden],[inert]');
+export const byRole = (role: string, name?: string | RegExp) =>
+  [...document.querySelectorAll<HTMLElement>(role === 'button' ? 'button,[role="button"]' : `[role="${role}"]`)].filter((el) => {
+    const label = el.getAttribute('aria-label') ?? el.textContent ?? '';
+    return visible(el) && (name === undefined || (typeof name === 'string' ? label.trim() === name : name.test(label)));
+  });
+/** Opens a message's menu and gives its items' names. */
+export async function openMenu(id: string): Promise<string[]> {
+  await act(async () => void document.querySelector(`[data-msg-id="${id}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  await settle(300);
+  return byRole('menuitem').map((el) => el.textContent!.trim());
+}
+export async function choose(name: string) {
+  await click(byRole('menuitem').find((el) => el.textContent!.trim() === name)!);
+  await settle(700);
+}
+export const text = () => document.body.textContent ?? '';
+/** The toasts on screen. */
+export const toasts = () => [...document.querySelectorAll('[data-slot="toast-title"]')].map((el) => el.textContent);

@@ -2,7 +2,7 @@ import type { StartForward, StartResult, ForwardResult } from '@/shared/forward'
 import type { ReactionState } from '@/shared/reactions';
 import type { ActivityPage } from '@/shared/activity';
 import type { AttachmentKind } from '@/shared/files';
-import type { Message, RoomSummary } from '@/shared/protocol';
+import type { Message, RoomPins, RoomSummary } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import { noteServerTime } from './clock';
 
@@ -10,6 +10,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public error?: string,
+    /** The answer's whole body, for the few refusals that carry more than a word (409 on a pin). */
+    public data?: unknown,
   ) {
     super(error ?? `http_${status}`);
     this.name = 'ApiError';
@@ -36,7 +38,7 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   }
   if (!res.ok) {
     const err = data && typeof data === 'object' ? (data as { error?: unknown }).error : undefined;
-    throw new ApiError(res.status, typeof err === 'string' ? err : undefined);
+    throw new ApiError(res.status, typeof err === 'string' ? err : undefined, data);
   }
   return data as T;
 }
@@ -142,6 +144,12 @@ export const api = {
   },
   reactions: (roomId: string, id: string, change?: {emoji: string; active: boolean}) =>
     call<ReactionState>(change ? 'POST' : 'GET', `/rooms/${enc(roomId)}/messages/${enc(id)}/reactions`, change, AbortSignal.timeout(10000)),
+  /** A room's pins; both writes answer with the pins as they are after them. */
+  pins: (roomId: string) => call<RoomPins>('GET', `/rooms/${enc(roomId)}/pins`, undefined, AbortSignal.timeout(10_000)),
+  /** 409 `full` (its body has the pins) when there are three and `replace` is not one of them. */
+  pin: (roomId: string, id: string, replace?: string) =>
+    call<RoomPins>('PUT', `/rooms/${enc(roomId)}/pins/${enc(id)}`, { replace }, AbortSignal.timeout(10_000)),
+  unpin: (roomId: string, id: string) => call<RoomPins>('DELETE', `/rooms/${enc(roomId)}/pins/${enc(id)}`, undefined, AbortSignal.timeout(10_000)),
   sentTexts: (roomId: string, ids: string[]) => post<Message[]>(`/rooms/${enc(roomId)}/sent-texts`, { ids }),
   /** My notifications for one room (spec 6.4). 204 No Content: resolves with nothing. */
   setRoomNotify: (roomId: string, notify: RoomSummary['notify']) => patch<null>(`/rooms/${enc(roomId)}/notify`, { notify }),

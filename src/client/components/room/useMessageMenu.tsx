@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, type ReactNode } from 'react';
 import { copyText } from '../../lib/clipboard';
-import { canForward, menuReducer, messageActions, type MenuState } from '../../lib/messageActions';
+import { canForward, canPin, menuReducer, messageActions, type MenuState } from '../../lib/messageActions';
 import type { LocalMessage } from '../../store';
 import { useConfirm } from '../../ui/confirm';
 import { toast } from '../../ui/toast';
@@ -22,6 +22,8 @@ export function useMessageMenu(o: {
   roomOpen: boolean;
   onReply(id: string): void;
   onForward?(id: string): void;
+  /** The room's pins, while they may be changed: the room is open, online, and its pins are known. */
+  pins?: { has(id: string): boolean; pin(id: string): void; unpin(id: string): void };
   onEdit(id: string, text: string): void;
   /** False when it could not be sent (offline). */
   unsend(id: string): boolean;
@@ -68,6 +70,8 @@ export function useMessageMenu(o: {
   }
 
   const lifted = menu?.open ? menu.id : null;
+  const pins = message && canPin(message) ? o.pins : undefined;
+  const pinned = menu !== null && !!pins?.has(menu.id);
   const overlay = (
     <>
       {/* The haze (spec 7.2, R5): the room behind the lifted bubble, header and composer included. */}
@@ -91,6 +95,8 @@ export function useMessageMenu(o: {
           onReply={() => o.onReply(menu.id)}
           onForward={message && canForward(message) && o.onForward ? () => o.onForward?.(menu.id) : undefined}
           onCopy={() => void copyText(message.text ?? '').then((ok) => toast(ok ? 'คัดลอกแล้ว' : FAILED))}
+          pinned={pinned}
+          onPin={pins && (() => (pinned ? pins.unpin(menu.id) : pins.pin(menu.id)))}
           onEdit={() => o.onEdit(menu.id, message.text ?? '')}
           onUnsend={() => void askUnsend(menu.id, menu.anchor)}
           onClose={() => dispatch({ type: 'close', id: menu.id })}
