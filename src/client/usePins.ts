@@ -23,7 +23,8 @@ export function usePins(o: {
 }) {
   const latest = useRef(o);
   latest.current = o;
-  const loading = useRef(new Set<string>());
+  /** Rooms whose pins are being asked for; true when they changed meanwhile, so the answer may lack one. */
+  const loading = useRef(new Map<string, boolean>());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -38,10 +39,15 @@ export function usePins(o: {
 
   const loadPins = useCallback(
     async (roomId: string): Promise<void> => {
-      if (loading.current.has(roomId)) return;
-      loading.current.add(roomId);
+      if (loading.current.has(roomId)) {
+        loading.current.set(roomId, true);
+        return;
+      }
       try {
-        take(roomId, await api.pins(roomId));
+        do {
+          loading.current.set(roomId, false);
+          take(roomId, await api.pins(roomId));
+        } while (loading.current.get(roomId));
       } catch {
         // The room works without them, and asks again when it reconnects or is opened again.
       } finally {

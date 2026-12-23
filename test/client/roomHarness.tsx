@@ -125,7 +125,33 @@ const settleAnchor = () => {
 export const scroller = () => document.querySelector<HTMLElement>('[data-chat-scroller]');
 const isScroller = (el: Element) => el.hasAttribute('data-chat-scroller');
 const rows = () => [...(scroller()?.querySelectorAll<HTMLElement>('[id^="msg-"], #unread-divider') ?? [])];
-export const contentHeight = () => Math.max(VIEW, rows().length * ROW);
+/** The header's height, and the list's room for it above its first row. `resizeHeader` changes both, as a bar that comes or goes does. */
+const header = { height: 100, grown: 0 };
+const observers = new Set<{ cb: () => void; els: Set<Element> }>();
+class FakeResizeObserver {
+  private readonly me: { cb: () => void; els: Set<Element> };
+  constructor(cb: () => void) {
+    this.me = { cb, els: new Set() };
+    observers.add(this.me);
+  }
+  observe(el: Element) {
+    this.me.els.add(el);
+  }
+  unobserve(el: Element) {
+    this.me.els.delete(el);
+  }
+  disconnect() {
+    observers.delete(this.me);
+  }
+}
+const isHeader = (el: Element) => el instanceof HTMLElement && el.style.top === 'var(--vv-top, 0px)';
+export const resizeHeader = (by: number) =>
+  act(async () => {
+    header.height += by;
+    header.grown += by;
+    for (const o of [...observers]) if ([...o.els].some(isHeader)) o.cb();
+  });
+export const contentHeight = () => Math.max(VIEW, header.grown + rows().length * ROW);
 const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
 /** Where a message's row starts, from the top of the list as it is scrolled now. */
 export const topOf = (id: string) => document.getElementById(`msg-${id}`)!.getBoundingClientRect().top;
@@ -153,6 +179,8 @@ beforeEach(() => {
   list.scrollTop = 0;
   list.anchoring = false;
   anchor = null;
+  Object.assign(header, { height: 100, grown: 0 });
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   apiMock.rooms.mockReset();
   apiMock.history.mockReset().mockResolvedValue([]);
   apiMock.pins.mockReset().mockResolvedValue({ version: 0, pins: [], messages: [] });
@@ -181,7 +209,11 @@ beforeEach(() => {
       if (isScroller(this)) return rect(0, VIEW);
       if (this.style.bottom === 'var(--kb, 0px)') return rect(BAR_TOP, VIEW);
       const i = rows().indexOf(this);
-      return i < 0 ? rect(0, 0) : rect(i * ROW - list.scrollTop, (i + 1) * ROW - list.scrollTop);
+      const top = header.grown + i * ROW - list.scrollTop;
+      return i < 0 ? rect(0, 0) : rect(top, top + ROW);
+    }),
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return isHeader(this) ? header.height : 0;
     }),
   );
   host = document.createElement('div');
@@ -213,7 +245,7 @@ function NavProbe() {
 }
 
 /** Opens r1 on the phone from what this device holds, the socket connected (unless `offline`). */
-export async function openRoom(state: RoomState, opts: { offline?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState> } = {}): Promise<FakeWS> {
+export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState> } = {}): Promise<FakeWS> {
   const summaries = opts.summaries ?? [summary('r1', state.cursor)];
   if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
   else apiMock.rooms.mockResolvedValue(summaries);
@@ -231,6 +263,11 @@ export async function openRoom(state: RoomState, opts: { offline?: boolean; summ
     ),
   );
   await vi.waitFor(() => expect(scroller()).not.toBeNull());
+  // `connecting`: the socket is open, and its answer for the room has not come.
+  if (opts.connecting) {
+    await connect();
+    return FakeWS.last;
+  }
   if (opts.offline) await drop();
   else {
     await connect();

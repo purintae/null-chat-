@@ -36,7 +36,8 @@ export function usePinActions(o: { roomId: string; state: RoomState | undefined;
     try {
       const answer = await confirm({
         title: `ปักครบ ${PINS_MAX} ข้อความแล้ว`,
-        body: `แทนหมุดเก่าสุด “${words}” ที่${by}ปักไว้ไหม ข้อความนี้ยังอยู่ในแชท แต่หมุดจะหายจากทั้งสองเครื่อง`,
+        // A link has nowhere to break: without this it runs out of the dialog.
+        body: <span className="[overflow-wrap:anywhere]">{`แทนหมุดเก่าสุด “${words}” ที่${by}ปักไว้ไหม ข้อความนี้ยังอยู่ในแชท แต่หมุดจะหายจากทั้งสองเครื่อง`}</span>,
         confirmLabel: 'แทนหมุดนี้',
         cancelLabel: 'ยกเลิก',
         focus: 'cancel',

@@ -1,4 +1,4 @@
-import { Pin } from 'lucide-react';
+import { LoaderCircle, Pin } from 'lucide-react';
 import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { FOCUS_RING } from '../../ui/Button';
 import { useShortScreen } from '../../ui/useShortScreen';
@@ -22,7 +22,7 @@ export function PinnedBar({
   text: string;
   /** "Mint ปักไว้" */
   by: string;
-  /** On its way to a message: a press does nothing until it is there. */
+  /** Looking for the message: it shows, and a press does nothing until that is over. */
   busy: boolean;
   onGo(viaKeyboard: boolean): void;
   /** It left the page (no pins any more) while it had focus. */
@@ -66,7 +66,8 @@ export function PinnedBar({
         {!short && <span className="block truncate text-caption text-sub">{place ? `${by} · ${place}` : by}</span>}
         <span className="block truncate text-secondary text-ink">{text}</span>
       </span>
-      {short && place && <span className="shrink-0 text-caption text-sub">{`${index + 1}/${count}`}</span>}
+      {short && place && !busy && <span className="shrink-0 text-caption text-sub">{`${index + 1}/${count}`}</span>}
+      {busy && <LoaderCircle aria-hidden data-busy className="size-[18px] shrink-0 text-sub motion-safe:animate-spin" />}
     </button>
   );
 }

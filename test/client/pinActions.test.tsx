@@ -1,4 +1,6 @@
+import { act } from 'react';
 import { expect, it } from 'vitest';
+import type { RoomPins } from '@/shared/protocol';
 import { apiMock, byRole, choose, click, connect, drop, event, held, msg, openMenu, openRoom, pinsOf, range, ref, settle, summary, text, toasts } from './roomHarness';
 import { ApiError } from '@/client/api';
 import { canPin } from '@/client/lib/messageActions';
@@ -199,4 +201,29 @@ it('any stored message may be pinned, whoever sent it and whatever it holds', ()
   for (const over of [{ status: 'sending' }, { status: 'failed' }, { status: 'checking' }, { deletedAt: 1 }, { type: 'system' }] as Partial<LocalMessage>[]) {
     expect(canPin({ ...m, ...over })).toBe(false);
   }
+});
+
+it('a long link in the question wraps inside it', async () => {
+  const link = 'https://example.com/' + 'a'.repeat(200);
+  const list = messages();
+  list[0] = msg(1, { text: link });
+  await openRoom(held(list, pinsOf(8, list[0]!, msg(2), msg(3))));
+  await openMenu('r1-m5');
+  await choose('ปักหมุด');
+  const words = [...alert()!.querySelectorAll('span')].find((el) => el.textContent!.startsWith('แทนหมุดเก่าสุด “https'))!;
+  expect(words.className).toContain('[overflow-wrap:anywhere]');
+});
+
+it('a pin that changes while the pins are being fetched is asked for afterwards', async () => {
+  const answers: ((p: RoomPins) => void)[] = [];
+  apiMock.pins.mockImplementation(() => new Promise((ok) => answers.push(ok)));
+  await openRoom(held(range(100, 108).map((s) => msg(s))));
+  expect(answers).toHaveLength(1);
+  await event({ cursor: 109, kind: 'room.pins', pins: [ref(2)], actor: 'u2' });
+  // The answer on its way is from before that.
+  await act(async () => answers[0]!(pinsOf(0)));
+  await settle(50);
+  expect(answers).toHaveLength(2);
+  await act(async () => answers[1]!(pinsOf(109, msg(2))));
+  expect(document.querySelector('[data-pinned-bar]')!.textContent).toBe('Mint ปักไว้ข้อความ 2');
 });

@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { Message, RoomPins } from '@/shared/protocol';
-import { apiMock, byRole, click, drop, event, frames, held, list, msg, nav, openRoom, pinsOf, range, reads, ref, scroller, settle, summary, text, toasts, topOf } from './roomHarness';
+import { apiMock, byRole, choose, click, drop, event, frames, held, list, msg, nav, openMenu, openRoom, pinsOf, range, reads, ref, resizeHeader, scroller, settle, summary, text, toasts, topOf } from './roomHarness';
 
 const [FROM, TO] = [4_941, 5_000];
 const OLD = 'สรุป: ดูที่ https://example.com/plan ก่อนนะ';
@@ -241,4 +241,80 @@ it("a deleted account's files stay gone in the sheet", async () => {
   expect(s.querySelectorAll('img')).toHaveLength(0);
   expect(s.querySelectorAll('a[href*="/api/files/"]')).toHaveLength(0);
   expect(byRole('button', 'เอาหมุดออก')).toEqual([]);
+});
+
+it('while it looks, the bar shows it; once it is there, or for a message that is loaded, it does not', async () => {
+  const release = hang();
+  await openRoom(room());
+  const spinner = () => bar().querySelector('[data-busy]');
+  expect(spinner()).toBeNull();
+  await tap();
+  expect(spinner()).not.toBeNull();
+  await settle(3_000);
+  expect(spinner()).toBeNull();
+  await close();
+  // The other pin is loaded.
+  await tap();
+  expect(spinner()).toBeNull();
+  await frames();
+  await release();
+});
+
+it('a tap before the room has caught up is shown and kept, not dropped', async () => {
+  const state = held(range(FROM, TO).map((s) => msg(s)), pinsOf(TO, msg(4_990)));
+  await openRoom(state, { connecting: true });
+  await tap();
+  expect(bar().querySelector('[data-busy]')).not.toBeNull();
+  await event();
+  await frames();
+  await settle(50);
+  await frames();
+  expect(bar().querySelector('[data-busy]')).toBeNull();
+  expect(document.querySelector('[data-msg-id="r1-m4990"]')!.className).toContain('ring-ink');
+});
+
+it.each([
+  ['a picture', async () => void (await click(byRole('button', 'เปิดรูป')[0]!))],
+  ['the forward dialog', async () => (await openMenu('r1-m4999'), await choose('ส่งต่อ'))],
+  ['a message menu', async () => void (await openMenu('r1-m4999'))],
+])('opening %s on the way gives up looking: no sheet over it, nor after it', async (_, open) => {
+  hang();
+  const list = range(FROM, TO).map((s) => msg(s, s === TO ? { type: 'attachment', attachments: [photo], attachmentIds: ['pic'] } : {}));
+  await openRoom(held(list, pinsOf(TO, msg(4_990), old)));
+  await tap();
+  await open();
+  await settle(5_000);
+  expect(sheet()).toBeNull();
+  expect(bar().querySelector('[data-busy]')).toBeNull();
+  // The visit did not happen: the bar still offers it.
+  expect(bar().textContent).toContain('2 จาก 2');
+});
+
+it.each([['at the end of the chat', 2_400], ['further up', 1_000]])('a header that grows behind the sheet does not move a reader %s', async (_, top) => {
+  hang();
+  await openRoom(room());
+  await scrollTo(top);
+  const at = topOf('r1-m4985');
+  await tap();
+  await settle(3_000);
+  // The connection notice, or another bar.
+  await resizeHeader(64);
+  await close();
+  expect(topOf('r1-m4985')).toBe(at);
+  await resizeHeader(-64);
+  expect(topOf('r1-m4985')).toBe(at);
+});
+
+it('an older page that lands after a visit leaves the reader at the pin', async () => {
+  const release = hang();
+  await openRoom(held(range(FROM, TO).map((s) => msg(s)), pinsOf(TO, msg(4_990))));
+  await scrollTo(0); // asks for the page before
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+  await tap();
+  await frames();
+  const at = topOf('r1-m4990');
+  await release();
+  await settle(50);
+  expect(document.getElementById('msg-r1-m4891')).not.toBeNull();
+  expect(topOf('r1-m4990')).toBe(at);
 });
