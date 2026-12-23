@@ -105,11 +105,17 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-19 | `a6b9e882` | PR #36 ships Forward Message V.0.5 in direct chats and isolates Liquid Glass buttons across overlays | 0006 adds forward sessions, quota windows, delivery receipts and attachment indexes. |
 | 2026-12-23 | `3f637567` | PR #38 closes a direct room for both sides when an account is deleted; a room left open by an earlier deletion closes when the remaining friend next loads their rooms | No D1 changes. ChatRoom only updates existing `can_send` values. |
 | 2026-12-23 | `74a7433b` | PR #40 removes a deleted account's directly sent files from the friend's device (thumbs, blurred placeholders and the browser's cached copies), and tells friends about a deletion only after its files are gone | No D1 changes. Devices update their own IndexedDB copy. |
+| 2026-12-23 | `3fd49412` | PR #42 adds pinned messages in direct chats: up to three pins shared by both people, a bar that goes round them, and a sheet for a pin too old to scroll to | No D1 changes. ChatRoom adds a `pins` table on initialization. |
 
-The current deploy (`74a7433b`, main `da16885`) passed health, sign-in shell, asset and signed-out API checks.
-It can roll back to `3f637567` with `npx wrangler rollback 3f637567 --env production`; no migrations ran. The
-D1 recovery reference before it is 2026-12-23T05:04:23Z. Copies already dropped from a device do not come back.
+The current deploy (`3fd49412`, main `dd90f26`) passed health, sign-in shell, asset and signed-out API checks,
+the pin routes included. It can roll back to `74a7433b` with `npx wrangler rollback 74a7433b --env production`; no
+migrations ran. The D1 recovery reference before it is 2026-12-23T06:49:42Z. Leave the rooms' `pins` tables in place:
+the older Worker ignores them, and a pin whose message was unsent meanwhile is never shown after moving forward again.
 Right after a deploy the edge can serve the previous `/sw.js` for a few seconds; check it again before acting on it.
+
+The PR #40 deploy (`74a7433b`, main `da16885`) can roll back to `3f637567` with
+`npx wrangler rollback 3f637567 --env production`; no migrations ran. The D1 recovery reference before it is
+2026-12-23T05:04:23Z. Copies already dropped from a device do not come back.
 
 The PR #38 deploy (`3f637567`, main `0f7861a`) can roll back to `a6b9e882` with
 `npx wrangler rollback a6b9e882 --env production`; no migrations ran. The D1 recovery reference before it is

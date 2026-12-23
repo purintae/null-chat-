@@ -1,8 +1,8 @@
 # Null[Chat] — Pinned Messages
 
-**Design Spec V.0.1 · Jean Review ผ่านแล้ว · แผน 3 · Direct Chat · 23 ธันวาคม 2569**
+**Design Spec V.0.1 · ขึ้น Production แล้ว · แผน 3 · Direct Chat · 23 ธันวาคม 2569**
 
-**สถานะ 23 ธ.ค. 2569** Jean Review ผ่าน เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-pinned-messages-plan.md) ดู[ผลทดสอบ](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `e28a6079` จุดย้อนกลับ `1a410adc` Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ยังไม่ขึ้น Production
+**สถานะ 23 ธ.ค. 2569** Jean Review ผ่าน เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-pinned-messages-plan.md) ดู[ผลทดสอบ](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `e28a6079` จุดย้อนกลับ `1a410adc` Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ขึ้น [Production](https://chatbynull.site) แล้วในรุ่น `3fd49412` จาก [PR #42](https://github.com/purintae/null-chat-/pull/42)
 
 ปักข้อความสำคัญในห้องไว้ใต้หัวห้องได้สูงสุด 3 ข้อความ ทั้งสองคนเห็นหมุดชุดเดียวกัน ปักและเอาออกได้เท่ากัน แตะแถบเพื่อไปที่ข้อความนั้น แล้วแถบเลื่อนไปหมุดถัดไป
 
