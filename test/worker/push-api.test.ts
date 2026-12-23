@@ -615,3 +615,73 @@ describe('POST /api/push/test', () => {
     expect((await post('/api/push/test', {}, a.cookie)).status).toBe(429);
   });
 });
+
+describe('forward pushes with several devices', () => {
+  /** Alice forwards from her room with Bob into her room with Carol; Carol has three devices with a subscription each. */
+  async function setup() {
+    const [alice, bob, carol] = [await signup('Alice'), await signup('Bob'), await signup('Carol')];
+    const source = await befriend(alice, bob);
+    const dest = await befriend(alice, carol);
+    const devices = [{ cookie: carol.cookie }, await secondDevice(carol), await secondDevice(carol)];
+    const subs = await Promise.all(devices.map(() => newSub()));
+    for (const [i, d] of devices.entries()) await subscribe(d.cookie, subs[i]!);
+    // Alice's other device is subscribed too: her own forward must never reach it.
+    await subscribe((await secondDevice(alice)).cookie, await newSub());
+    const id = crypto.randomUUID();
+    await env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(source)).send(bob.user.id, { id, text: 'original' });
+    await hubOf(alice).pushIdle();
+    const start = async (note: string) => {
+      const res = await post(`/api/rooms/${source}/forward`, { messageId: id, editedAt: null, text: 'original', note }, alice.cookie);
+      return (await res.json<{ token: string }>()).token;
+    };
+    const deliver = (token: string) => post(`/api/forward/${token}/${dest}`, {}, alice.cookie).then((r) => r.json());
+    return { alice, carol, dest, devices, subs, start, deliver, toAlice: await capture(alice), toCarol: await capture(carol) };
+  }
+  /** Long enough for a duplicate push to show up. */
+  const quiet = () => new Promise((r) => setTimeout(r, 300));
+
+  it('a forward with a note pushes once per device, with the note as its body, however often it is retried', async () => {
+    const t = await setup();
+    const token = await t.start('my note');
+    expect(await Promise.all([t.deliver(token), t.deliver(token), t.deliver(token)])).toEqual(Array(3).fill({ status: 'sent' }));
+    await vi.waitFor(() => expect(t.toCarol).toHaveLength(3));
+    expect(await t.deliver(token)).toEqual({ status: 'sent' });
+    await quiet();
+    expect(t.toCarol.map((r) => r.url).sort()).toEqual(t.subs.map((s) => s.endpoint).sort());
+    for (const s of t.subs) {
+      const p = await decrypt(t.toCarol.find((r) => r.url === s.endpoint)!.body, s);
+      expect(p).toMatchObject({ notification: { title: 'Alice', body: 'my note', tag: t.dest }, app_badge: 2 });
+    }
+    expect(t.toAlice).toHaveLength(0);
+  });
+
+  it('a forward without a note shows the forwarded text, and a dead device does not hold back the others', async () => {
+    const t = await setup();
+    const sent = await capture(t.carol, (r) => (r.url === t.subs[0]!.endpoint ? 410 : 201));
+    expect(await t.deliver(await t.start(''))).toEqual({ status: 'sent' });
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    const p = await decrypt(sent.find((r) => r.url === t.subs[1]!.endpoint)!.body, t.subs[1]!);
+    expect(p).toMatchObject({ notification: { body: 'original' }, app_badge: 1 });
+    await vi.waitFor(async () => expect((await subRows(t.carol)).map((r) => r.endpoint)).not.toContain(t.subs[0]!.endpoint));
+    expect(await subRows(t.carol)).toHaveLength(2);
+  });
+
+  it('no device is pushed while one has the room open; one on another page is skipped alone', async () => {
+    const t = await setup();
+    const sock = await openSocket(t.devices[0]!.cookie);
+    const show = async (roomId: string | null) => {
+      sock.ws.send(JSON.stringify({ t: 'presence', visible: true, roomId }));
+      await quiet();
+    };
+    await show(t.dest);
+    expect(await t.deliver(await t.start('seen'))).toEqual({ status: 'sent' });
+    await quiet();
+    expect(t.toCarol).toHaveLength(0);
+    await show(null);
+    expect(await t.deliver(await t.start('elsewhere'))).toEqual({ status: 'sent' });
+    await vi.waitFor(() => expect(t.toCarol).toHaveLength(2));
+    await quiet();
+    expect(t.toCarol.map((r) => r.url).sort()).toEqual([t.subs[1]!.endpoint, t.subs[2]!.endpoint].sort());
+    sock.ws.close();
+  });
+});
