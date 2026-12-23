@@ -2,9 +2,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { ActivityPage } from '@/shared/activity';
-import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, ServerMsg } from '@/shared/protocol';
+import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, SearchResult, ServerMsg } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
-import type { FriendLists } from '@/client/api';
+import type { FriendLists, HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
 import type { Nav } from '@/client/nav/NavProvider';
 import type { RoomState } from '@/client/store';
@@ -17,7 +17,9 @@ import type { RoomState } from '@/client/store';
 const apiMock = vi.hoisted(() => ({
   me: vi.fn(),
   rooms: vi.fn<() => Promise<RoomSummary[]>>(),
-  history: vi.fn<(roomId: string, q: { before?: number; limit?: number }) => Promise<Message[]>>(),
+  history: vi.fn<(roomId: string, q: HistoryQuery, signal?: AbortSignal) => Promise<Message[]>>(),
+  lookup: vi.fn<(roomId: string, ids: string[]) => Promise<Message[]>>(),
+  search: vi.fn<(roomId: string, q: string, before: number | undefined, signal: AbortSignal) => Promise<SearchResult>>(),
   pins: vi.fn<(roomId: string) => Promise<RoomPins>>(),
   pin: vi.fn<(roomId: string, id: string, replace?: string) => Promise<RoomPins>>(),
   unpin: vi.fn<(roomId: string, id: string) => Promise<RoomPins>>(),
@@ -183,6 +185,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   apiMock.rooms.mockReset();
   apiMock.history.mockReset().mockResolvedValue([]);
+  apiMock.lookup.mockReset().mockResolvedValue([]);
+  apiMock.search.mockReset().mockResolvedValue({ messages: [], more: false });
   apiMock.pins.mockReset().mockResolvedValue({ version: 0, pins: [], messages: [] });
   apiMock.pin.mockReset();
   apiMock.unpin.mockReset();

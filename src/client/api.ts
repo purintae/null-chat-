@@ -2,7 +2,7 @@ import type { StartForward, StartResult, ForwardResult } from '@/shared/forward'
 import type { ReactionState } from '@/shared/reactions';
 import type { ActivityPage } from '@/shared/activity';
 import type { AttachmentKind } from '@/shared/files';
-import type { Message, RoomPins, RoomSummary } from '@/shared/protocol';
+import type { Message, RoomPins, RoomSummary, SearchResult } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import { noteServerTime } from './clock';
 
@@ -79,9 +79,14 @@ export interface AdminUser {
   avatarId: string | null;
   disabledAt: number | null;
 }
+/** One of the first four, or none for the latest messages. With `from` and `aroundId` a 404 is final; 503: not now. */
 export interface HistoryQuery {
   before?: number;
   around?: number;
+  /** Onwards from this seq, the message itself included. */
+  from?: number;
+  /** Half before the message with this id, half from it onwards. */
+  aroundId?: string;
   limit?: number;
 }
 
@@ -153,12 +158,18 @@ export const api = {
   sentTexts: (roomId: string, ids: string[]) => post<Message[]>(`/rooms/${enc(roomId)}/sent-texts`, { ids }),
   /** My notifications for one room (spec 6.4). 204 No Content: resolves with nothing. */
   setRoomNotify: (roomId: string, notify: RoomSummary['notify']) => patch<null>(`/rooms/${enc(roomId)}/notify`, { notify }),
-  history: (roomId: string, q: HistoryQuery = {}) => {
+  history: (roomId: string, q: HistoryQuery = {}, signal?: AbortSignal) => {
     const p = new URLSearchParams();
-    for (const k of ['before', 'around', 'limit'] as const) if (q[k] !== undefined) p.set(k, String(q[k]));
+    for (const k of ['before', 'around', 'from', 'aroundId', 'limit'] as const) if (q[k] !== undefined) p.set(k, String(q[k]));
     const qs = p.toString();
-    return get<Message[]>(`/rooms/${enc(roomId)}/messages${qs ? `?${qs}` : ''}`);
+    return call<Message[]>('GET', `/rooms/${enc(roomId)}/messages${qs ? `?${qs}` : ''}`, undefined, signal);
   },
+  /** At most LOOKUP_MAX messages by id; those the room does not have are left out. */
+  lookup: (roomId: string, ids: string[]) =>
+    call<Message[]>('POST', `/rooms/${enc(roomId)}/messages/lookup`, { ids }, AbortSignal.timeout(10_000)),
+  /** A page of the room's messages with every word of `q`, newest first; `before` is the seq of the last one already here. */
+  search: (roomId: string, q: string, before: number | undefined, signal: AbortSignal) =>
+    call<SearchResult>('POST', `/rooms/${enc(roomId)}/search`, { q, before }, signal),
 
   /** Reserves space for one file and returns its id; the bytes follow in `PUT /attachments/:id/blob` (files/upload.ts). */
   createAttachment: (roomId: string, body: CreateAttachmentBody) => post<{ id: string }>(`/rooms/${enc(roomId)}/attachments`, body),

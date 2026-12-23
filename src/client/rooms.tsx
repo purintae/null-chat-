@@ -1,5 +1,6 @@
 import { usePins, type PinOutcome } from './usePins';
 import { useReactionWrites } from './useReactionWrites';
+import { PAGE, useRoomTravel } from './useRoomTravel';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
@@ -30,14 +31,12 @@ import {
   markAcked,
   markFailed,
   markSending,
-  mergeMessages,
   releasedPreviewUrls,
   removePending,
   resetRoom,
   type RoomState,
 } from './store';
 
-const PAGE = 50;
 const TYPING_SHOW_MS = 5000;
 const TYPING_SEND_MS = 3000;
 const READ_BATCH_MS = 1000;
@@ -51,8 +50,11 @@ const CATCH_UP_WAIT_MS = 3000;
 const JUMP_MAX_PAGES = 20;
 
 export type LoadStatus = 'loading' | 'ready' | 'error';
-/** Where looking for a message ended: `too_old` is further back than JUMP_MAX_PAGES, or not there at all. */
-export type Reach = 'found' | 'too_old' | 'failed' | 'stopped';
+/**
+ * Where going to a message ended. `missing`: the room has no such message; `failed`: nobody could say.
+ * `too_old` is only `ensureMessage`'s: further back than JUMP_MAX_PAGES, or not there at all.
+ */
+export type Reach = 'found' | 'missing' | 'too_old' | 'failed' | 'stopped';
 export interface RoomMeta {
   status: LoadStatus;
   hasMore: boolean;
@@ -84,8 +86,28 @@ export interface RoomActions {
   pin(roomId: string, id: string, replace?: string): Promise<PinOutcome>;
   unpin(roomId: string, id: string): Promise<PinOutcome>;
   openRoom(roomId: string): Promise<void>;
-  /** Older page; resolves true when there may be more. `beforeMerge` runs just before the page joins the list. */
+  /**
+   * Has a message on screen's list, however old: with the latest ones when it is loaded there (an older
+   * stretch closes), else in the older stretch around it (RoomState `range`), asked for in one request.
+   * `signal` ends it at once, and the page that comes after that changes nothing.
+   */
+  goTo(roomId: string, id: string, o?: { signal?: AbortSignal }): Promise<Reach>;
+  /**
+   * The page before the older stretch that is open, else before the latest messages; resolves true when there
+   * may be more. `beforeMerge` runs just before the page joins the list.
+   */
   loadOlder(roomId: string, beforeMerge?: () => void): Promise<boolean>;
+  /** The page after the older stretch; resolves false once that has joined the latest messages, or none is open. */
+  loadNewer(roomId: string): Promise<boolean>;
+  /** Closes the older stretch: the latest messages show again. */
+  toLatest(roomId: string): void;
+  /**
+   * Asks for the originals of quotes (`missingQuotes`) that are not being asked for already; silent when it
+   * fails. `beforeMerge` runs just before each answer goes in: the quotes above the reader may grow.
+   */
+  loadQuotes(roomId: string, ids: string[], beforeMerge?: () => void): Promise<void>;
+  /** Keeps a message of the older stretch for a reply to it, which outlives the stretch. */
+  keepQuote(roomId: string, id: string): void;
   /**
    * Make sure a message is in memory (paging back if needed). `signal` ends the looking at once, even with a
    * page on its way (that one still joins the list when it comes, after `beforeMerge`).
@@ -267,6 +289,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   }, [db]);
 
   // ---- state plumbing -------------------------------------------------------
+
+  const currentRoom = useCallback((roomId: string) => statesRef.current[roomId], []);
 
   const update = useCallback((roomId: string, fn: (s: RoomState) => RoomState): RoomState => {
     const cur = statesRef.current[roomId] ?? emptyRoom();
@@ -477,26 +501,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     [load],
   );
 
-  const loadOlder = useCallback(
-    async (roomId: string, beforeMerge?: () => void): Promise<boolean> => {
-      const state = statesRef.current[roomId];
-      if (!state) return false;
-      const oldest = oldestSeq(state);
-      if (!Number.isFinite(oldest) || oldest <= 1) {
-        setMeta(roomId, { hasMore: false });
-        return false;
-      }
-      const token = loadToken.current[roomId];
-      const page = await api.history(roomId, { before: oldest, limit: PAGE });
-      if (loadToken.current[roomId] !== token) return false;
-      beforeMerge?.();
-      update(roomId, (s) => mergeMessages(s, page));
-      const more = page.length >= PAGE;
-      setMeta(roomId, { hasMore: more });
-      return more;
-    },
-    [setMeta, update],
-  );
+  const travel = useRoomTravel({ current: currentRoom, update, setMeta, loadToken });
+  const { loadOlder } = travel;
 
   const ensureMessage = useCallback(
     async (roomId: string, id: string, { signal, beforeMerge }: { signal?: AbortSignal; beforeMerge?(): void } = {}): Promise<Reach> => {
@@ -873,13 +879,12 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const presence = useSameEntries(useMemo(() => presenceByUser(rooms, online), [rooms, online]));
   const peerOnline = useCallback((peer: Peer) => presence[peer.userId] ?? peer.online, [presence]);
   const currentRooms = useCallback(() => roomsRef.current, []);
-  const currentRoom = useCallback((roomId: string) => statesRef.current[roomId], []);
 
   const { react, display } = useReactionWrites(states, meId, status === 'open', update);
   const { loadPins, pin, unpin } = usePins({ current: currentRoom, online: status === 'open', update, refreshRooms });
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
-    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
+    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, ...travel, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, travel, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(
