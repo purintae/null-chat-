@@ -1,11 +1,12 @@
 import { FORWARDED, FORWARD_NOTE, WITH_NOTE, type Snapshot } from '../../shared/forward';
 import { applyReaction, singleReactions, type ReactionState } from '../../shared/reactions';
 import { PinStore, type PinResult } from './pins';
+import { searchQuery } from './search';
 import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
-import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SYNC_GAP_MAX } from '../../shared/limits';
-import type { Message, RoomEvent, RoomPins } from '../../shared/protocol';
+import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SEARCH_PAGE, SYNC_GAP_MAX } from '../../shared/limits';
+import type { Message, RoomEvent, RoomPins, SearchResult } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments, deletePreviewImages, storageLimits, storePreviewImage, storageUsed } from '../files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
@@ -625,6 +626,23 @@ export class ChatRoom extends DurableObject<Env> {
     if (start && (start.flags ?? 0) & FORWARD_NOTE) rows.unshift(...adjacent(start.seq - 1));
     if (end && (end.flags ?? 0) & WITH_NOTE) rows.push(...adjacent(end.seq + 1));
     return rows.map((r) => this.toMessage(roomId, r));
+  }
+
+  /**
+   * A page of the messages holding every word, newest first; `before` is the seq of the last one already had.
+   * `present` are the members D1 still lists: anyone else here is a deleted account. Read-only.
+   */
+  async search(userId: string, words: string[], o: { before?: number; present: string[] }): Promise<SearchResult> {
+    const sql = this.ctx.storage.sql;
+    const { roomId } = this.requireMember(userId);
+    const gone = sql
+      .exec('SELECT user_id FROM members')
+      .toArray()
+      .map((r) => r.user_id as string)
+      .filter((id) => !o.present.includes(id));
+    const query = searchQuery(words, { before: o.before, gone });
+    const rows = sql.exec<FullMessageRow>(query.sql, ...query.params).toArray();
+    return { messages: rows.slice(0, SEARCH_PAGE).map((r) => this.toMessage(roomId, r)), more: rows.length > SEARCH_PAGE };
   }
 
   /**

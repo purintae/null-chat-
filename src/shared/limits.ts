@@ -40,6 +40,10 @@ export const RECOVERY_BATCH = 32;
 export const MESSAGE_MAX = 4000;
 /** Pinned messages in one room, shared by its members. */
 export const PINS_MAX = 3;
+/** A search query's length after trimming, and how many results one page holds. */
+export const SEARCH_MIN = 2;
+export const SEARCH_MAX = 100;
+export const SEARCH_PAGE = 50;
 
 /** A device further behind than this many room events reloads instead of replaying. */
 export const SYNC_GAP_MAX = 500;

@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { RECOVERY_BATCH } from '../../shared/limits';
 import type { RoomSummary } from '../../shared/protocol';
+import { searchWords } from '../../shared/search';
 import { requireSession } from '../auth/session';
 import type { PinResult } from '../do/pins';
 import type { AppEnv, Env } from '../env';
@@ -169,6 +170,31 @@ roomRoutes.get('/rooms/:id/messages', async (c) => {
     return c.json(await roomStub(c.env, roomId).history(me, q));
   } catch {
     return c.json({ error: 'not_found' }, 404);
+  }
+});
+
+// A POST although it only reads: a query is often chat content, and a URL stays in logs. Never log it.
+roomRoutes.post('/rooms/:id/search', async (c) => {
+  const me = c.get('user').id;
+  const roomId = c.req.param('id');
+  const body = await c.req.json<{ q?: unknown; before?: unknown } | null>().catch(() => null);
+  const words = typeof body?.q === 'string' ? searchWords(body.q) : null;
+  const before = body?.before;
+  if (!words || (before !== undefined && (typeof before !== 'number' || !Number.isSafeInteger(before) || before < 0))) {
+    return c.json({ error: 'invalid' }, 400);
+  }
+  // One read is both the permission check and who is still there.
+  const { results } = await c.env.DB.prepare('SELECT user_id FROM room_members WHERE room_id = ?')
+    .bind(roomId)
+    .all<{ user_id: string }>();
+  const present = results.map((r) => r.user_id);
+  if (!present.includes(me)) return c.json({ error: 'not_found' }, 404);
+  c.header('Cache-Control', 'no-store');
+  try {
+    return c.json(await roomStub(c.env, roomId).search(me, words, { before, present }));
+  } catch {
+    // Not 404: the app must not take a room that could not answer for one with no such messages.
+    return c.json({ error: 'unavailable' }, 503);
   }
 });
 
