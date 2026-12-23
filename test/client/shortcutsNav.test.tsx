@@ -79,6 +79,9 @@ vi.mock('@/client/api', async (importOriginal) => ({
     sessions: async () => fake.sessions,
   },
 }));
+// The picture these tests open is in no room: the real viewer closes by itself once its code is in, which can be
+// before the key press.
+vi.mock('@/client/components/Viewer', () => ({ Viewer: () => null }));
 vi.mock('@/client/push/push', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/client/push/push')>()),
   // iPhone Safari outside the home-screen app: การแจ้งเตือน offers "ดูวิธีติดตั้ง", a page opened from a page.
