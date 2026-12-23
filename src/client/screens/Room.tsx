@@ -4,6 +4,7 @@ import { PanelRight } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
+import { BeforeChange } from '../components/room/BeforeChange';
 import { DropOverlay } from '../components/room/DropOverlay';
 import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
 import { heldRow, putBack, scrollInList, useBarHeight, useKeyboardInsets, useResize, type HeldRow } from '../components/room/layout';
@@ -24,7 +25,7 @@ import { peerDisplayName } from '../copy';
 import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
-import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
+import { composerSlot, distanceFromBottom, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
 import { findMessage, shownList } from '../oldRange';
@@ -42,8 +43,11 @@ const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อค
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
-/** Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its end. */
-type Place = { at: 'row'; row: HeldRow } | { at: 'middle'; id: string } | { at: 'end' };
+/**
+ * Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its
+ * end. `endAt`: the list's height, for a reader who was at the very end of the room and stays there instead.
+ */
+type Place = { at: 'row'; row: HeldRow; endAt?: number } | { at: 'middle'; id: string } | { at: 'end' };
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -163,6 +167,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const shownMessages = shown?.messages ?? NO_MESSAGES;
   const rows = useMemo(() => (old ? shown!.order.map((id) => shown!.messages.get(id)!) : live), [old, shown, live]);
   const stretch = state?.range?.target;
+  // Everything the rows are made of. Not `state`, nor its map of messages: a read receipt makes those new too.
+  const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps], [live, state]);
 
   const connected = status === 'open';
   const online = useOnline();
@@ -304,23 +310,28 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     syncScroll(prevLast.current ?? null);
   }, [ready, anchor, last, syncScroll]);
 
+  /** The older stretch that was on screen last, by its target; undefined for the latest messages. */
+  const shownStretch = useRef<string | undefined>(undefined);
   /**
-   * Just before rows join the list, above the reader or below: what is on screen stays where it is. Taken as
-   * they join, not when they were asked for: the reader may have gone somewhere else meanwhile.
+   * Just before the list changes, above the reader or below: what is on screen stays where it is. It is taken
+   * before every change of what the list shows (BeforeChange), so the reader's last scroll counts; a page or an
+   * answer that joins takes it as well.
    */
   const holdPlace = useCallback(() => {
     const el = scroller.current;
     // The reader is being taken somewhere in this same step.
     if (!el || !didInitialScroll.current || (place.current && place.current.at !== 'row')) return;
     const row = heldRow(el);
-    place.current = row && { at: 'row', row };
+    // Only at the very end, not near it: one row below the fold is already a place to keep. The end of an
+    // older stretch is not the end of the room.
+    const atEnd = shownStretch.current === undefined && distanceFromBottom(el) <= 1;
+    place.current = row && { at: 'row', row, ...(atEnd && { endAt: el.scrollHeight }) };
   }, []);
   const pages = usePages({ roomId, connected, placed, stretch, hasOlder: shown?.hasOlder === true, holdPlace });
 
   // The rows changed. Before anything is painted the list stands where it has to: a message that was gone to in
   // the middle, the end of the room when an older stretch was left, else what was on screen where it was. A new
   // message then follows the reader at the bottom (or me, when I sent it).
-  const shownStretch = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
@@ -348,10 +359,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       syncScroll(lastId);
       return;
     }
-    if (to && nearBottom.current && (!paused.current || paused.current.lastId === lastId)) {
-      // At the end it is the end that stays: a quote that grew in view would push the last message down.
-      el.scrollTop = el.scrollHeight;
-      if (paused.current) paused.current.top = el.scrollTop;
+    if (to?.endAt !== undefined && (!paused.current || paused.current.lastId === lastId)) {
+      // At the end it is the end that stays: a quote that grew in view would push the last message down. Not over
+      // a message that came while the room was covered.
+      if (el.scrollHeight !== to.endAt) {
+        el.scrollTop = el.scrollHeight;
+        if (paused.current) paused.current.top = el.scrollTop;
+      }
     } else if (to) {
       const added = putBack(el, to.row);
       // Covered (a pinned message's sheet): the place to come back to has moved with it.
@@ -595,28 +609,30 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
             <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={pages.older} />
           </div>
         )}
-        <Timeline
-          items={timeline}
-          messages={shownMessages}
-          original={(id) => findMessage(state, id)}
-          keepThumbs={!old}
-          meId={me.id}
-          peerName={peerName}
-          cursors={cursors}
-          statusId={lastStatusId(live, me.id)}
-          highlight={highlight}
-          roomOpen={roomOpen}
-          liftedId={menu.liftedId}
-          editingId={editing?.id ?? null}
-          outbox={outboxStatus}
-          onRetry={(id) => retry(roomId, id)}
-          onCancel={(id) => cancelSend(roomId, id)}
-          onOpenMedia={onOpenMedia}
-          onJump={(id) => void jumpTo(id)}
-          onOpenMenu={menu.openMenu}
-          onForward={openForward}
-          onReply={reply}
-        />
+        <BeforeChange shows={shows} run={holdPlace}>
+          <Timeline
+            items={timeline}
+            messages={shownMessages}
+            original={(id) => findMessage(state, id)}
+            keepThumbs={!old}
+            meId={me.id}
+            peerName={peerName}
+            cursors={cursors}
+            statusId={lastStatusId(live, me.id)}
+            highlight={highlight}
+            roomOpen={roomOpen}
+            liftedId={menu.liftedId}
+            editingId={editing?.id ?? null}
+            outbox={outboxStatus}
+            onRetry={(id) => retry(roomId, id)}
+            onCancel={(id) => cancelSend(roomId, id)}
+            onOpenMedia={onOpenMedia}
+            onJump={(id) => void jumpTo(id)}
+            onOpenMenu={menu.openMenu}
+            onForward={openForward}
+            onReply={reply}
+          />
+        </BeforeChange>
       </div>
     );
   }

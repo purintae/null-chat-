@@ -311,6 +311,142 @@ it.each([
   else expect(topOf(first)).toBe(top);
 });
 
+const edited = (cursor: number, seq: number, words: string): RoomEvent => ({ cursor, kind: 'message.edited', id: id(seq), text: words, entities: [], editedAt: cursor });
+const unsent = (cursor: number, seq: number): RoomEvent => ({ cursor, kind: 'message.deleted', id: id(seq), deletedAt: 9 });
+/** A row is a line taller for each "ยาว" it shows, in its own words or in its quote. */
+const byWords = (row: HTMLElement) => ROW + 18 * (row.textContent!.split('ยาว').length - 1);
+const viewer = () => document.querySelector('[aria-label="ดูรูปและวิดีโอ"]');
+const openPicture = async () => {
+  await click(document.querySelector('[data-attachment-id="pic"]')!);
+  await settle(50);
+  expect(viewer()).not.toBeNull();
+};
+const closePicture = async () => {
+  await click(viewer()!.querySelector('[aria-label="ปิด"]')!);
+  await settle(700);
+  expect(viewer()).toBeNull();
+};
+
+const above = [['of a message that is not loaded', 1_200, 1], ['of a loaded one, and the message itself', 4_945, 2]] as const;
+it.each(above.flatMap(([what, original, rows]) => platforms.flatMap(([platform, anchoring]) => [false, true].map((covered) => ({ what, original, rows, platform, anchoring, covered })))))(
+  'an edit and an unsend above do not move the row being read: a quote $what ($platform, under a picture: $covered)',
+  async ({ original, rows, anchoring, covered }) => {
+    list.anchoring = anchoring;
+    list.heightOf = byWords;
+    await openRoom(room({ 4_950: to(original), 4_971: picture }));
+    await scrollTo(29 * ROW + 20);
+    const top = topOf(id(4_971));
+    const height = contentHeight();
+    if (covered) await openPicture();
+    await event(edited(5_001, original, 'ยาว'));
+    expect(quote(4_950)).toEqual(['Mint', 'ยาว']);
+    expect(contentHeight()).toBe(height + rows * 18);
+    expect(topOf(id(4_971))).toBe(top);
+    if (covered) {
+      await closePicture();
+      expect(topOf(id(4_971))).toBe(top);
+      await openPicture();
+    }
+    await event(unsent(5_002, original));
+    expect(quote(4_950)).toEqual(['Mint', 'ยกเลิกข้อความแล้ว']);
+    expect(contentHeight()).toBe(height);
+    if (covered) await closePicture();
+    expect(topOf(id(4_971))).toBe(top);
+  },
+);
+
+it('nor do they in an older stretch', async () => {
+  list.heightOf = byWords;
+  await openRoom(room({ [TO]: to(1_200), 1_190: to(300) }));
+  await tapQuote(TO);
+  const top = topOf(id(1_200));
+  await event(edited(5_001, 300, 'ยาว'));
+  await event(edited(5_002, 1_185, 'ยาว ยาว'));
+  expect(quote(1_190)).toEqual(['Mint', 'ยาว']);
+  expect(contentHeight()).toBe(50 * ROW + 3 * 18);
+  expect(topOf(id(1_200))).toBe(top);
+  await event(unsent(5_003, 300), unsent(5_004, 1_185));
+  expect(contentHeight()).toBe(50 * ROW);
+  expect(topOf(id(1_200))).toBe(top);
+});
+
+it.each(platforms)('a reader a little above the end is not moved when nothing changes its height (%s)', async (_, anchoring) => {
+  list.anchoring = anchoring;
+  const load = hang();
+  await openRoom(room({ 4_950: to(1_200), 4_951: to(1_201), 4_991: picture }));
+  const place = end() - 100;
+  await scrollTo(place);
+  await load.release();
+  expect(quote(4_950)).toEqual(['Mint', 'ข้อความ 1200']);
+  expect(list.scrollTop).toBe(place);
+  await event(edited(5_001, 1_200, 'แก้แล้ว'));
+  await event(edited(5_002, 4_980, 'แก้แล้ว'));
+  expect(list.scrollTop).toBe(place);
+
+  await openPicture();
+  await event(unsent(5_003, 1_200));
+  await event(edited(5_004, 4_980, 'แก้อีก'));
+  await closePicture();
+  expect(quote(4_950)).toEqual(['Mint', 'ยกเลิกข้อความแล้ว']);
+  expect(list.scrollTop).toBe(place);
+  // Near enough to go on following the room, as before.
+  await scrollTo(place + 1);
+  await event(created(5_005));
+  expect(list.scrollTop).toBe(end());
+});
+
+it.each(platforms)('a reader a little above the end keeps the row being read when an answer grows the quotes above it (%s)', async (_, anchoring) => {
+  list.anchoring = anchoring;
+  const load = hang();
+  await openRoom(growing());
+  await scrollTo(end() - 100);
+  const top = topOf(id(4_987));
+  await load.release();
+  expect(topOf(id(4_987))).toBe(top);
+});
+
+it.each(platforms.flatMap(([platform, anchoring]) => [false, true].map((covered) => ({ platform, anchoring, covered }))))(
+  'a reader at the very end stays at it through an edit and an unsend ($platform, under a picture: $covered)',
+  async ({ anchoring, covered }) => {
+    list.anchoring = anchoring;
+    list.heightOf = byWords;
+    await openRoom(room({ 4_950: to(1_200), 4_991: picture, [TO]: to(1_200) }));
+    const before = end();
+    expect(list.scrollTop).toBe(before);
+    if (covered) await openPicture();
+    await event(edited(5_001, 1_200, 'ยาว ยาว'));
+    if (covered) await closePicture();
+    expect(end()).toBe(before + 4 * 18);
+    expect(list.scrollTop).toBe(end());
+    if (covered) await openPicture();
+    await event(unsent(5_002, 1_200));
+    if (covered) await closePicture();
+    expect(end()).toBe(before);
+    expect(list.scrollTop).toBe(before);
+  },
+);
+
+it('what changes nothing on the list measures nothing: typing, presence, receipts and the ring', async () => {
+  await openRoom(room({ [TO]: to(1_200), [TO - 1]: to(4_950) }));
+  await tapQuote(TO - 1);
+  // The place is taken by measuring the list, which begins with its padding.
+  const styles = vi.spyOn(window, 'getComputedStyle');
+  const measured = () => styles.mock.calls.filter(([el]) => el === scroller()).length;
+  await settle(2_000); // the ring goes
+  await receive({ t: 'typing', roomId: 'r1', userId: 'u2' });
+  await receive({ t: 'online', userId: 'u2', online: true });
+  await event({ cursor: 5_001, kind: 'member.read', userId: 'u2', seq: TO });
+  await event({ cursor: 5_002, kind: 'member.delivered', userId: 'u2', seq: TO });
+  await settle(10_000);
+  expect(measured()).toBe(0);
+  await event(edited(5_003, 1_200, 'แก้แล้ว'));
+  expect(measured()).toBe(1);
+  // Nor with a change that waits for its message.
+  await event({ cursor: 5_004, kind: 'member.read', userId: 'me', seq: TO });
+  expect(measured()).toBe(1);
+  styles.mockRestore();
+});
+
 it('an original the room does not have is asked for once', async () => {
   apiMock.lookup.mockResolvedValue([]);
   await openRoom(room({ [TO]: to(1_200) }));
