@@ -31,8 +31,7 @@ export interface RoomSearch {
   close(): void;
   showList(): void;
   arrived(id: string): void;
-  /** `composing`: an IME still holds it, so it is shown and not yet searched for. */
-  setQuery(q: string, composing?: boolean): void;
+  setQuery(q: string): void;
   /** Asks at once for what is typed, if it is still waiting to be asked for. */
   submit(): void;
   retry(): void;
@@ -92,7 +91,6 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
   const { roomId, state, online, gonePeer } = o;
   const [mode, setMode] = useState<RoomSearch['mode']>('off');
   const [query, setQueryNow] = useState('');
-  const [composing, setComposing] = useState(false);
   const [found, setFound] = useState<Found | null>(null);
   /** The words whose search, or whose next page, failed. */
   const [failed, setFailed] = useState<string | null>(null);
@@ -156,11 +154,11 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
   // What is typed is asked for a moment after the last key, and again when the network is back.
   const here = found !== null && found.key === key;
   useEffect(() => {
-    if (key === '' || !online || composing) return;
+    if (key === '' || !online) return;
     setFailed(null);
     if (!here) wait.current = setTimeout(() => void ask(), WAIT_MS);
     return giveUp;
-  }, [key, online, composing]);
+  }, [key, online]);
 
   function loadMore(): Promise<LocalMessage[]> {
     if (!found?.more || !here || !online) return Promise.resolve(rows);
@@ -182,7 +180,6 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
   function close() {
     setMode('off');
     setQueryNow('');
-    setComposing(false);
     setFound(null);
     setFailed(null);
     setAt(null);
@@ -208,11 +205,9 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
       setAt(id);
       setMode('at');
     },
-    setQuery: (q, held = false) => {
-      // Changing the field's text under an IME would break off what it is composing.
-      const line = held ? q : oneLine(q);
+    setQuery: (q) => {
+      const line = oneLine(q);
       setQueryNow(line);
-      setComposing(held);
       // Too short to find anything: there is no answer to wait for that the old rows could stand in for.
       if (!searchWords(line)) setFound(null);
     },

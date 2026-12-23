@@ -6,6 +6,7 @@ import { finePointer } from '../lib/keyboard';
 import { dropEmptyItem, listBreak, type ListBreak } from '../lib/listLines';
 import { refusalToasts, type Refused } from '../lib/media';
 import { canSubmit, composerMaxLines, counterVisible, enterSends, fitTextarea } from '../lib/room';
+import { typeOver } from '../lib/typeOver';
 import { useDraft } from '../local/drafts';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { toast } from '../ui/toast';
@@ -37,14 +38,6 @@ interface Props {
 
 /** A touch that moves farther than this (px) between down and up is a drag, not a tap. */
 const TAP_SLOP = 10;
-
-/** Puts `text` over `[start, end)` as if it were typed, so the browser's undo still works; by hand where it has no such command. */
-function typeOver(el: HTMLTextAreaElement, text: string, start: number, end: number): void {
-  el.setSelectionRange(start, end);
-  if (text === '' ? document.execCommand?.('delete') : document.execCommand?.('insertText', false, text)) return;
-  el.setRangeText(text, start, end, 'end');
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-}
 
 const isNewLine = (e: InputEvent) => !e.isComposing && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
 

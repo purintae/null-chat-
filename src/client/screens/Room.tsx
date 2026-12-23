@@ -173,8 +173,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const shownMessages = shown?.messages ?? NO_MESSAGES;
   const rows = useMemo(() => (old ? shown!.order.map((id) => shown!.messages.get(id)!) : live), [old, shown, live]);
   const stretch = state?.range?.target;
-  // Everything the rows are made of. Not `state`, nor its map of messages: a read receipt makes those new too.
-  const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps], [live, state]);
+  // Everything the list is made of, the line above what is new included. Not `state`, nor its map of messages: a
+  // read receipt makes those new too.
+  const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps, anchor], [live, state, anchor]);
 
   const connected = status === 'open';
   const online = useOnline();
@@ -388,7 +389,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       if (nearBottom.current || last.senderId === me.id) el.scrollTop = el.scrollHeight;
       syncScroll(before);
     } else if (left !== stretch) syncScroll(lastId);
-  }, [state, listShown, last, old, stretch, me.id, syncScroll, covered]);
+  }, [state, anchor, listShown, last, old, stretch, me.id, syncScroll, covered]);
 
   function onScroll() {
     if (covered) return;
@@ -819,7 +820,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
         4. the message menu overlay.
         The search's results lie over 1 to 3; only the header comes over them then.
       */}
-      {listOpen && <SearchResults search={search} meId={me.id} peerName={peerName} going={null} onGo={() => {}} onTop={setAtTop} />}
+      {listOpen && <SearchResults search={search} field={searchField} meId={me.id} peerName={peerName} going={null} onGo={() => {}} onTop={setAtTop} />}
       {(old || showDown) && !listOpen && (
         <div className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
           <ScrollDownButton count={unseen} old={old} onClick={scrollToEnd} />

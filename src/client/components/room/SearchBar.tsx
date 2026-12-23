@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, LoaderCircle, Search, X } from 'lucide-react';
 import { useEffect, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
 import { SEARCH_MAX } from '@/shared/limits';
 import { finePointer } from '../../lib/keyboard';
+import { typeOver } from '../../lib/typeOver';
 import { Button, FOCUS_RING } from '../../ui/Button';
 import { SEARCH_FAILED, SEARCH_OFFLINE } from './SearchResults';
 import type { RoomSearch } from './useRoomSearch';
@@ -66,6 +67,7 @@ export function SearchBar({
   const news = useStill(newsOf(search));
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    // Not the Enter that only ends what an IME is composing (229: Safari sends that one after the end).
     if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     search.submit();
@@ -79,8 +81,7 @@ export function SearchBar({
     if (!/[\r\n]/.test(pasted)) return;
     e.preventDefault();
     const el = e.currentTarget;
-    el.setRangeText(pasted.replace(/\s+/g, ' ').trim(), el.selectionStart ?? 0, el.selectionEnd ?? 0, 'end');
-    search.setQuery(el.value);
+    typeOver(el, pasted.replace(/\s+/g, ' '), el.selectionStart ?? 0, el.selectionEnd ?? 0);
   }
 
   return (
@@ -93,8 +94,7 @@ export function SearchBar({
             type="search"
             value={search.query}
             maxLength={SEARCH_MAX}
-            onChange={(e) => search.setQuery(e.target.value, (e.nativeEvent as InputEvent).isComposing)}
-            onCompositionEnd={(e) => search.setQuery(e.currentTarget.value)}
+            onChange={(e) => search.setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             onFocus={() => there && search.showList()}

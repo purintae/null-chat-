@@ -183,22 +183,25 @@ describe('asking', () => {
     expect(asked()).toHaveLength(2);
   });
 
-  it('nothing while an IME is composing', async () => {
+  it('words a keyboard is still composing are searched for too; the Enter that ends them is no submit', async () => {
     await openRoom(room());
     await openSearch();
-    await type('かい');
-    await settle(100);
+    // Android's keyboards compose every word: nothing says that one is done but the pause after it.
+    await type('かい', true);
+    await settle(300);
+    expect(asked()).toEqual(['かい']);
+
+    const touch = vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(5);
     await type('かいぎ', true);
     await press('Enter', { isComposing: true });
-    await settle(1_000);
-    expect(field().value).toBe('かいぎ');
-    expect(asked()).toEqual([]);
     await act(async () => void field().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
-    // Safari sends the Enter that ended it after the end.
+    // Safari sends that Enter after the end.
     await press('Enter', { keyCode: 229 });
-    expect(asked()).toEqual([]);
+    expect(asked()).toHaveLength(1);
+    expect(document.activeElement).toBe(field());
+    touch.mockRestore();
     await settle(300);
-    expect(asked()).toEqual(['かいぎ']);
+    expect(asked()).toEqual(['かい', 'かいぎ']);
   });
 
   it("Enter closes a phone's keyboard; with a mouse the focus stays in the field", async () => {
@@ -264,6 +267,30 @@ describe('asking', () => {
     expect(panel()!.textContent).toBe('ค้นหาไม่สำเร็จลองใหม่');
   });
 
+  it('ลองใหม่ takes itself away, not the place: the field for a key, the list for a tap', async () => {
+    await openRoom(room());
+    await openSearch();
+    apiMock.search.mockRejectedValue(new ApiError(503, 'unavailable'));
+    const failed = async () => {
+      await settle(300);
+      return byRole('button', 'ลองใหม่')[0]!;
+    };
+    await type('ประชุม');
+    const button = await failed();
+    button.focus(); // happy-dom counts any focus as a visible one
+    await click(button);
+    expect(document.activeElement).toBe(field());
+
+    // The field would bring the phone's keyboard up.
+    const again = await failed();
+    again.focus();
+    vi.spyOn(again, 'matches').mockReturnValue(false);
+    await click(again);
+    expect(document.activeElement).toBe(panel());
+    expect(panel()!.getAttribute('tabindex')).toBe('-1'); // happy-dom focuses anything
+    expect(asked()).toHaveLength(3);
+  });
+
   it('one that never answers counts as failed after 10 s', async () => {
     await openRoom(room());
     await openSearch();
@@ -289,12 +316,22 @@ describe('asking', () => {
 
     // The browser's own paste would join the lines into one word.
     await type('');
+    const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    // As in a browser, where it does not go through the element's `value`: React is told only by an input event.
+    Object.defineProperty(field(), 'setRangeText', {
+      value(this: HTMLInputElement, words: string, start: number, end: number) {
+        native.call(this, this.value.slice(0, start) + words + this.value.slice(end));
+      },
+    });
     const paste = new Event('paste', { bubbles: true, cancelable: true });
     Object.assign(paste, { clipboardData: { getData: () => 'ประชุม\r\nโดเมน\n' } });
     await act(async () => void field().dispatchEvent(paste));
     await settle(300);
     expect(paste.defaultPrevented).toBe(true);
     expect(asked().at(-1)).toBe('ประชุม โดเมน');
+    // All of it away again in one step: the field is as it was before the paste, and so is the search.
+    await type('');
+    expect(panel()!.textContent).toBe('พิมพ์อย่างน้อย 2 ตัวอักษร');
 
     // Not in the middle of an emoji: half of one is found nowhere.
     await type(`${'ก'.repeat(99)}👍`);
@@ -586,6 +623,37 @@ describe('the room under it', () => {
     expect(panel()!.textContent).toBe('พิมพ์อย่างน้อย 2 ตัวอักษร');
   });
 
+  const covers = ['the search', 'a picture'].flatMap((cover) => [false, true].flatMap((anchoring) => [[41], [41, 42]].map((news) => ({ cover, anchoring, news }))));
+  it.each(covers)('what comes under $cover takes the line of what is new with it, and not the row being read ($news, list anchored by the browser: $anchoring)', async ({ cover, anchoring, news }) => {
+    list.anchoring = anchoring;
+    const viewer = () => document.querySelector('[aria-label="ดูรูปและวิดีโอ"]');
+    const picture = { type: 'attachment' as const, attachments: [{ ...file(null, 'image'), id: 'pic', mime: 'image/jpeg', hasThumb: true }], attachmentIds: ['pic'] };
+    const state = room({ 24: picture });
+    // Opened with everything after 10 unread, and read down to 25: the line stays where it was, above.
+    await openRoom({ ...state, members: { ...state.members, me: { lastReadSeq: 10, lastDeliveredSeq: 40 } } });
+    const lineAt = () => document.querySelector('#unread-divider')!.closest('li')!.nextElementSibling!.querySelector('[data-msg-id]')!.getAttribute('data-msg-id');
+    expect(lineAt()).toBe(id(11));
+    await act(async () => {
+      scroller()!.scrollTop = 1_000;
+      scroller()!.dispatchEvent(new Event('scroll'));
+    });
+    const top = topOf(id(25));
+
+    if (cover === 'the search') await openSearch();
+    else await click(document.querySelector('[data-attachment-id="pic"]')!);
+    await settle(50);
+    // The first moves the line, and the second takes the place anew.
+    for (const seq of news) await event({ cursor: seq, kind: 'message.created', message: msg(seq) });
+    if (cover === 'the search') await cancel();
+    else {
+      await click(viewer()!.querySelector('[aria-label="ปิด"]')!);
+      await settle(700);
+    }
+    expect([panel(), viewer()]).toEqual([null, null]);
+    expect(lineAt()).toBe(id(41));
+    expect(topOf(id(25))).toBe(top);
+  });
+
   it('a search that is closed asks nothing more', async () => {
     await openRoom(room());
     await openSearch();
@@ -823,7 +891,7 @@ describe('at a result', () => {
   it('the list: the row on its way turns and takes no second tap; the one visited says so', async () => {
     const go = vi.fn();
     let going: string | null = null;
-    const results = (s: RoomSearch) => <SearchResults search={s} meId={ME.id} peerName="Mint" going={going} onGo={go} onTop={() => {}} />;
+    const results = (s: RoomSearch) => <SearchResults search={s} field={{ current: null }} meId={ME.id} peerName="Mint" going={going} onGo={go} onTop={() => {}} />;
     const state = held([msg(1)]);
     await start(state, results);
     const row = (n: number) => rowsShown()[n]!;

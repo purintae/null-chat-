@@ -1,5 +1,5 @@
 import { FileText, Image, Link, LoaderCircle, RefreshCw, Video, type LucideIcon } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { SEARCH_MIN } from '@/shared/limits';
 import { distanceFromBottom } from '../../lib/room';
 import { rowLines, type RowLine } from '../../lib/search';
@@ -100,6 +100,7 @@ function Note({ children }: { children: ReactNode }) {
  */
 export function SearchResults({
   search,
+  field,
   meId,
   peerName,
   going,
@@ -107,6 +108,8 @@ export function SearchResults({
   onTop,
 }: {
   search: RoomSearch;
+  /** The search's own field, in the header. */
+  field: RefObject<HTMLInputElement | null>;
   meId: string;
   peerName: string;
   /** The result being gone to: until it is there no other can be. */
@@ -140,18 +143,27 @@ export function SearchResults({
   // Without a scroll too: rows can go away until the end shows.
   useEffect(loadNext, [rows, more, phase]);
 
+  // The button goes away with the failure, and the focus would go with it. A tap leaves it in the list: in the
+  // field it would bring the phone's keyboard up.
+  function retry(e: MouseEvent<HTMLElement>) {
+    const place = e.currentTarget.matches(':focus-visible') ? field.current : list.current;
+    place?.focus({ preventScroll: true });
+    search.retry();
+  }
+
   const searching = rows.length === 0 ? phase === 'loading' || (phase === 'ready' && more) : phase === 'ready' && more;
   return (
     <div
       ref={list}
       data-search-results
+      tabIndex={-1}
       aria-busy={phase === 'loading' || undefined}
       onScroll={(e) => {
         onTop(e.currentTarget.scrollTop <= 0);
         loadNext();
       }}
       style={SPACE}
-      className="absolute inset-0 z-10 overflow-x-clip overflow-y-auto overscroll-contain bg-bg"
+      className="absolute inset-0 z-10 overflow-x-clip overflow-y-auto overscroll-contain bg-bg outline-none"
     >
       {phase === 'offline' && <Note>{SEARCH_OFFLINE}</Note>}
       {phase === 'short' && <Note>{`พิมพ์อย่างน้อย ${SEARCH_MIN} ตัวอักษร`}</Note>}
@@ -167,7 +179,7 @@ export function SearchResults({
       {phase === 'failed' && (
         <div className="flex flex-col items-center px-[16px] py-[32px]">
           <p className="text-secondary text-sub">{SEARCH_FAILED}</p>
-          <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={search.retry} className="mt-[12px] min-h-[44px]" />
+          <Button kind="secondary" size="md" icon={RefreshCw} label="ลองใหม่" onClick={retry} className="mt-[12px] min-h-[44px]" />
         </div>
       )}
     </div>
