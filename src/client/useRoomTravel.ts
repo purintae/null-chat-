@@ -51,15 +51,16 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
           const stop = signal && new Promise<never>((_, reject) => signal.addEventListener('abort', reject, { once: true }));
           const page = await (stop ? Promise.race([asked, stop]) : asked);
           if (signal?.aborted) return 'stopped';
-          // A server that does not know `aroundId` sends the latest page.
+          // A server that does not know `aroundId` sends the latest page: the message may be there, near its top.
           const at = page.findIndex((m) => m.id === id);
           if (at < 0 || token(roomId) !== loaded) return 'failed';
-          const hasOlder = at >= PAGE / 2;
+          const hasOlder = at >= PAGE / 2 || page.length >= PAGE;
           put(roomId, hasOlder, (s) => openRange(s, id, page, hasOlder));
           return 'found';
         } catch (error) {
           if (signal?.aborted) return 'stopped';
-          return error instanceof ApiError && error.status === 404 ? 'missing' : 'failed';
+          // Of a room that was loaded again meanwhile the answer says nothing.
+          return error instanceof ApiError && error.status === 404 && token(roomId) === loaded ? 'missing' : 'failed';
         }
       },
 
@@ -82,7 +83,7 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
         return more;
       },
 
-      async loadNewer(roomId) {
+      async loadNewer(roomId, beforeMerge) {
         const range = current(roomId)?.range;
         const last = range?.messages.get(range.order.at(-1)!);
         if (!last) return false;
@@ -92,6 +93,7 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
         if (!now || token(roomId) !== loaded || now.order.at(-1) !== last.id) return !!now;
         // A server that does not know `from` sends the latest page: there would be a hole before it.
         if (!page.some((m) => m.id === last.id)) throw new Error('page_apart');
+        beforeMerge?.();
         return put(roomId, now.hasOlder, (s) => growRange(s, page));
       },
 
@@ -107,7 +109,8 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
           batches.map(async (batch) => {
             for (const id of batch) asking.add(key(id));
             try {
-              const found = await api.lookup(roomId, batch);
+              // Spread: an answer that was cut short throws here, before anything is told of it.
+              const found = [...(await api.lookup(roomId, batch))];
               if (token(roomId) !== loaded) return;
               beforeMerge?.();
               change(roomId, (s) => takeQuotes(s, batch, found));

@@ -112,6 +112,12 @@ it('goTo: loaded needs no request and leaves the old range; far asks once with a
   // The room's own list knows what it knew: nothing of this is about it.
   expect(data.meta.r1!.hasMore).toBe(true);
   expect(actions).toBe(first);
+
+  // A server from before `aroundId` sends the latest page: a full one, with the message near its top.
+  await start(2, 40, 300);
+  apiMock.history.mockResolvedValueOnce(page(202, 300));
+  expect(await goTo(212)).toBe('found');
+  expect(room().range).toMatchObject({ target: id(212), hasOlder: true, order: ids(202, 300) });
 });
 
 it('goTo: 404 is missing; 503, a dead line and a page without the message are failed', async () => {
@@ -169,8 +175,16 @@ it('goTo: stopped at once, and a late page changes nothing', async () => {
   expect(room()).toBe(before);
 });
 
-it('goTo: the room loaded again meanwhile → failed', async () => {
+it('goTo: the room loaded again meanwhile → failed, whatever the answer', async () => {
   await start();
+  let refuse!: (error: Error) => void;
+  apiMock.history.mockImplementationOnce(() => new Promise((_, fail) => (refuse = fail)));
+  const refused = actions.goTo('r1', id(200));
+  await receive({ t: 'reset', roomId: 'r1' });
+  // About the room as it was before.
+  await act(async () => refuse(new ApiError(404, 'not_found')));
+  expect(await refused).toBe('failed');
+
   const answer = hang();
   const reach = actions.goTo('r1', id(200));
   await receive({ t: 'reset', roomId: 'r1' });
@@ -194,10 +208,12 @@ it('loadNewer asks from the last message and refuses a page that lacks it', asyn
 
   // A server from before `from` sends the latest page: joining it would leave a hole.
   const before = room();
+  const beforeMerge = vi.fn();
   for (const wrong of [page(4_902, 5_000), page(348, 446), [], null as never]) {
     apiMock.history.mockResolvedValueOnce(wrong);
-    await expect(run(() => actions.loadNewer('r1'))).rejects.toThrow();
+    await expect(run(() => actions.loadNewer('r1', beforeMerge))).rejects.toThrow();
   }
+  expect(beforeMerge).not.toHaveBeenCalled();
   apiMock.history.mockRejectedValueOnce(new ApiError(503, 'unavailable'));
   await expect(run(() => actions.loadNewer('r1'))).rejects.toThrow('unavailable');
   expect(room()).toBe(before);
@@ -213,7 +229,9 @@ it('loadNewer and loadOlder join the live list and carry hasMore over', async ()
   await goTo(20);
   expect(room().range).toMatchObject({ hasOlder: false, order: ids(2, 68) });
   expect(data.meta.r1!.hasMore).toBe(true);
-  expect(await run(() => actions.loadNewer('r1'))).toBe(false);
+  const joining = vi.fn(() => expect(actions.currentRoom('r1')!.range!.order).toEqual(ids(2, 68)));
+  expect(await run(() => actions.loadNewer('r1', joining))).toBe(false);
+  expect(joining).toHaveBeenCalledTimes(1);
   expect(room().range).toBeUndefined();
   expect(room().order).toEqual(ids(2, 260));
   expect(data.meta.r1!.hasMore).toBe(false);
@@ -284,7 +302,7 @@ it('a page goes only into the stretch it was asked for', async () => {
   // Asked for beside one stretch, and the reader is in another: neither page touches it, and none has failed.
   answer = hang();
   more = actions.loadOlder('r1', beforeMerge);
-  let next = actions.loadNewer('r1');
+  let next = actions.loadNewer('r1', beforeMerge);
   apiMock.history.mockImplementation(server(5_000));
   await goTo(2_000);
   before = room();
@@ -296,7 +314,7 @@ it('a page goes only into the stretch it was asked for', async () => {
   // Back at the latest messages.
   answer = hang();
   more = actions.loadOlder('r1', beforeMerge);
-  next = actions.loadNewer('r1');
+  next = actions.loadNewer('r1', beforeMerge);
   act(() => actions.toLatest('r1'));
   before = room();
   await answer(page(1_850, 1_948));
@@ -311,7 +329,7 @@ it('a page from before the room was loaded again goes nowhere, even beside the s
   const beforeMerge = vi.fn();
   for (const [ask, stale] of [
     [() => actions.loadOlder('r1', beforeMerge), page(50, 148)],
-    [() => actions.loadNewer('r1'), page(248, 346)],
+    [() => actions.loadNewer('r1', beforeMerge), page(248, 346)],
   ] as const) {
     await goTo(200);
     const answer = hang();
@@ -351,7 +369,8 @@ it('loadQuotes: 50 at a time, never twice at once, silent on failure', async () 
   });
   await settle();
   expect(toasts()).toEqual([]);
-  expect(beforeMerge).toHaveBeenCalled();
+  // Only for the one answer that came whole.
+  expect(beforeMerge).toHaveBeenCalledTimes(1);
   expect(findMessage(room(), id(120))).toMatchObject({ text: 'ข้อความ 120' });
   expect(findMessage(room(), id(140))).toBeNull();
   // Not known, which is not the same as not there.

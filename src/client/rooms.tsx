@@ -94,11 +94,15 @@ export interface RoomActions {
   goTo(roomId: string, id: string, o?: { signal?: AbortSignal }): Promise<Reach>;
   /**
    * The page before the older stretch that is open, else before the latest messages; resolves true when there
-   * may be more. `beforeMerge` runs just before the page joins the list.
+   * may be more. False can also mean that the page was dropped, as the reader had left that stretch when it
+   * came. `beforeMerge` runs just before the page joins the list.
    */
   loadOlder(roomId: string, beforeMerge?: () => void): Promise<boolean>;
-  /** The page after the older stretch; resolves false once that has joined the latest messages, or none is open. */
-  loadNewer(roomId: string): Promise<boolean>;
+  /**
+   * The page after the older stretch; resolves false once that has joined the latest messages, or none is open.
+   * `beforeMerge` as for `loadOlder`: what joins can be above the reader too.
+   */
+  loadNewer(roomId: string, beforeMerge?: () => void): Promise<boolean>;
   /** Closes the older stretch: the latest messages show again. */
   toLatest(roomId: string): void;
   /**
