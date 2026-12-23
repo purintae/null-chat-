@@ -13,6 +13,11 @@ export function canForward(m: LocalMessage) {
   return m.status === 'sent' && !m.localAttachments?.length && m.deletedAt === null && !m.filesGone && m.type !== 'system';
 }
 
+/** Any message the server has stored and still shows, mine or not. The room must be open too, and its pins known. */
+export function canPin(m: LocalMessage) {
+  return m.status === 'sent' && !m.localAttachments?.length && m.deletedAt === null && m.type !== 'system';
+}
+
 export interface MessageActions {
   reply: boolean;
   copy: boolean;

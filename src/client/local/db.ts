@@ -2,7 +2,7 @@ import { deleteDB, openDB, type DBSchema, type IDBPDatabase, type StoreKey, type
 import type { RoomSummary } from '@/shared/protocol';
 import type { Me } from '@/shared/types';
 import { safeStorage } from '../lib/storage';
-import type { LocalMessage, RoomState } from '../store';
+import type { LocalMessage, PinnedState, RoomState } from '../store';
 
 /**
  * The device's cache of one account (spec 7.1, 7.3): its own IndexedDB database, `nullchat:<userId>`, so
@@ -23,6 +23,8 @@ export interface StoredRoom {
   roomId: string;
   cursor: number;
   members: RoomState['members'];
+  /** Missing when they were not known, or the room was saved before there were pins. */
+  pins?: Pick<PinnedState, 'version' | 'items'> & { copies: Record<string, StoredMessage> };
 }
 /** A thumb as the bubble showed it: bytes, not a Blob (older Safari could not keep Blobs in IndexedDB). */
 export interface StoredThumb {

@@ -214,6 +214,18 @@ describe('snapshots', () => {
     db.close();
   });
 
+  it('a snapshot keeps pins and their copies, without who changed them last', async () => {
+    const db = await openAccountDb('A');
+    const old = msg(2, { text: 'ข้อความเก่า' });
+    const pins = { version: 9, items: [{ messageId: old.id, seq: 2, by: 'u2', at: 5 }], copies: { [old.id]: { ...old, status: 'sent' as const } } };
+    await saveRoomSnapshot(db, 'r1', { ...roomWith([msg(300)], 300), pins: { ...pins, change: { cursor: 9, actor: 'u2', kind: 'pin' } } });
+    expect((await loadRoomSnapshots(db)).r1!.pins).toEqual(pins);
+    // A room saved before pins existed, or whose pins are not known: they are asked for.
+    await saveRoomSnapshot(db, 'r1', roomWith([msg(300)], 300));
+    expect((await loadRoomSnapshots(db)).r1!.pins).toBeUndefined();
+    db.close();
+  });
+
   it('saves a changed loaded room 500 ms after its last change, at once when the page hides, and never a room that is not loaded', async () => {
     const db = await openAccountDb('A');
     const states: Record<string, RoomState> = { r1: roomWith([msg(1)], 1), r2: roomWith([msg(1, { roomId: 'r2' })], 1) };

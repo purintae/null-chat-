@@ -2,7 +2,7 @@ import { QUICK_REACTIONS } from '../lib/reactions';
 import type { LocalMessage } from '../store';
 import { canReact, useReactions } from './reactions/ReactionContext';
 import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
-import { Forward, Copy, Pencil, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
+import { Forward, Copy, Pencil, Pin, PinOff, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
@@ -32,6 +32,9 @@ interface Props {
   onReply(): void;
   onForward?(): void;
   onCopy(): void;
+  /** Pins it for both people, or takes the pin away (`pinned`); absent where neither may be done. */
+  onPin?(): void;
+  pinned?: boolean;
   onEdit(): void;
   onUnsend(): void;
   /** Asked to close (Escape, a press outside, a choice). */
@@ -41,8 +44,8 @@ interface Props {
 }
 
 /**
- * A message's menu (spec 4.4 A, 7.2, D8): ตอบกลับ / คัดลอก / แก้ไข / a hairline / ยกเลิกส่ง in
- * `danger`. It opens against the bubble, below it, and flips above it when there is no room below;
+ * A message's menu (spec 4.4 A, 7.2, D8): ตอบกลับ / ส่งต่อ / คัดลอก / ปักหมุด / แก้ไข / a hairline /
+ * ยกเลิกส่ง in `danger`. It opens against the bubble, below it, and flips above it when there is no room below;
  * it lives in the top layer, so neither the list's scroll box nor the floating bars can cut it.
  *
  * Its glass: GlassDropdownMenu, GlassMenu and the GlassPopup building blocks all grow their surface
@@ -151,6 +154,7 @@ export function MessageMenu(p: Props) {
           {p.canReply && <Item label="ตอบกลับ" icon={Reply} onSelect={choose(p.onReply, true)} />}
           {p.onForward && <Item label="ส่งต่อ" icon={Forward} onSelect={choose(p.onForward)} />}
           {p.canCopy && <Item label="คัดลอก" icon={Copy} onSelect={choose(p.onCopy)} />}
+          {p.onPin && <Item label={p.pinned ? 'เอาหมุดออก' : 'ปักหมุด'} icon={p.pinned ? PinOff : Pin} onSelect={choose(p.onPin)} />}
           {p.canEdit && <Item label="แก้ไข" icon={Pencil} onSelect={choose(p.onEdit, true)} />}
           {p.canUnsend && (
             <>

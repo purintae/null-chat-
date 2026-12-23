@@ -339,6 +339,29 @@ describe('message pushes', () => {
     expect(sent).toHaveLength(0);
   });
 
+  it('pinning and unpinning a message pushes nothing; the next message still does', async () => {
+    const alice = await signup('Alice');
+    const bob = await signup('Bob');
+    const roomId = await befriend(alice, bob);
+    await subscribe(bob.cookie, await newSub());
+    const sent = await capture(bob);
+    const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+    const say = async (text: string) => {
+      const id = crypto.randomUUID();
+      await room.send(alice.user.id, { id, text });
+      return id;
+    };
+    const id = await say('one');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect((await send('PUT', `/api/rooms/${roomId}/pins/${id}`, {}, alice.cookie)).status).toBe(200);
+    expect((await send('DELETE', `/api/rooms/${roomId}/pins/${id}`, undefined, alice.cookie)).status).toBe(200);
+    // Deliveries to the hub are in order: once this message has pushed, the pins before it would have too.
+    await say('two');
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(2);
+  });
+
   it('the event still reaches the sockets, and room_badge is kept, with no subscriptions at all', async () => {
     const alice = await signup('Alice');
     const bob = await signup('Bob');

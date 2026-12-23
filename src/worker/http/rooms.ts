@@ -1,7 +1,8 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { RECOVERY_BATCH } from '../../shared/limits';
 import type { RoomSummary } from '../../shared/protocol';
 import { requireSession } from '../auth/session';
+import type { PinResult } from '../do/pins';
 import type { AppEnv, Env } from '../env';
 import { healRoom, notify } from '../friends/service';
 import { peersById } from '../presence';
@@ -189,4 +190,38 @@ roomRoutes.on(['GET', 'POST'], '/rooms/:id/messages/:messageId/reactions', async
   if (!result.ok) return c.json({ error: result.reason }, result.reason === 'invalid' ? 400 : result.reason === 'not_allowed' ? 403 : 404);
   c.header('Cache-Control', 'no-store');
   return c.json(result.state);
+});
+
+// A room's pins, shared by its members. The room object decides who may change them; a closed room can be read.
+const memberOf = (env: Env, roomId: string, userId: string) =>
+  env.DB.prepare('SELECT 1 FROM room_members WHERE room_id = ? AND user_id = ?').bind(roomId, userId).first();
+
+const pinAnswer = (c: Context<AppEnv>, r: PinResult) => {
+  c.header('Cache-Control', 'no-store');
+  if (r.ok) return c.json(r.state);
+  if (r.reason === 'full') return c.json({ error: 'full', pins: r.state }, 409);
+  return c.json({ error: r.reason }, r.reason === 'not_allowed' ? 403 : 404);
+};
+
+roomRoutes.get('/rooms/:id/pins', async (c) => {
+  const me = c.get('user').id;
+  const roomId = c.req.param('id');
+  if (!(await memberOf(c.env, roomId, me))) return c.json({ error: 'not_found' }, 404);
+  return pinAnswer(c, await roomStub(c.env, roomId).pins(me));
+});
+
+roomRoutes.on(['PUT', 'DELETE'], '/rooms/:id/pins/:messageId', async (c) => {
+  const me = c.get('user').id;
+  const { id: roomId, messageId } = c.req.param();
+  if (!roomId || !messageId || roomId.length > 64 || messageId.length > 64) return c.json({ error: 'invalid' }, 400);
+  let replace: string | undefined;
+  if (c.req.method === 'PUT') {
+    const body = await c.req.json<{ replace?: unknown } | null>().catch(() => null);
+    if (body === null || typeof body !== 'object') return c.json({ error: 'invalid' }, 400);
+    if (body.replace !== undefined && (typeof body.replace !== 'string' || body.replace.length > 64)) return c.json({ error: 'invalid' }, 400);
+    replace = body.replace;
+  }
+  if (!(await memberOf(c.env, roomId, me))) return c.json({ error: 'not_found' }, 404);
+  const room = roomStub(c.env, roomId);
+  return pinAnswer(c, c.req.method === 'PUT' ? await room.pin(me, messageId, replace) : await room.unpin(me, messageId));
 });

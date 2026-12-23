@@ -6,6 +6,13 @@ export const ORIGIN = 'https://chat.test';
 
 export type { Me };
 
+export const put = (path: string, body: unknown, cookie?: string): Promise<Response> =>
+  SELF.fetch(`${ORIGIN}${path}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN, ...(cookie ? { Cookie: cookie } : {}) },
+    body: JSON.stringify(body),
+  });
+
 export function post(
   path: string,
   body: unknown,

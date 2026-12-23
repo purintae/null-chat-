@@ -1,10 +1,11 @@
 import { FORWARDED, FORWARD_NOTE, WITH_NOTE, type Snapshot } from '../../shared/forward';
 import { applyReaction, singleReactions, type ReactionState } from '../../shared/reactions';
+import { PinStore, type PinResult } from './pins';
 import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
-import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, SYNC_GAP_MAX } from '../../shared/limits';
-import type { Message, RoomEvent } from '../../shared/protocol';
+import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SYNC_GAP_MAX } from '../../shared/limits';
+import type { Message, RoomEvent, RoomPins } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments, deletePreviewImages, storageLimits, storePreviewImage, storageUsed } from '../files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
@@ -114,6 +115,7 @@ export class ChatRoom extends DurableObject<Env> {
   }
 
   private readonly reactionOutbox: ReactionOutbox;
+  private readonly pinned: PinStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -148,6 +150,7 @@ export class ChatRoom extends DurableObject<Env> {
        )`,
     );
     this.reactionOutbox = new ReactionOutbox(ctx, env);
+    this.pinned = new PinStore(sql);
     // The files of a message, as JSON (added later: only when the column is missing).
     const columns = sql.exec('PRAGMA table_info(messages)').toArray();
     if (!columns.some(c => c.name === 'reactions')) sql.exec('ALTER TABLE messages ADD COLUMN reactions TEXT');
@@ -416,6 +419,8 @@ export class ChatRoom extends DurableObject<Env> {
       this.scrubEvents(id, deletedAt);
       const event: RoomEvent = { cursor: this.nextCursor(), kind: 'message.deleted', id, deletedAt };
       this.appendEvent(event);
+      // No event of its own: a device drops the pin of a message it is told was unsent.
+      this.pinned.remove(id, event.cursor);
       if (original?.reactions) {
         this.reactionOutbox.queue(userId, { roomId: own.roomId, messageId: id, cursor: event.cursor, change: null });
       }
@@ -464,6 +469,65 @@ export class ChatRoom extends DurableObject<Env> {
     this.publish(roomId, event);
     if (userId !== row.sender_id) this.ctx.waitUntil(this.reactionOutbox.flush());
     return { ok: true, state: next };
+  }
+
+  /** The room's pins and their messages. A closed room can still be read. */
+  async pins(userId: string): Promise<PinResult> {
+    if (!this.isMember(userId)) return { ok: false, reason: 'not_allowed' };
+    return { ok: true, state: this.pinState() };
+  }
+
+  /**
+   * Pins a message for everyone in the room. With PINS_MAX pinned already it is refused (`full`, with the pins
+   * as they are) unless `replace` names one of them, which goes in the same step. `replace` is ignored when
+   * there is room, and pinning a message that is pinned changes nothing, so a retry is safe.
+   */
+  async pin(userId: string, id: string, replace?: string): Promise<PinResult> {
+    return this.changePins(userId, id, (cursor) => {
+      const now = this.pinned.refs();
+      if (now.some((p) => p.messageId === id)) return 'same';
+      if (now.length >= PINS_MAX) {
+        if (!now.some((p) => p.messageId === replace)) return 'full';
+        this.pinned.remove(replace!, cursor);
+      }
+      this.pinned.add(id, userId, Date.now(), cursor);
+      return 'changed';
+    });
+  }
+
+  /** Takes a pin away for everyone, whoever pinned it. */
+  async unpin(userId: string, id: string): Promise<PinResult> {
+    return this.changePins(userId, id, (cursor) => (this.pinned.remove(id, cursor) ? 'changed' : 'same'));
+  }
+
+  /** Who may, whether the message is there, then `change` and its event in one transaction. */
+  private changePins(userId: string, id: string, change: (cursor: number) => 'changed' | 'same' | 'full'): PinResult {
+    const sql = this.ctx.storage.sql;
+    const member = sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
+    if (this.frozen || this.roomId() === '' || member?.can_send !== 1) return { ok: false, reason: 'not_allowed' };
+    const found = sql.exec("SELECT 1 FROM messages WHERE id = ? AND deleted_at IS NULL AND type != 'system'", id).toArray();
+    if (found.length === 0) return { ok: false, reason: 'not_found' };
+    const { outcome, event } = this.ctx.storage.transactionSync(() => {
+      const cursor = this.nextCursor();
+      const outcome = change(cursor);
+      if (outcome !== 'changed') return { outcome };
+      const event: RoomEvent = { cursor, kind: 'room.pins', pins: this.pinned.refs(), actor: userId };
+      this.appendEvent(event);
+      return { outcome, event };
+    });
+    // Not one of the unread-counting kinds: each member gets a plain delivery, never a push.
+    if (event) this.publish(this.roomId(), event);
+    const state = this.pinState();
+    return outcome === 'full' ? { ok: false, reason: 'full', state } : { ok: true, state };
+  }
+
+  private pinState(): RoomPins {
+    const pins = this.pinned.refs();
+    const roomId = this.roomId();
+    const messages = pins.map((p) =>
+      this.toMessage(roomId, this.ctx.storage.sql.exec<FullMessageRow>('SELECT * FROM messages WHERE id = ?', p.messageId).one()),
+    );
+    return { version: this.pinned.version(), pins, messages };
   }
 
   /** Resolves once no link preview is being built (tests wait on it). */
@@ -777,6 +841,10 @@ export class ChatRoom extends DurableObject<Env> {
   private roomId(): string {
     const v = this.ctx.storage.sql.exec("SELECT value FROM meta WHERE key = 'room_id'").toArray()[0]?.value;
     return typeof v === 'string' ? v : '';
+  }
+
+  private isMember(userId: string): boolean {
+    return this.roomId() !== '' && this.ctx.storage.sql.exec('SELECT 1 FROM members WHERE user_id = ?', userId).toArray().length > 0;
   }
 
   /** Throws unless `userId` is a member of this (initialised) room. */
