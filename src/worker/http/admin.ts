@@ -130,11 +130,12 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
     ...members.results.map((m) =>
       c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(m.room_id)).setCanSend(m.user_id, false),
     ),
-    notify(c.env, peers.results.map((p) => p.peer_id), { t: 'friends.changed' }),
     deleteUserFiles(c.env, id).catch((err) => {
       console.error(JSON.stringify({ event: 'delete-user-files-failed', error: String(err) }));
     }),
   ]);
+  // Last: friends drop their copies of the files on this news, and must not fetch one that is still there.
+  await notify(c.env, peers.results.map((p) => p.peer_id), { t: 'friends.changed' });
   return c.body(null, 204);
 });
 

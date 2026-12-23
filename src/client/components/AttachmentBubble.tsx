@@ -66,7 +66,7 @@ function MediaTile({ a, roomId, tabStop, openable, onOpen, more }: { a: ViewAtta
   const thumb = useThumbSrc(a.id, roomId, a.thumbUrl);
   const load = useLoad(thumb.src);
   const video = a.kind === 'video';
-  const gone = load.state === 'gone';
+  const gone = a.gone === true || load.state === 'gone';
   const failed = load.state === 'error';
   const label = more ? `ดูอีก ${more} รายการ` : video ? 'เปิดวิดีโอ' : 'เปิดรูป';
   return (
@@ -304,7 +304,8 @@ function useGone(url: string | null): boolean {
 }
 
 function FileRow({ a, mine, tabStop, upload, onCancel, onOpen }: { a: ViewAttachment; mine: boolean; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void; onOpen(): void }) {
-  const gone = useGone(a.fullUrl);
+  const asked = useGone(a.fullUrl);
+  const gone = a.gone === true || asked;
   const [busy, setBusy] = useState(false);
   // The fetched file, kept while the room is open when iOS refused the share (the tap had lapsed): the next tap shares it at once.
   const kept = useRef<File | null>(null);

@@ -82,6 +82,8 @@ export interface ViewAttachment {
   fullUrl: string | null;
   /** The server's id; null while it is only local. */
   id: string | null;
+  /** Known to be deleted from the server: nothing to load or open. */
+  gone?: true;
 }
 
 export const fileUrl = (id: string): string => `/api/files/${encodeURIComponent(id)}`;
@@ -117,7 +119,8 @@ const fromLocal = (a: LocalAttachment): ViewAttachment => ({
 });
 
 /** The files of a message: the server's copy once it has one, else the sender's local ones. */
-export function viewAttachments(m: Pick<LocalMessage, 'attachments'> & { localAttachments?: LocalAttachment[] }): ViewAttachment[] {
+export function viewAttachments(m: Pick<LocalMessage, 'attachments' | 'filesGone'> & { localAttachments?: LocalAttachment[] }): ViewAttachment[] {
+  if (m.filesGone) return m.attachments.map((a) => ({ ...fromServer(a), thumbUrl: null, fullUrl: null, gone: true as const }));
   if (m.attachments.length > 0) return m.attachments.map(fromServer);
   return (m.localAttachments ?? []).map(fromLocal);
 }

@@ -10,7 +10,7 @@ export const PRESS_SLOP_PX = 8;
 export const SWIPE_MAX_PX = 72;
 
 export function canForward(m: LocalMessage) {
-  return m.status === 'sent' && !m.localAttachments?.length && m.deletedAt === null && m.type !== 'system';
+  return m.status === 'sent' && !m.localAttachments?.length && m.deletedAt === null && !m.filesGone && m.type !== 'system';
 }
 
 export interface MessageActions {

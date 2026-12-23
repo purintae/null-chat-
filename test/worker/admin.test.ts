@@ -1,7 +1,9 @@
 import { env, SELF } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { RoomSummary } from '../../src/shared/protocol';
-import { befriend } from './files-helpers';
+import { blobKey } from '../../src/worker/files/service';
+import { UserHub } from '../../src/worker/do/userhub';
+import { befriend, PNG, sendMsg, upload } from './files-helpers';
 import { ORIGIN, del, get, openSocket, post, signup, type Me } from './helpers';
 
 async function makeAdmin(userId: string): Promise<void> {
@@ -148,6 +150,23 @@ describe('admin delete', () => {
     expect(await room(t.dead).send(t.alice.user.id, { id: crypto.randomUUID(), text: 'anyone?' })).toEqual({ ok: false, reason: 'not_allowed' });
     expect(await t.summary(t.dead)).toMatchObject({ canSend: false, peer: { username: '' }, lastMessage: { text: 'from bob' } });
     expect(await t.summary(t.live)).toMatchObject({ canSend: true });
+  });
+
+  it('tells the friend only once the files are gone, so their device can not fetch them again', async () => {
+    const t = await setup();
+    const file = await upload(t.bob, t.dead, PNG());
+    const bob = await openSocket(t.bob.cookie);
+    await sendMsg(bob, t.dead, { text: 'photo', attachmentIds: [file] });
+    // Whether the file is still stored at the moment the news arrives.
+    let stored: boolean | undefined;
+    const deliver = UserHub.prototype.deliver;
+    const spy = vi.spyOn(UserHub.prototype, 'deliver').mockImplementation(async function (this: UserHub, m) {
+      if (m.t === 'friends.changed') stored = (await env.FILES.head(blobKey(t.dead, file))) !== null;
+      return deliver.call(this, m);
+    });
+    await t.remove();
+    spy.mockRestore();
+    expect(stored).toBe(false);
   });
 
   it('refuses a forward into the room of a deleted account', async () => {

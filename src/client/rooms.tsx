@@ -9,6 +9,7 @@ import { toLocalAttachments } from './files/local';
 import { Outbox, type OutboxStatus, type Refusal } from './files/outbox';
 import type { PreparedFile } from './files/resize';
 import { uploadOne } from './files/upload';
+import { deletedPeer, forgetCopies, withoutFilesOf } from './lib/deletedFiles';
 import { presenceByUser, sameEntries } from './lib/friends';
 import { notifySettle, notifySettled, notifyShown, notifyStart, notifyToastAfter, type NotifyTrack } from './lib/notifyTrack';
 import { createMaxBatcher, createThrottle, resendFrames } from './lib/rate';
@@ -256,7 +257,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   const update = useCallback((roomId: string, fn: (s: RoomState) => RoomState): RoomState => {
     const cur = statesRef.current[roomId] ?? emptyRoom();
-    const next = fn(cur);
+    // Every message passes here on its way to the screen and the cache: a deleted account's files stop here.
+    const { state: next, urls } = withoutFilesOf(fn(cur), deletedPeer(roomsRef.current?.find((r) => r.id === roomId)));
+    forgetCopies(urls);
     // Preview URLs of my own pending files go when the server's copy replaces them, or they are cancelled.
     for (const url of releasedPreviewUrls(cur, next)) URL.revokeObjectURL(url);
     if (next !== cur || !statesRef.current[roomId]) {
@@ -324,6 +327,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           setRooms(roomsRef.current);
           setRoomsError(false);
           setOnline({});
+          for (const r of list) if (deletedPeer(r) !== null && statesRef.current[r.id]) update(r.id, (s) => s);
           // Kept for an offline start; the rooms that left the list take their cache with them.
           const cache = localRef.current;
           if (cache?.db) void saveRoomList(cache.db, list, members);
@@ -340,7 +344,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     });
     refreshing.current = run;
     return run;
-  }, [catchingUp, setMeta]);
+  }, [catchingUp, setMeta, update]);
 
   // One silent retry per interruption. A changed membership list starts a new retry window.
   const staleList = roomsError && rooms !== null;

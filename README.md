@@ -182,6 +182,8 @@ show as initials, and unsending no longer removes link-preview cards or their pi
 - **Offline data:** it lives in IndexedDB, one database per account (`nullchat:<userId>`).
   - **Contents:** me, the rooms list, each room's last 200 messages, drafts, thumbs and pending text
     messages (IndexedDB v2 upgrades existing accounts in place).
+  - **A deleted account's files** leave the device when the rooms list next loads: the thumbs, and the browser's
+    cached copies as far as possible (`src/client/lib/deletedFiles.ts`). The text of the messages stays.
   - **Text and replies:** a send moves the draft into the account's outbox in one transaction. The
     current session retries with the same ID. After a reload, `POST /api/rooms/:id/sent-texts`
     checks those IDs first. Only confirmed misses offer manual retry. A failed check waits for

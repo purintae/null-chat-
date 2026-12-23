@@ -25,6 +25,8 @@ export type LocalMessage = Message & {
   status: 'sending' | 'sent' | 'failed' | 'checking';
   /** Only on my own pending message with files; gone once the server's copy replaces it. */
   localAttachments?: LocalAttachment[];
+  /** Its sender's account was deleted, and its files with it (lib/deletedFiles). */
+  filesGone?: true;
 };
 
 export interface PendingOp {

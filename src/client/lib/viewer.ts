@@ -14,12 +14,12 @@ export interface ViewerItem extends Attachment {
 /**
  * What the viewer pages through (R48, R61): the pictures and videos of the loaded room, in seq order and
  * then the order they were sent in a message. A message the server has not stored (no seq), one that
- * was unsent, and every other file (a PDF, HEIC served as octet-stream) are left out. `index` is where `startId` (an attachment id)
+ * was unsent, files of a deleted account, and every other file (a PDF, HEIC served as octet-stream) are left out. `index` is where `startId` (an attachment id)
  * sits, -1 when it is not there.
  */
 export function viewerItems(messages: readonly LocalMessage[], startId: string): { items: ViewerItem[]; index: number } {
   const items = messages
-    .filter((m) => m.status === 'sent' && m.seq > 0 && m.deletedAt === null)
+    .filter((m) => m.status === 'sent' && m.seq > 0 && m.deletedAt === null && !m.filesGone)
     .sort((a, b) => a.seq - b.seq)
     .flatMap((m) =>
       m.attachments
