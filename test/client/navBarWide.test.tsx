@@ -223,3 +223,33 @@ it('without onTitleTap there is no block, on either width (F15)', async () => {
   await mount(1024, bar);
   expect(host.querySelector('[data-title-block]')).toBeNull();
 });
+
+it('an action is for the phone only: the column on the right, the title still in the middle', async () => {
+  const { NavBar } = await import('@/client/ui/TopBar');
+  const bar = <NavBar onBack={() => {}} title="Mint" action={<button type="button">ค้น</button>} />;
+  await mount(393, bar);
+  const row = back()!.parentElement!;
+  expect([...row.children].map((el) => el.textContent)).toEqual(['', 'Mint', 'ค้น']);
+  await act(async () => root.unmount());
+  host.remove();
+  await mount(1024, bar);
+  expect(header()!.textContent).toBe('Mint');
+});
+
+it('replace takes the whole row on either width and leaves what is below it', async () => {
+  const { NavBar } = await import('@/client/ui/TopBar');
+  const bar = <NavBar onBack={() => {}} title="Mint" trailing={<b>แผง</b>} action={<b>ค้น</b>} replace={<i>แถบค้นหา</i>} below={<p>ออฟไลน์</p>} />;
+  for (const width of [393, 1024]) {
+    await mount(width, bar);
+    expect(back()).toBeNull();
+    expect(host.querySelector('h1')).toBeNull();
+    expect(host.textContent).toBe('แถบค้นหาออฟไลน์');
+    // The phone keeps its scroll edge, the desktop its solid bar, which may grow by a row.
+    expect(host.querySelector('[data-scroll-edge]') !== null).toBe(width === 393);
+    if (width === 1024) expect(header()!.className).toContain('min-h-[64px]');
+    if (width === 393) {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  }
+});

@@ -1,7 +1,8 @@
 import { useForward } from '../components/useForward';
 import { ReactionProvider } from '../components/reactions/ReactionContext';
-import { PanelRight } from 'lucide-react';
+import { PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
 import { BeforeChange } from '../components/room/BeforeChange';
@@ -12,6 +13,8 @@ import { focusAfterPasswordSet, usePasswordNudge } from '../components/room/Pass
 import { useComposerTarget } from '../components/room/useComposerTarget';
 import { PANEL_BUTTON, PANEL_HEADING, RoomPanel } from '../components/room/RoomPanel';
 import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
+import { SearchBar } from '../components/room/SearchBar';
+import { SearchResults } from '../components/room/SearchResults';
 import { Timeline } from '../components/room/Timeline';
 import { tripText, useJump, type Trip } from '../components/room/useJump';
 import { useMarkSeen } from '../components/room/useMarkSeen';
@@ -21,7 +24,9 @@ import { usePinActions } from '../components/room/usePinActions';
 import { usePinnedBar } from '../components/room/usePinnedBar';
 import { usePanel } from '../components/room/usePanel';
 import { useQuotes } from '../components/room/useQuotes';
+import { resultPlace, useRoomSearch } from '../components/room/useRoomSearch';
 import { peerDisplayName } from '../copy';
+import { deletedPeer } from '../lib/deletedFiles';
 import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
@@ -37,11 +42,12 @@ import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
 import { Avatar } from '../ui/Avatar';
 import { useLayout } from '../ui/layout';
-import { FADE, NavBar, useBarChrome } from '../ui/TopBar';
+import { BarButton, FADE, NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
+const SEARCH_LABEL = 'ค้นหาในแชท';
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 /**
  * Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its
@@ -194,7 +200,12 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     visit,
     focusTitle,
   });
-  const covered = nav.route.name === 'viewer' || forward.active || pinned.covering;
+  const search = useRoomSearch({ roomId, state: ready ? state : undefined, online, gonePeer: deletedPeer(summary) });
+  const searchField = useRef<HTMLInputElement>(null);
+  const searching = search.mode !== 'off';
+  /** The results are over the messages and the composer, which stay as they are under them. */
+  const listOpen = search.mode === 'list';
+  const covered = nav.route.name === 'viewer' || forward.active || pinned.covering || listOpen;
 
   /** After any scroll or size change: pinned or not, the top edge, the jump button and its mark. */
   const syncScroll = useCallback(
@@ -216,25 +227,26 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     if (!covered && !old && el) el.scrollTop = el.scrollHeight;
   }, [covered, old]);
 
-  const paused = useRef<{ top: number; seq: number; lastId: string | null } | null>(null);
+  const paused = useRef<{ top: number; atEnd: boolean; seq: number; lastId: string | null } | null>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
     if (covered) {
       // Snapshot once. The divider must be in the layout before measuring on return.
-      paused.current ??= { top: el.scrollTop, seq: sent.at(-1)?.seq ?? 0, lastId: last?.id ?? null };
+      paused.current ??= { top: el.scrollTop, atEnd: !old && distanceFromBottom(el) <= 1, seq: sent.at(-1)?.seq ?? 0, lastId: last?.id ?? null };
       const read = state?.members[me.id]?.lastReadSeq ?? 0;
       const first = firstUnreadSeq(sent, me.id, Math.max(paused.current.seq, read));
       if (first !== null) setAnchor(first);
     } else if (paused.current) {
-      const { top, lastId } = paused.current;
+      const { top, atEnd, lastId } = paused.current;
       paused.current = null;
-      el.scrollTop = top;
+      // Who was at the end is at the end again, wherever it is by now: the search's keyboard may still be up.
+      el.scrollTop = atEnd && !old && lastId === (last?.id ?? null) ? el.scrollHeight : top;
       syncScroll(lastId);
       // Do not snap back to the bottom on a resize if even one row is below the fold.
       if (el.scrollHeight > el.scrollTop + el.clientHeight + 1) nearBottom.current = false;
     }
-  }, [covered, sent, last, state, me.id, syncScroll]);
+  }, [covered, old, sent, last, state, me.id, syncScroll]);
 
   // Read is what has scrolled into view above the composer (spec 7.2), from the first scroll on: a
   // reader scrolled up to older messages leaves the new ones unread. A scroll asks again, and so does
@@ -442,7 +454,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   /** A message to go to from the activity list, or from a quote tapped while the room was still catching up. */
   const [asked, setAsked] = useState<string | null>(null);
   useEffect(() => {
-    if (messageId) setAsked(messageId);
+    if (!messageId) return;
+    search.close();
+    setAsked(messageId);
   }, [messageId]);
   useEffect(() => {
     if (!placed || asked === null) return;
@@ -458,6 +472,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     }
     const why = tripText(await visit(id));
     if (why !== null) toast(why);
+  }
+
+  function openSearch() {
+    forgetTrips();
+    // The field is there and has the focus before the tap is over: iOS brings the keyboard up for no other focus.
+    flushSync(search.open);
+    searchField.current?.focus({ preventScroll: true });
   }
 
   /** Scrolls to a message on the list and rings it for a moment; resolves once it is on screen. */
@@ -497,8 +518,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // Not while the room is loaded again: that drops the answers on their way, and what is missing is asked for after it.
   useQuotes({ roomId, state, shown: shown ?? null, replyId, online: connected && ready, holdPlace });
   // Files dropped on the room join the composer's tray (desktop spec 7.4), when the attach menu would work:
-  // the composer is there, its summary is known (`waiting`) and no message is being edited.
-  const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null, (files) => addFiles.current?.(files));
+  // the composer is there and in view, its summary is known (`waiting`) and no message is being edited.
+  const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null && !listOpen, (files) => addFiles.current?.(files));
   const openForward = (id: string) => {
     const message = shownMessages.get(id);
     if (message) forward.open(message);
@@ -585,14 +606,19 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     focusAfterPasswordSet(false, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current })?.focus({ preventScroll: true });
   }
 
+  // While the room is searched only the connection notice stays under the bar.
+  const pinnedBar = !searching && pinned.bar;
+  const hint = !searching && nudge;
   const below =
-    notice || nudge || pinned.bar ? (
+    notice || hint || pinnedBar ? (
       <div className="flex flex-col gap-[8px]">
         {notice}
-        {nudge}
-        {pinned.bar}
+        {hint}
+        {pinnedBar}
       </div>
     ) : null;
+  // Not before the room stands still, nor while there is nothing in it.
+  const canSearch = settled && live.length > 0;
 
   let body: ReactNode;
   if (loadFailed) {
@@ -609,7 +635,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
             <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={pages.older} />
           </div>
         )}
-        <BeforeChange shows={shows} run={holdPlace}>
+        <BeforeChange shows={shows} run={holdPlace} hidden={listOpen}>
           <Timeline
             items={timeline}
             messages={shownMessages}
@@ -650,7 +676,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     >
       {pinned.news}
 
-      <div ref={topBar} className="absolute inset-x-0 z-10" style={{ top: 'var(--vv-top, 0px)' }}>
+      <div ref={topBar} className={`absolute inset-x-0 ${listOpen ? 'z-20' : 'z-10'}`} style={{ top: 'var(--vv-top, 0px)' }}>
         <NavBar
           onBack={nav.back}
           title={summary ? (peer ? peerName : 'แชท') : undefined}
@@ -668,16 +694,30 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
           }
           trailing={
             desktop && (
-              <button
-                ref={panelButton}
-                type="button"
-                aria-label={PANEL_HEADING}
-                aria-pressed={panelOpen}
-                onClick={togglePanel}
-                className={`${PANEL_BUTTON}${panelOpen ? ' bg-chip' : ''}`}
-              >
-                <PanelRight aria-hidden className="size-[20px]" />
-              </button>
+              <>
+                {canSearch && (
+                  <button type="button" aria-label={SEARCH_LABEL} onClick={openSearch} className={PANEL_BUTTON}>
+                    <Search aria-hidden className="size-[20px]" />
+                  </button>
+                )}
+                <button
+                  ref={panelButton}
+                  type="button"
+                  aria-label={PANEL_HEADING}
+                  aria-pressed={panelOpen}
+                  onClick={togglePanel}
+                  className={`${PANEL_BUTTON}${panelOpen ? ' bg-chip' : ''}`}
+                >
+                  <PanelRight aria-hidden className="size-[20px]" />
+                </button>
+              </>
+            )
+          }
+          action={canSearch && <BarButton icon={Search} label={SEARCH_LABEL} onClick={openSearch} />}
+          replace={
+            searching && (
+              // Task 9 goes to the results: until then nothing here, nor a row below, takes the room to one.
+              <SearchBar search={search} field={searchField} count={resultPlace(search)} onOlder={() => {}} onNewer={() => {}} canOlder={false} canNewer={false} busy={false} />
             )
           }
           onTitleTap={
@@ -700,6 +740,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
         role="region"
         aria-label="ข้อความ"
         aria-busy={!ready && !loadFailed}
+        inert={listOpen}
         tabIndex={-1}
         data-chat-scroller
         style={LIST_SPACE}
@@ -711,6 +752,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
       <div
         ref={bottomBar}
+        inert={listOpen}
         style={{ bottom: 'var(--kb, 0px)' }}
         className={`absolute inset-x-0 z-10 px-[16px] pt-[8px] pb-[max(8px,calc(var(--safe-b,env(safe-area-inset-bottom))_+_4px))] ${bottomChrome.className}`}
       >
@@ -775,8 +817,10 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
         2. the bars (top chrome, composer), with their scroll edges;
         3. floating controls such as the scroll-down button, which come after the bars so no edge blurs them;
         4. the message menu overlay.
+        The search's results lie over 1 to 3; only the header comes over them then.
       */}
-      {(old || showDown) && (
+      {listOpen && <SearchResults search={search} meId={me.id} peerName={peerName} going={null} onGo={() => {}} onTop={setAtTop} />}
+      {(old || showDown) && !listOpen && (
         <div className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
           <ScrollDownButton count={unseen} old={old} onClick={scrollToEnd} />
         </div>

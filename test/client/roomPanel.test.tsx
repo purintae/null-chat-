@@ -570,3 +570,17 @@ it('docked at 1440 px, then the window shrinks to 1024 px: the now floating pane
   expect(panel()).toBeNull();
   expect(document.activeElement).toBe(panelButton());
 });
+
+it('1024 px: ค้นหาในแชท is before the panel\'s button and looks like it; the search takes the bar and leaves the chats list', async () => {
+  fake.messages = [msg('r1', 5, 'u2')];
+  await openRoom(1024);
+  await vi.waitFor(() => expect(host.querySelector('header [aria-label="ค้นหาในแชท"]')).not.toBeNull());
+  const button = host.querySelector<HTMLButtonElement>('header [aria-label="ค้นหาในแชท"]')!;
+  expect(button.nextElementSibling).toBe(panelButton());
+  expect(button.className).toBe(panelButton()!.className);
+  await click(button);
+  expect(titleButton()).toBeNull();
+  expect(panelButton()).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector('[role="search"] input'));
+  expect(listRow('Mint')).toBeDefined();
+});

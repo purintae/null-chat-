@@ -2,6 +2,7 @@ import { ArrowUp, Check } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { PreparedFile } from '../files/resize';
+import { finePointer } from '../lib/keyboard';
 import { dropEmptyItem, listBreak, type ListBreak } from '../lib/listLines';
 import { refusalToasts, type Refused } from '../lib/media';
 import { canSubmit, composerMaxLines, counterVisible, enterSends, fitTextarea } from '../lib/room';
@@ -36,11 +37,6 @@ interface Props {
 
 /** A touch that moves farther than this (px) between down and up is a drag, not a tap. */
 const TAP_SLOP = 10;
-
-/** Enter sends only where there is a mouse or trackpad (spec 7.2); asked at each key, as a laptop can gain a touch screen. */
-function finePointer(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
-}
 
 /** Puts `text` over `[start, end)` as if it were typed, so the browser's undo still works; by hand where it has no such command. */
 function typeOver(el: HTMLTextAreaElement, text: string, start: number, end: number): void {
