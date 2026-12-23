@@ -36,26 +36,22 @@ function isLeftover(item: Item | null, before: string): boolean {
   return prev !== null && !prev.empty && (prev.mark === '-') === (item.mark === '-');
 }
 
-/** Puts `insert` in place of `[start, end)`; the caret goes after it. */
-export interface ListBreak {
-  start: number;
-  end: number;
-  insert: string;
-}
-
 /**
- * What a new line typed over `[start, end)` does in a list: the next item, or the end of the list on an
- * empty one. Null when it is a plain new line.
+ * What a new line does in a list. `next` is what the item after it starts with; it goes over the `skip`
+ * spaces that followed the caret. `clear` is the range of an empty item that goes, instead of a new line.
  */
+export type ListBreak = { next: string; skip: number } | { clear: [start: number, end: number] };
+
+/** For a new line typed over `[start, end)`; null when it is a plain one. */
 export function listBreak(text: string, start: number, end: number): ListBreak | null {
   const lineStart = text.slice(0, start).lastIndexOf('\n') + 1;
   const item = itemOf(text.slice(lineStart, start));
   if (!item) return null;
-  const rest = /^[ \t]*/.exec(text.slice(end))![0].length;
-  if (!item.empty) return { start, end: end + rest, insert: `\n${item.indent}${nextMark(item.mark)}${item.gap}` };
-  const after = text[end + rest];
+  const skip = /^[ \t]*/.exec(text.slice(end))![0].length;
+  if (!item.empty) return { next: `${item.indent}${nextMark(item.mark)}${item.gap}`, skip };
+  const after = text[end + skip];
   if ((after !== undefined && after !== '\n') || lineStart === 0 || !isLeftover(item, text.slice(0, lineStart - 1))) return null;
-  return { start: lineStart, end: end + rest, insert: '' };
+  return { clear: [lineStart, end + skip] };
 }
 
 /** The text without an empty item at its end; everything else as typed. */

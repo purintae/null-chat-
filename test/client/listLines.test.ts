@@ -6,8 +6,10 @@ function enter(field: string): string | null {
   const start = field.search(/[|[]/);
   const text = field.replace(/[|[\]]/g, '');
   const end = field.includes('[') ? field.indexOf(']') - 1 : start;
-  const edit = listBreak(text, start, end);
-  return edit && `${text.slice(0, edit.start)}${edit.insert}|${text.slice(edit.end)}`;
+  const list = listBreak(text, start, end);
+  if (!list) return null;
+  if ('clear' in list) return `${text.slice(0, list.clear[0])}|${text.slice(list.clear[1])}`;
+  return `${text.slice(0, start)}\n${list.next}|${text.slice(end + list.skip)}`;
 }
 
 describe('a new line in a list', () => {

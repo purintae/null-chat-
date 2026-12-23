@@ -42,13 +42,15 @@ function finePointer(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
 }
 
-/** Makes the change as if it were typed, so the browser's undo still works; by hand where it has no such command. */
-function typeOver(el: HTMLTextAreaElement, { start, end, insert }: ListBreak): void {
+/** Puts `text` over `[start, end)` as if it were typed, so the browser's undo still works; by hand where it has no such command. */
+function typeOver(el: HTMLTextAreaElement, text: string, start: number, end: number): void {
   el.setSelectionRange(start, end);
-  if (insert === '' ? document.execCommand?.('delete') : document.execCommand?.('insertText', false, insert)) return;
-  el.setRangeText(insert, start, end, 'end');
+  if (text === '' ? document.execCommand?.('delete') : document.execCommand?.('insertText', false, text)) return;
+  el.setRangeText(text, start, end, 'end');
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+const isNewLine = (e: InputEvent) => !e.isComposing && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
 
 /**
  * The composer (spec 7.2, Figma 02): a plain textarea (the kit has none) on `field` with a
@@ -123,26 +125,31 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     };
   }, []);
 
-  // A new line in a list. The browser's own event: React's onBeforeInput is another one, without the input type.
+  // A new line in a list (native events: React's onBeforeInput is another one, without the input type). The
+  // browser makes the new line, then the mark goes in after it: a browser scrolls the field to a line it
+  // made, not to one a command inserted.
   useEffect(() => {
     const el = area.current;
     if (!el) return;
-    // Safari announces the line break that `typeOver` inserts like one that was typed; taken again, it never ends.
-    let typing = false;
+    let list: ListBreak | null = null;
     const onBeforeInput = (e: InputEvent) => {
-      if (typing || e.isComposing || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
-      const change = listBreak(el.value, el.selectionStart, el.selectionEnd);
-      if (!change) return;
+      list = isNewLine(e) ? listBreak(el.value, el.selectionStart, el.selectionEnd) : null;
+      if (!list || !('clear' in list)) return;
       e.preventDefault();
-      typing = true;
-      try {
-        typeOver(el, change);
-      } finally {
-        typing = false;
-      }
+      typeOver(el, '', ...list.clear);
+    };
+    const onInput = (e: Event) => {
+      const made = list;
+      list = null;
+      if (!made || 'clear' in made || !isNewLine(e as InputEvent)) return;
+      typeOver(el, made.next, el.selectionStart, el.selectionStart + made.skip);
     };
     el.addEventListener('beforeinput', onBeforeInput);
-    return () => el.removeEventListener('beforeinput', onBeforeInput);
+    el.addEventListener('input', onInput);
+    return () => {
+      el.removeEventListener('beforeinput', onBeforeInput);
+      el.removeEventListener('input', onInput);
+    };
   }, []);
 
   // Grow with the text, up to five lines (fewer when five would take over 30% of a short screen or

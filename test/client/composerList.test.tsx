@@ -57,34 +57,35 @@ beforeEach(() => {
   vi.spyOn(HTMLTextAreaElement.prototype, 'setRangeText').mockImplementation(setRangeText as HTMLTextAreaElement['setRangeText']);
 });
 
-const put = (el: HTMLTextAreaElement, text: string, start: number, end: number) => {
+const inputEvent = (name: string, inputType: string, isComposing = false) => {
+  const e = new Event(name, { bubbles: true, cancelable: name === 'beforeinput' });
+  Object.defineProperties(e, { inputType: { value: inputType }, isComposing: { value: isComposing } });
+  return e;
+};
+const put = (el: HTMLTextAreaElement, text: string, start: number, end: number, inputType = 'insertText', isComposing = false) => {
   el.setRangeText(text, start, end, 'end');
-  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(inputEvent('input', inputType, isComposing));
 };
 const type = (el: HTMLTextAreaElement, text: string) => act(async () => put(el, text, el.selectionStart, el.selectionEnd));
 const before = (el: HTMLTextAreaElement, inputType: string, isComposing = false) => {
-  const e = new Event('beforeinput', { bubbles: true, cancelable: true });
-  Object.defineProperties(e, { inputType: { value: inputType }, isComposing: { value: isComposing } });
+  const e = inputEvent('beforeinput', inputType, isComposing);
   el.dispatchEvent(e);
   return e;
 };
 /** The browser's own new line, unless the field took it over. */
 const newLine = (el: HTMLTextAreaElement, inputType = 'insertLineBreak', isComposing = false) =>
   act(async () => {
-    if (!before(el, inputType, isComposing).defaultPrevented) put(el, '\n', el.selectionStart, el.selectionEnd);
+    if (!before(el, inputType, isComposing).defaultPrevented) put(el, '\n', el.selectionStart, el.selectionEnd, inputType, isComposing);
   });
-/** Safari's insertText: every line break in it is announced as a `beforeinput` of its own, which a page can cancel. */
-const safariCommand = () => {
+/** The browser's commands as Safari runs them: announced as a `beforeinput` too, a line break in the text as one of its own. */
+const browserCommand = () => {
   const run = vi.fn<Command>((name, _ui, value = '') => {
     const el = host.querySelector('textarea')!;
-    if (name === 'delete') {
-      put(el, '', el.selectionStart, el.selectionEnd);
-      return true;
-    }
-    for (const part of value.split(/(\n)/).filter(Boolean)) {
-      if (run.mock.calls.length > 20) throw new Error('never stops');
-      if (before(el, part === '\n' ? 'insertParagraph' : 'insertText').defaultPrevented) continue;
-      put(el, part, el.selectionStart, el.selectionEnd);
+    if (run.mock.calls.length > 20) throw new Error('never stops');
+    const parts = name === 'delete' ? [''] : value.split(/(\n)/).filter(Boolean);
+    for (const part of parts) {
+      const inputType = part === '\n' ? 'insertParagraph' : part === '' ? 'deleteContentBackward' : 'insertText';
+      if (!before(el, inputType).defaultPrevented) put(el, part, el.selectionStart, el.selectionEnd, inputType);
     }
     return true;
   });
@@ -93,21 +94,21 @@ const safariCommand = () => {
 };
 const submit = () => act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
 
-it('a new line after an item starts the next one, once, where Safari announces the inserted line break again', async () => {
-  const run = safariCommand();
+it('the browser makes the new line (and scrolls to it), the field adds only the mark', async () => {
+  const run = browserCommand();
   const el = await mount();
   await type(el, '- น้ำ');
   await newLine(el);
   expect(el.value).toBe('- น้ำ\n- ');
   expect(el.selectionStart).toBe(el.value.length);
-  expect(run).toHaveBeenCalledTimes(1);
+  expect(run.mock.calls).toEqual([['insertText', false, '- ']]);
   await type(el, 'กา');
   await newLine(el, 'insertParagraph');
   expect(el.value).toBe('- น้ำ\n- กา\n- ');
 });
 
 it('a new line on the empty item ends the list', async () => {
-  safariCommand();
+  browserCommand();
   const el = await mount();
   await type(el, '1. นม');
   await newLine(el);
@@ -132,7 +133,7 @@ it.each(['none', 'refuses'])('the next item comes without the browser command to
 });
 
 it('leaves other input to the browser: plain lines, a paste, an open composition', async () => {
-  const run = safariCommand();
+  const run = browserCommand();
   const el = await mount();
   await type(el, 'นม');
   await newLine(el);
@@ -141,6 +142,16 @@ it('leaves other input to the browser: plain lines, a paste, an open composition
   expect(before(el, 'insertFromPaste').defaultPrevented).toBe(false);
   await newLine(el, 'insertLineBreak', true);
   expect(el.value).toBe('นม\n- ไข่\n');
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('a new line that never came leaves no mark in what is typed next', async () => {
+  const run = browserCommand();
+  const el = await mount();
+  await type(el, '- นม');
+  before(el, 'insertLineBreak');
+  await type(el, 'สด');
+  expect(el.value).toBe('- นมสด');
   expect(run).not.toHaveBeenCalled();
 });
 
@@ -157,7 +168,7 @@ it('an empty item at the end is not sent, a lone dash is', async () => {
 });
 
 it('an edit is saved without the empty item too, and the list goes on in it', async () => {
-  safariCommand();
+  browserCommand();
   const onEdit = vi.fn(() => true);
   const el = await mount({ onEdit, editing: { id: 'm1', text: '1. นม' } });
   el.setSelectionRange(5, 5);
