@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import css from '../../src/client/styles.css?raw';
 import { FAILED_BUBBLE_OPACITY, MINE_QUOTE_INSET } from '@/client/lib/room';
+import { MARK_TONE } from '@/client/ui/Marked';
 import { TAB_ICON } from '@/client/ui/TabBar';
 
 // Reads the real stylesheet so future token edits are guarded (no copied table).
@@ -148,6 +149,15 @@ describe('tab bar: the selected icon', () => {
       for (const under of ['chip', 'field', 'bg']) expect(contrast(selected, p[under]!), `selected on ${under}`).toBeGreaterThanOrEqual(3);
       for (const under of ['field', 'bg']) expect(contrast(idle, p[under]!), `idle on ${under}`).toBeGreaterThanOrEqual(3);
     });
+  }
+});
+
+// A found word (search) is bold on its own fill: in a result row, and in a peer's bubble and mine.
+it('marks pass AA in both themes on the page and both bubbles', () => {
+  for (const [on, className] of Object.entries(MARK_TONE)) {
+    const fill = /\bbg-([a-z-]+)/.exec(className)![1]!;
+    const text = /\btext-([a-z-]+)/.exec(className)![1]!;
+    for (const p of [light, dark]) expect(contrast(p[text]!, p[fill]!), on).toBeGreaterThanOrEqual(4.5);
   }
 });
 
