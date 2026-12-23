@@ -62,6 +62,17 @@ const scrollTo = (top: number) =>
     scroller()!.scrollTop = top;
     scroller()!.dispatchEvent(new Event('scroll'));
   });
+/** The browser itself has no network; `drop` alone is the socket, which is on its way back. */
+const goOffline = async () => {
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  await act(async () => void window.dispatchEvent(new Event('offline')));
+  await drop();
+};
+const hideToasts = async () => {
+  await act(async () => void toast.dismiss());
+  await settle(1_000);
+  expect(toasts()).toEqual([]);
+};
 const created = (seq: number, over: Partial<Message> = {}): RoomEvent => ({ cursor: seq, kind: 'message.created', message: msg(seq, over) });
 const sent = () => FakeWS.last.sent.filter((s) => s !== 'ping').map((s) => JSON.parse(s) as { t: string; id?: string; text?: string; seq?: number });
 const type = (value: string) =>
@@ -389,6 +400,97 @@ it('a page that fails says so once and can be asked again', async () => {
   expect(apiMock.history).toHaveBeenCalledTimes(3);
 });
 
+it('a retry that fails too says so again', async () => {
+  await openRoom(room(1_200));
+  await tapQuote();
+  apiMock.history.mockRejectedValue(new TypeError('network'));
+  await scrollTo(end());
+  await settle(50);
+  await click(byRole('button', 'ลองใหม่')[0]!);
+  await settle(1_000);
+  expect(apiMock.history).toHaveBeenCalledTimes(3);
+  expect(toasts()).toEqual(['โหลดข้อความถัดไปไม่สำเร็จ']);
+  expect(byRole('button', 'ลองใหม่')).toHaveLength(1);
+});
+
+it('a page that failed is asked for again when the reader comes back to the end, and never while staying there', async () => {
+  await openRoom(room(1_200));
+  await tapQuote();
+  apiMock.history.mockClear();
+  apiMock.history.mockRejectedValue(new ApiError(503, 'unavailable'));
+  await scrollTo(end());
+  await settle(50);
+  await hideToasts();
+  for (const up of [299, 100, 0]) await scrollTo(end() - up);
+  await settle(5_000);
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+  // Away from the end, which asks for nothing itself, and back.
+  await scrollTo(end() - 300);
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+  await scrollTo(end() - 200);
+  await settle(50);
+  for (const up of [100, 0]) await scrollTo(end() - up);
+  expect(apiMock.history).toHaveBeenCalledTimes(2);
+  // One toast, however often.
+  await scrollTo(end() - 400);
+  await scrollTo(end());
+  await settle(50);
+  expect(apiMock.history).toHaveBeenCalledTimes(3);
+  expect(toasts()).toEqual(['โหลดข้อความถัดไปไม่สำเร็จ']);
+  apiMock.history.mockImplementation(answer);
+  await scrollTo(end() - 400);
+  await scrollTo(end());
+  await settle(50);
+  expect(shows(1_273)).toBe(true);
+});
+
+it.each([
+  ['below', () => end(), { from: 1_224, limit: 50 }, 1_273],
+  ['above', () => 0, { before: 1_175, limit: 50 }, 1_125],
+])('a page %s that failed offline is asked for again on the first scroll after the connection is back', async (_, edge, query, loaded) => {
+  await openRoom(room(1_200));
+  await tapQuote();
+  await goOffline();
+  apiMock.history.mockRejectedValue(new TypeError('network'));
+  await scrollTo(edge());
+  await settle(50);
+  expect(toasts()).toHaveLength(1);
+  await hideToasts();
+  apiMock.history.mockReset().mockImplementation(answer);
+  await scrollTo(Math.abs(edge() - 20));
+  expect(apiMock.history).not.toHaveBeenCalled();
+
+  vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  await act(async () => void window.dispatchEvent(new Event('online')));
+  await settle();
+  await connect();
+  await receive({ t: 'events', roomId: 'r1', events: [] });
+  await settle();
+  // Not by itself.
+  expect(apiMock.history).not.toHaveBeenCalled();
+  await scrollTo(edge());
+  await settle(50);
+  expect(apiMock.history.mock.calls).toEqual([['r1', query]]);
+  expect(shows(loaded)).toBe(true);
+});
+
+it('above, a page that failed waits for the button while the connection stays', async () => {
+  await openRoom(room(1_200));
+  await tapQuote();
+  apiMock.history.mockClear();
+  apiMock.history.mockRejectedValue(new ApiError(503, 'unavailable'));
+  await scrollTo(0);
+  await settle(50);
+  await hideToasts();
+  await scrollTo(500);
+  await scrollTo(0);
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+  apiMock.history.mockImplementation(answer);
+  await click(byRole('button', 'โหลดข้อความเก่า')[0]!);
+  await settle(50);
+  expect(shows(1_125)).toBe(true);
+});
+
 it('a page the reader no longer waits for says nothing when it fails, and does not hold up the next one', async () => {
   await openRoom(room(1_200));
   let fail!: (error: Error) => void;
@@ -425,9 +527,7 @@ it('why a trip ended: missing, failed, slow, offline, left', async () => {
     expect(toasts()).toEqual(words);
     expect(list.scrollTop).toBe(before);
     expect(latest()).toBeUndefined();
-    await act(async () => void toast.dismiss());
-    await settle(1_000);
-    expect(toasts()).toEqual([]);
+    await hideToasts();
   };
   apiMock.history.mockRejectedValueOnce(new ApiError(404, 'not_found'));
   await tapQuote();
@@ -459,7 +559,8 @@ it('why a trip ended: missing, failed, slow, offline, left', async () => {
 });
 
 it('offline: a message that is not loaded is not asked for; one that is, is gone to', async () => {
-  await openRoom(room(1_200, { 4_999: { replyToId: id(4_950) } }), { offline: true });
+  await openRoom(room(1_200, { 4_999: { replyToId: id(4_950) } }));
+  await goOffline();
   await tapQuote();
   expect(toasts()).toEqual(['ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง']);
   expect(apiMock.history).not.toHaveBeenCalled();
@@ -468,10 +569,33 @@ it('offline: a message that is not loaded is not asked for; one that is, is gone
   expect(ringed()).toEqual([id(4_950)]);
 });
 
+it('with the socket down for a moment a quote is still gone to: that takes no socket', async () => {
+  await openRoom(room(1_200));
+  await drop();
+  await tapQuote();
+  expect(topOf(id(1_200))).toBe(MIDDLE);
+  expect(ringed()).toEqual([id(1_200)]);
+  expect(toasts()).toEqual([]);
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+});
+
+it('a pin pressed while a quote is on its way, the socket down: one trip at a time, and no sheet over it', async () => {
+  await openRoom({ ...room(1_200), pins: { version: TO, ...(({ pins: items, messages: [m] }) => ({ items, copies: { [m!.id]: { ...m!, status: 'sent' as const } } }))(pinsOf(TO, msg(700))) } });
+  await drop();
+  const load = hang();
+  await tapQuote();
+  await click(document.querySelector('[data-pinned-bar]')!);
+  await settle(50);
+  expect(document.querySelector('[data-pinned-sheet]')).toBeNull();
+  await load.release();
+  expect(topOf(id(1_200))).toBe(MIDDLE);
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+});
+
 it('offline while there: what is on screen can still be read, and gone back from', async () => {
   await openRoom(room(1_200));
   await tapQuote();
-  await drop();
+  await goOffline();
   await settle();
   expect(topOf(id(1_200))).toBe(MIDDLE);
   await click(latest()!);
@@ -508,13 +632,30 @@ it('a reset while there shows the latest messages', async () => {
   expect(list.scrollTop).toBe(end());
 });
 
-it('the chats list still shows the latest message, and the room opens at its end again', async () => {
-  await openRoom(room(1_200));
-  const row = () => [...document.querySelectorAll('[hidden] *')].filter((el) => el.children.length === 0 && el.textContent!.includes('ข้อความ')).map((el) => el.textContent);
+it('the chats list still shows the latest message', async () => {
+  // Not read since long before the message gone to: anything of that stretch among the latest messages would be counted.
+  const state = room(1_200);
+  state.members.me = { lastReadSeq: 1_100, lastDeliveredSeq: TO };
+  // Opened behind another window, so that nothing is read.
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await openRoom(state);
+  const row = () => [...document.querySelectorAll('[hidden] [aria-label]')].map((el) => el.getAttribute('aria-label')!).find((label) => label.startsWith('Mint'));
   const before = row();
-  expect(before.join()).toContain(`ข้อความ ${TO}`);
+  expect(before).toContain(`ยังไม่อ่าน 60 ข้อความ, ข้อความ ${TO}, `);
   await tapQuote();
-  expect(row()).toEqual(before);
+  await scrollTo(20);
+  await settle(50);
+  await scrollTo(end());
+  await settle(50);
+  expect([shows(1_125), shows(1_273)]).toEqual([true, true]);
+  expect(row()).toBe(before);
+  await event(created(5_001));
+  expect(row()).toContain('ยังไม่อ่าน 61 ข้อความ, ข้อความ 5001, ');
+});
+
+it('the room opens at its latest messages again', async () => {
+  await openRoom(room(1_200));
+  await tapQuote();
   await act(async () => nav.push({ name: 'friend', userId: 'u2' }));
   await settle(50);
   expect(shows(1_200)).toBe(false);
@@ -548,6 +689,24 @@ it('a quote tapped before the room has caught up is gone to once it has', async 
   await frames();
   expect(topOf(id(1_200))).toBe(MIDDLE);
   expect(ringed()).toEqual([id(1_200)]);
+});
+
+it.each([
+  ['a quote', () => tapQuote()],
+  ['a pin', () => click(document.querySelector('[data-pinned-bar]')!)],
+])('sending takes back a jump to %s that still waits for the room to catch up', async (_, press) => {
+  await openRoom({ ...room(1_200), pins: { version: TO, items: pinsOf(TO, msg(4_960)).pins, copies: {} } }, { connecting: true });
+  await press();
+  await type('ช่างมัน');
+  await submit();
+  await event();
+  await settle(50);
+  await frames();
+  expect(apiMock.history).not.toHaveBeenCalled();
+  expect(text()).toContain('ช่างมัน');
+  expect(ringed()).toEqual([]);
+  expect(latest()).toBeUndefined();
+  expect(list.scrollTop).toBe(end());
 });
 
 it('the focus goes along when the row that had it goes with its stretch', async () => {

@@ -5,7 +5,7 @@ import { useRoomActions } from '../../rooms';
 import { isUnsent, pinnedMessage, type RoomState } from '../../store';
 import { toast } from '../../ui/toast';
 import { PinnedBar } from './PinnedBar';
-import type { Trip } from './useJump';
+import { tripText, type Trip } from './useJump';
 
 const PinnedSheet = lazy(() => import('./PinnedSheet'));
 
@@ -26,7 +26,12 @@ export function usePinnedBar(o: {
   ready: boolean;
   /** ... and has made its own first scroll, which would move the list away again. */
   placed: boolean;
-  canUnpin: boolean;
+  /** The room takes changes. */
+  roomOpen: boolean;
+  /** The socket is open. */
+  connected: boolean;
+  /** The message is on this device, in one of the room's lists. */
+  loaded(id: string): boolean;
   /** The message that is being loaded to go to. */
   going: string | null;
   visit(id: string, timeoutMs: number, viaKeyboard: boolean): Promise<Trip>;
@@ -42,7 +47,7 @@ export function usePinnedBar(o: {
   /** Forgets a press that still waits for the room to catch up. */
   forget(): void;
 } {
-  const { roomId, state, meId, peerName, ready, placed, going } = o;
+  const { roomId, state, meId, peerName, ready, placed, connected, going } = o;
   const { currentRoom, unpin } = useRoomActions();
   /** A pinned message shown in a sheet, as the list can not be scrolled to it. `closing`: on its way out. */
   const [sheet, setSheet] = useState<{ id: string; miss: Miss; closing?: true } | null>(null);
@@ -64,21 +69,25 @@ export function usePinnedBar(o: {
   }, [placed, tapped]);
 
   async function go(viaKeyboard: boolean) {
-    if (!cycle) return;
+    // One trip at a time, whoever began it.
+    if (!cycle || going !== null) return;
     if (!placed) {
       setTapped({ viaKeyboard });
       return;
     }
     const id = cycle.shown;
-    const trip = await o.visit(id, PIN_JUMP_MS, viaKeyboard);
-    if (trip === 'busy' || trip === 'left') return;
+    // While the socket is down the words that are here already are the quicker way: nothing is waited for.
+    const trip = connected || o.loaded(id) ? await o.visit(id, PIN_JUMP_MS, viaKeyboard) : 'offline';
     if (trip === 'found') {
       nextPin(id);
       return;
     }
+    const why = tripText(trip);
+    if (why === null) return;
     const now = currentRoom(roomId);
+    // The sheet needs the words, and they can be missing too: the friend pinned something far back and the pins did not load.
     if (trip !== 'missing' && now && pinnedMessage(now, id)) setSheet({ id, miss: trip === 'offline' ? 'offline' : 'slow' });
-    else toast('ไม่พบข้อความต้นทาง');
+    else toast(why);
   }
 
   /** The visit to `id` is over; a pin that came meanwhile keeps its place in the bar. */
@@ -127,7 +136,7 @@ export function usePinnedBar(o: {
           meId={meId}
           peerName={peerName}
           miss={sheet.miss}
-          canUnpin={o.canUnpin}
+          canUnpin={o.roomOpen && connected}
           onUnpin={() => void unpin(roomId, sheet.id)}
           onClose={() => {
             setSheet({ ...sheet, closing: true });

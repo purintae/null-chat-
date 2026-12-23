@@ -13,7 +13,9 @@ const withPhoto = msg(1, { text: OLD, type: 'attachment', attachments: [photo], 
 /** Pinned in this order: a loaded message, then the old one, so the bar opens on the old one. */
 const room = (m: Message = old) => held(range(FROM, TO).map((s) => msg(s)), pinsOf(TO, msg(4_990), m));
 
-const pages = async (_: string, q: { before?: number }) => range(Math.max(1, q.before! - 50), q.before! - 1).map((s) => msg(s));
+/** What the server answers: the page before a message, or the one around the old pin. */
+const pages = async (_: string, q: { before?: number; aroundId?: string }) =>
+  q.aroundId === old.id ? [old, ...range(2, 25).map((s) => msg(s))] : range(Math.max(1, q.before! - 50), q.before! - 1).map((s) => msg(s));
 /** History that does not answer until it is told to. */
 function hang() {
   const waiting: (() => void)[] = [];
@@ -43,7 +45,7 @@ const scrollTo = (top: number) =>
   });
 
 it('an old pin is gone to, however old', async () => {
-  apiMock.history.mockResolvedValue([old, ...range(2, 25).map((s) => msg(s))]);
+  apiMock.history.mockImplementation(pages);
   await openRoom(room());
   expect(bar().textContent).toContain('2 จาก 2');
   await tap();
@@ -69,6 +71,21 @@ it('a pin that is not in the room any more: no sheet, and it says so', async () 
   expect(toasts()).toEqual(['ไม่พบข้อความต้นทาง']);
 });
 
+it.each([
+  ['the page fails', false, () => void apiMock.history.mockRejectedValue(new ApiError(503, 'unavailable'))],
+  ['it takes more than 3 s', false, () => void hang()],
+  ['the socket is down', true, () => {}],
+])('a pin whose words are not on this device either, and %s: no sheet, and it is not said to be gone', async (_, offline, answers) => {
+  apiMock.pins.mockRejectedValue(new ApiError(503, 'unavailable'));
+  answers();
+  await openRoom({ ...room(), pins: { version: TO, items: [ref(1)], copies: {} } }, { offline });
+  await tap();
+  await settle(3_000);
+  expect(sheet()).toBeNull();
+  expect(toasts()).toEqual(['ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง']);
+  expect(bar().getAttribute('aria-busy')).toBeNull();
+});
+
 it('more than 3 s: the sheet opens with the whole message', async () => {
   await openSheet();
   const s = sheet()!;
@@ -92,6 +109,7 @@ it('slower than 3 s: the sheet opens, and the page that comes after that changes
   await release();
   await settle();
   expect(apiMock.history).toHaveBeenCalledTimes(1);
+  expect(document.getElementById('msg-r1-m1')).toBeNull();
   expect(document.getElementById('msg-r1-m5000')).not.toBeNull();
 });
 
@@ -120,9 +138,9 @@ it('offline and not on the device: the sheet opens at once, to read and to copy'
   expect(bar().textContent).toContain('2 จาก 2');
 });
 
-it.each([['Safari', false], ['Chrome, which anchors the list itself', true]])('pages that land on the way do not move the reader (%s)', async (_, anchoring) => {
+it.each([['Safari', false], ['Chrome, which anchors the list itself', true]])('a trip that fails, its sheet and closing that do not move the reader (%s)', async (_, anchoring) => {
   list.anchoring = anchoring;
-  apiMock.history.mockImplementation(pages);
+  apiMock.history.mockRejectedValue(new TypeError('network'));
   await openRoom(room());
   await scrollTo(1_000);
   const at = topOf('r1-m4965');

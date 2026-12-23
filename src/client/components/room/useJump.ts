@@ -11,10 +11,19 @@ export const JUMP_MS = 10_000;
  */
 export type Trip = 'found' | 'missing' | 'failed' | 'offline' | 'slow' | 'left' | 'busy';
 
+/** What the reader is told of a trip that did not get there; null when there is nothing to tell. */
+export function tripText(trip: Trip): string | null {
+  // Only when the server said so: any other end leaves the message where it was, to be tried again.
+  if (trip === 'missing') return 'ไม่พบข้อความต้นทาง';
+  return trip === 'failed' || trip === 'offline' || trip === 'slow' ? 'ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง' : null;
+}
+
 /**
  * Going to a message of the room, one at a time: the pinned bar, the quotes and the activity list all go this
  * way. `goTo` is asked even for a message that is loaded, as it may have to close an older stretch first;
  * `loaded` only tells what can be done offline, and whether there is something to wait for (`going`).
+ * `online` is the browser's word for it, not the socket's: the message comes over HTTP, which works while the
+ * socket is on its way back.
  */
 export function useJump(o: { roomId: string; online: boolean; loaded(id: string): boolean; goTo: RoomActions['goTo'] }): {
   travel(id: string, timeoutMs?: number): Promise<Trip>;

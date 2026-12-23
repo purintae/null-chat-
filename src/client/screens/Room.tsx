@@ -12,7 +12,7 @@ import { useComposerTarget } from '../components/room/useComposerTarget';
 import { PANEL_BUTTON, PANEL_HEADING, RoomPanel } from '../components/room/RoomPanel';
 import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
 import { Timeline } from '../components/room/Timeline';
-import { useJump, type Trip } from '../components/room/useJump';
+import { tripText, useJump, type Trip } from '../components/room/useJump';
 import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
 import { usePages } from '../components/room/usePages';
@@ -23,13 +23,14 @@ import { peerDisplayName } from '../copy';
 import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
-import { composerSlot, distanceFromBottom, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
+import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
 import { findMessage, shownList } from '../oldRange';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import { isUnsent, pinsNeedLoad, type LocalMessage } from '../store';
 import { useSession } from '../session';
+import { useOnline } from '../useConnBanner';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
 import { Avatar } from '../ui/Avatar';
@@ -40,8 +41,6 @@ const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อค
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
-/** In an older stretch of the room: this close to its end the messages after it are asked for. */
-const LOAD_NEWER_PX = 300;
 /** Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its end. */
 type Place = { at: 'row'; row: HeldRow } | { at: 'middle'; id: string } | { at: 'end' };
 
@@ -164,10 +163,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const rows = useMemo(() => (old ? shown!.order.map((id) => shown!.messages.get(id)!) : live), [old, shown, live]);
   const stretch = state?.range?.target;
 
+  const connected = status === 'open';
+  const online = useOnline();
+  const loaded = (id: string) => state?.messages.has(id) === true || state?.range?.messages.has(id) === true;
   const { travel, leave, going } = useJump({
     roomId,
-    online: status === 'open',
-    loaded: (id) => state?.messages.has(id) === true || state?.range?.messages.has(id) === true,
+    online,
+    loaded,
     goTo: (room, id, o) => goTo(room, id, { ...o, beforeMerge: () => void (place.current = { at: 'middle', id }) }),
   });
   const pinned = usePinnedBar({
@@ -178,7 +180,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     peerDeleted: peer?.username === '',
     ready,
     placed,
-    canUnpin: roomOpen && status === 'open',
+    roomOpen,
+    connected,
+    loaded,
     going,
     visit,
     focusTitle,
@@ -310,7 +314,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     const row = heldRow(el);
     place.current = row && { at: 'row', row };
   }, []);
-  const { older, newer } = usePages({ roomId, placed, stretch, hasOlder: shown?.hasOlder === true, holdPlace });
+  const pages = usePages({ roomId, connected, placed, stretch, hasOlder: shown?.hasOlder === true, holdPlace });
 
   // The rows changed. Before anything is painted the list stands where it has to: a message that was gone to in
   // the middle, the end of the room when an older stretch was left, else what was on screen where it was. A new
@@ -368,13 +372,19 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     lastScrollTop.current = el.scrollTop;
     syncScroll(last?.id ?? null);
     markSeen();
-    if (el.scrollTop < 60) older(false);
-    if (old && distanceFromBottom(el) < LOAD_NEWER_PX) newer(false);
+    pages.scrolled(el);
   }
 
-  /** The latest messages, at their end, when an older stretch shows; a trip on its way is given up. */
-  function backToLatest() {
+  /** The reader does something else: a trip on its way is given up, and one that still waits for the room to catch up. */
+  function forgetTrips() {
     leave();
+    pinned.forget();
+    setAsked(null);
+  }
+
+  /** The latest messages, at their end, when an older stretch shows. */
+  function backToLatest() {
+    forgetTrips();
     if (!currentRoom(roomId)?.range) return;
     place.current = { at: 'end' };
     toLatest(roomId);
@@ -426,9 +436,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       setAsked(id);
       return;
     }
-    const trip = await visit(id);
-    if (trip === 'missing') toast('ไม่พบข้อความต้นทาง');
-    else if (trip === 'failed' || trip === 'offline' || trip === 'slow') toast('ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง');
+    const why = tripText(await visit(id));
+    if (why !== null) toast(why);
   }
 
   /** Scrolls to a message on the list and rings it for a moment; resolves once it is on screen. */
@@ -482,10 +491,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // The reader did something else on the way to a message: no sheet comes up over it, and the list stays put.
   const elsewhere = nav.route.name === 'viewer' || forward.active || menu.liftedId !== null;
   useEffect(() => {
-    if (!elsewhere) return;
-    leave();
-    pinned.forget();
-    setAsked(null);
+    if (elsewhere) forgetTrips();
   }, [elsewhere]);
 
   const timeline = useMemo(() => buildTimeline(rows, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [rows, anchor]);
@@ -566,7 +572,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       <div ref={content}>
         {shown.hasOlder && (
           <div className="flex justify-center pt-[8px]">
-            <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={() => older(true)} />
+            <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={pages.older} />
           </div>
         )}
         <Timeline

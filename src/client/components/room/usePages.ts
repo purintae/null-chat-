@@ -1,25 +1,43 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { distanceFromBottom } from '../../lib/room';
 import { useRoomActions } from '../../rooms';
 import { toast } from '../../ui/toast';
 
-/** Pages on their way at either end, and the ones that failed: those wait for the reader to ask again. */
+/** This close to the top the messages before are asked for. */
+const LOAD_OLDER_PX = 60;
+/** In an older stretch of the room: this close to its end, the messages after it. */
+const LOAD_NEWER_PX = 300;
+
+/** Pages on their way at either end, and the ones that failed. */
 type Pages = { older?: 'loading' | 'failed'; newer?: 'loading' | 'failed' };
 
 /**
  * Loading on from both ends of what the room shows, one request at a time at each. `stretch` tells one
  * stretch of the room from another (the message the older one was opened at, undefined for the latest
  * messages): what was asked for in one that the reader has left neither holds up the next one nor says
- * anything when it fails. After a failure (spec 12: a toast, the page stays as it is) nothing is asked for
- * again until the reader retries. `holdPlace` runs just before a page joins the list.
+ * anything when it fails. `holdPlace` runs just before a page joins the list.
+ *
+ * After a failure (spec 12: a toast, the page stays as it is) a scroll does not ask again until the reader
+ * retries or the connection (`connected`) has come back. Below there is no button to retry with once the toast
+ * is gone, so going away from the end and coming back to it asks again too.
  *
  * Not before the room's first scroll (`placed`; a cached room catching up): the page's place could not be
  * kept, and the first scroll moves the list anyway.
  */
-export function usePages(o: { roomId: string; placed: boolean; stretch: string | undefined; hasOlder: boolean; holdPlace(): void }): {
-  older(byHand: boolean): void;
-  newer(byHand: boolean): void;
+export function usePages(o: {
+  roomId: string;
+  connected: boolean;
+  placed: boolean;
+  stretch: string | undefined;
+  hasOlder: boolean;
+  holdPlace(): void;
+}): {
+  /** The button at the top. */
+  older(): void;
+  /** On every scroll of the list. */
+  scrolled(list: HTMLElement): void;
 } {
-  const { roomId, placed, stretch, hasOlder, holdPlace } = o;
+  const { roomId, connected, placed, stretch, hasOlder, holdPlace } = o;
   const { loadOlder, loadNewer } = useRoomActions();
   const pages = useRef<Pages>({});
   // Left, for another stretch or for another screen.
@@ -29,6 +47,10 @@ export function usePages(o: { roomId: string; placed: boolean; stretch: string |
     },
     [stretch],
   );
+  useEffect(() => {
+    if (!connected) return;
+    for (const end of ['older', 'newer'] as const) if (pages.current[end] === 'failed') delete pages.current[end];
+  }, [connected]);
 
   const load = useCallback((end: keyof Pages, byHand: boolean, page: () => Promise<boolean>, failed: string, again: () => void) => {
     const here = pages.current;
@@ -38,7 +60,7 @@ export function usePages(o: { roomId: string; placed: boolean; stretch: string |
       () => void delete here[end],
       () => {
         here[end] = 'failed';
-        if (pages.current === here) toast(failed, { action: { label: 'ลองใหม่', onAction: again } });
+        if (pages.current === here) toast(failed, { id: `load-${end}`, action: { label: 'ลองใหม่', onAction: again } });
       },
     );
   }, []);
@@ -56,5 +78,11 @@ export function usePages(o: { roomId: string; placed: boolean; stretch: string |
     },
     [load, loadNewer, roomId, stretch, holdPlace],
   );
-  return { older, newer };
+
+  function scrolled(list: HTMLElement) {
+    if (list.scrollTop < LOAD_OLDER_PX) older(false);
+    if (distanceFromBottom(list) < LOAD_NEWER_PX) newer(false);
+    else if (pages.current.newer === 'failed') delete pages.current.newer;
+  }
+  return { older: () => older(true), scrolled };
 }
