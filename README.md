@@ -106,8 +106,13 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-23 | `3f637567` | PR #38 closes a direct room for both sides when an account is deleted; a room left open by an earlier deletion closes when the remaining friend next loads their rooms | No D1 changes. ChatRoom only updates existing `can_send` values. |
 | 2026-12-23 | `74a7433b` | PR #40 removes a deleted account's directly sent files from the friend's device (thumbs, blurred placeholders and the browser's cached copies), and tells friends about a deletion only after its files are gone | No D1 changes. Devices update their own IndexedDB copy. |
 | 2026-12-23 | `3fd49412` | PR #42 adds pinned messages in direct chats: up to three pins shared by both people, a bar that goes round them, and a sheet for a pin too old to scroll to | No D1 changes. ChatRoom adds a `pins` table on initialization. |
+| 2026-12-23 | `95d023ce` | PR #44 continues a typed list on a new line in the room's message field (`- ` or the next number), and leaves an empty last item out of what is sent; messages stay plain text | none |
 
-The current deploy (`3fd49412`, main `dd90f26`) passed health, sign-in shell, asset and signed-out API checks,
+The current deploy (`95d023ce`, main `2ea92c2`) passed health, sign-in shell, asset and signed-out API checks. It
+changes client files only and can roll back to `3fd49412` with `npx wrangler rollback 3fd49412 --env production`; no
+migrations ran. The D1 recovery reference before it is 2026-12-23T07:56:19Z.
+
+The PR #42 deploy (`3fd49412`, main `dd90f26`) passed health, sign-in shell, asset and signed-out API checks,
 the pin routes included. It can roll back to `74a7433b` with `npx wrangler rollback 74a7433b --env production`; no
 migrations ran. The D1 recovery reference before it is 2026-12-23T06:49:42Z. Leave the rooms' `pins` tables in place:
 the older Worker ignores them, and a pin whose message was unsent meanwhile is never shown after moving forward again.
