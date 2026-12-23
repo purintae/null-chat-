@@ -44,6 +44,8 @@ export const PINS_MAX = 3;
 export const SEARCH_MIN = 2;
 export const SEARCH_MAX = 100;
 export const SEARCH_PAGE = 50;
+/** Message ids one lookup may ask for. */
+export const LOOKUP_MAX = 50;
 
 /** A device further behind than this many room events reloads instead of replaying. */
 export const SYNC_GAP_MAX = 500;

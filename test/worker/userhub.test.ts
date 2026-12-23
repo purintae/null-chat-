@@ -293,7 +293,7 @@ describe('revoked sessions lose their sockets', () => {
       expect((await sock.closed).code, frame.t).toBe(4001);
     }
 
-    const history = await room.history(a.user.id, {});
+    const history = (await room.history(a.user.id, {}))!;
     expect(history.map((m) => ({ id: m.id, text: m.text, deletedAt: m.deletedAt }))).toEqual([
       { id: msgId, text: 'original', deletedAt: null },
     ]);

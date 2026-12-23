@@ -110,7 +110,7 @@ describe('ChatRoom.history', () => {
 
   it('returns the latest page ascending, and before/around pages', async () => {
     const stub = await seeded(12);
-    const seqs = (ms: { seq: number }[]): number[] => ms.map((m) => m.seq);
+    const seqs = (ms: { seq: number }[] | null): number[] => ms!.map((m) => m.seq);
     expect(seqs(await stub.history('bob', { limit: 5 }))).toEqual([8, 9, 10, 11, 12]);
     expect(seqs(await stub.history('bob', { before: 8, limit: 5 }))).toEqual([3, 4, 5, 6, 7]);
     expect(seqs(await stub.history('bob', { before: 3, limit: 5 }))).toEqual([1, 2]);
@@ -134,6 +134,67 @@ describe('ChatRoom.history', () => {
     expect(await stub.history('bob', { limit: 1000 })).toHaveLength(100);
     expect(await stub.history('bob', { limit: 0 })).toHaveLength(1);
     expect(await rejection(stub, (i) => i.history('mallory', {}))).toBe(true);
+  });
+});
+
+describe('ChatRoom.history from, aroundId and lookup', () => {
+  /** `n` messages with a read mark after each, so seqs have gaps as they do in a used room. */
+  async function gapped(n: number) {
+    const stub = await newRoom('alice', 'bob');
+    const ids: string[] = [];
+    const say = async () => {
+      const id = uuid();
+      await stub.send('alice', { id, text: `m${ids.push(id)}` });
+      await stub.mark('bob', 'read', Number.MAX_SAFE_INTEGER);
+    };
+    for (let i = 0; i < n; i++) await say();
+    return { stub, ids, say };
+  }
+  const texts = (ms: { text: string | null }[] | null) => ms!.map((m) => m.text);
+
+  it('from includes the message it names, across cursor gaps', async () => {
+    const { stub } = await gapped(8);
+    const all = (await stub.history('bob', {}))!;
+    expect(all[4]!.seq - all[3]!.seq).toBeGreaterThan(1);
+    expect(texts(await stub.history('bob', { from: all[4]!.seq, limit: 3 }))).toEqual(['m5', 'm6', 'm7']);
+    expect(texts(await stub.history('bob', { from: all[7]!.seq }))).toEqual(['m8']);
+    expect(await stub.history('bob', { from: all[7]!.seq + 1 })).toEqual([]);
+  });
+
+  it('aroundId centres on the message; unknown is null, unsent is there without words', async () => {
+    const { stub, ids } = await gapped(8);
+    expect(texts(await stub.history('bob', { aroundId: ids[4]!, limit: 4 }))).toEqual(['m3', 'm4', 'm5', 'm6']);
+    expect(await stub.history('bob', { aroundId: 'nope' })).toBeNull();
+    await stub.unsend('alice', ids[4]!);
+    const page = (await stub.history('bob', { aroundId: ids[4]!, limit: 4 }))!;
+    expect(page.find((m) => m.id === ids[4])).toMatchObject({ text: null, deletedAt: expect.any(Number) });
+  });
+
+  it('a forwarded pair is never cut at either end', async () => {
+    const { stub, ids, say } = await gapped(2);
+    const [first, note] = [uuid(), uuid()];
+    expect(await stub.forward('alice', first, note, { text: 'forwarded', attachments: [], linkPreview: null, note: 'note' })).toBe(true);
+    await say();
+    await say();
+    const all = (await stub.history('bob', {}))!;
+    const idsOf = (ms: { id: string }[] | null) => ms!.map((m) => m.id);
+    const [m1, m2, m3, m4] = ids as [string, string, string, string];
+    const seqOf = (id: string) => all.find((m) => m.id === id)!.seq;
+
+    expect(idsOf(await stub.history('bob', { from: seqOf(note), limit: 2 }))).toEqual([first, note, m3]);
+    expect(idsOf(await stub.history('bob', { from: seqOf(m2), limit: 2 }))).toEqual([m2, first, note]);
+    expect(idsOf(await stub.history('bob', { aroundId: m3, limit: 2 }))).toEqual([first, note, m3]);
+    expect(idsOf(await stub.history('bob', { aroundId: m2, limit: 3 }))).toEqual([m1, m2, first, note]);
+    expect(idsOf(await stub.history('bob', { aroundId: note, limit: 1 }))).toEqual([first, note]);
+    expect(idsOf(await stub.history('bob', { aroundId: m4, limit: 1 }))).toEqual([m4]);
+  });
+
+  it('lookup returns what the room has, tombstones without words', async () => {
+    const { stub, ids } = await gapped(4);
+    await stub.unsend('alice', ids[2]!);
+    const found = await stub.lookup('bob', [ids[2]!, 'nope', ids[1]!]);
+    expect(found.map((m) => [m.id, m.text])).toEqual([[ids[1], 'm2'], [ids[2], null]]);
+    expect(await rejection(stub, (i) => i.lookup('mallory', [ids[1]!]))).toBe(true);
   });
 });
 

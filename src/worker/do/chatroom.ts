@@ -589,24 +589,36 @@ export class ChatRoom extends DurableObject<Env> {
   }
 
   /**
-   * A page of messages, ascending by seq. `before` pages backwards, `around`
-   * returns half the page before that seq and half from it onwards, and with
-   * neither the latest messages are returned.
+   * A page of messages, ascending by seq. `before` pages backwards, `from` pages
+   * onwards starting with that seq, `around` returns half the page before that seq
+   * and half from it onwards, `aroundId` does the same for that message (null if
+   * the room has no such message), and with none the latest messages are returned.
    */
-  async history(userId: string, q: { before?: number; around?: number; limit?: number }): Promise<Message[]> {
+  async history(
+    userId: string,
+    q: { before?: number; around?: number; from?: number; aroundId?: string; limit?: number },
+  ): Promise<Message[] | null> {
     const sql = this.ctx.storage.sql;
     this.requireMember(userId);
     const limit = Math.min(Math.max(Math.floor(q.limit ?? HISTORY_DEFAULT), 1), HISTORY_MAX);
+    let around = q.around;
+    if (q.aroundId !== undefined) {
+      const target = sql.exec<{ seq: number }>('SELECT seq FROM messages WHERE id = ?', q.aroundId).toArray()[0];
+      if (!target) return null;
+      around = target.seq;
+    }
     let rows: FullMessageRow[];
-    if (q.around !== undefined) {
+    if (around !== undefined) {
       const half = Math.floor(limit / 2);
       const older = sql
-        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', q.around, half)
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', around, half)
         .toArray();
       const newer = sql
-        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', q.around, limit - half)
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', around, limit - half)
         .toArray();
       rows = [...older.reverse(), ...newer];
+    } else if (q.from !== undefined) {
+      rows = sql.exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', q.from, limit).toArray();
     } else if (q.before !== undefined) {
       rows = sql
         .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', q.before, limit)
@@ -626,6 +638,16 @@ export class ChatRoom extends DurableObject<Env> {
     if (start && (start.flags ?? 0) & FORWARD_NOTE) rows.unshift(...adjacent(start.seq - 1));
     if (end && (end.flags ?? 0) & WITH_NOTE) rows.push(...adjacent(end.seq + 1));
     return rows.map((r) => this.toMessage(roomId, r));
+  }
+
+  /** The messages with these ids, ascending by seq; unknown ids are skipped and unsent ones have no words. */
+  async lookup(userId: string, ids: string[]): Promise<Message[]> {
+    const { roomId } = this.requireMember(userId);
+    const slots = ids.map(() => '?').join(',');
+    return this.ctx.storage.sql
+      .exec<FullMessageRow>(`SELECT * FROM messages WHERE id IN (${slots}) ORDER BY seq`, ...ids)
+      .toArray()
+      .map((r) => this.toMessage(roomId, r));
   }
 
   /**
