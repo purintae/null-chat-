@@ -151,6 +151,48 @@ it('a page or quote that comes after the unsend brings no words back', () => {
   expect(currentCopy(applyEvents(s, [edited(5_004, 'm121', 'newer')]), msg(121))?.text).toBe('newer');
 });
 
+const other = { ...card, url: 'https://example.org', title: 'Other' };
+/** Messages as they were while their link still had `card`. */
+const linked = (from: number, to = from) => range(from, to).map((m) => ({ ...m, linkPreview: card }));
+/** An edit at `cursor`, and what became of the card. */
+const relinked = (cursor: number, id: string, preview: Message['linkPreview']): RoomEvent[] => [
+  edited(cursor, id, 'new words'), { cursor: cursor + 1, kind: 'message.preview', id, preview },
+];
+/** The latest messages, all with `card`, until m4942 lost it and m4943 got another. */
+const changed = () => applyEvents(loadInitial(emptyRoom(), { cursor: 5_000, messages: linked(4_941, 5_000) }), [...relinked(5_001, 'm4942', null), ...relinked(5_003, 'm4943', other)]);
+
+it('an old copy of a loaded message does not bring back a card that was removed or replaced', () => {
+  const s = changed();
+  expect(currentCopy(s, linked(4_942)[0]!)).toMatchObject({ text: 'new words', linkPreview: null });
+  expect(currentCopy(s, linked(4_943)[0]!)).toMatchObject({ text: 'new words', linkPreview: other });
+  // The same when no edit came with it.
+  const gone = applyEvents(s, [{ cursor: 5_005, kind: 'message.preview', id: 'm4944', preview: null }]);
+  expect(currentCopy(gone, linked(4_944)[0]!)!.linkPreview).toBeNull();
+  // A copy from after an edit that this device has not heard of is the newer one, card and all.
+  expect(currentCopy(s, msg(4_942, { text: 'newest', editedAt: 6_000, linkPreview: other }))).toMatchObject({ text: 'newest', linkPreview: other });
+});
+
+it('a page that joins does not bring back a card that was removed or replaced', () => {
+  const s = openRange(changed(), 'm4935', linked(4_911, 4_960), true);
+  expect(s.range).toBeUndefined();
+  expect(s.messages.get('m4942')).toMatchObject({ text: 'new words', linkPreview: null });
+  expect(s.messages.get('m4943')).toMatchObject({ text: 'new words', linkPreview: other });
+  expect(s.messages.get('m4935')!.linkPreview).toEqual(card);
+});
+
+it('a card removed or replaced after catching up is so in the range, and once it joins', () => {
+  let s = openRange(loadInitial(emptyRoom(), { cursor: 100, messages: range(51, 100) }), 'm120', linked(111, 130), true);
+  s = applyEvents(s, linked(101, 130).map((message): RoomEvent => ({ cursor: message.seq, kind: 'message.created', message })));
+  s = applyEvents(s, [...relinked(131, 'm120', null), ...relinked(133, 'm121', other)]);
+  expect(shown(s).old).toBe(true);
+  expect(at(s, 'm120')).toMatchObject({ text: 'new words', linkPreview: null });
+  expect(at(s, 'm121')).toMatchObject({ text: 'new words', linkPreview: other });
+  s = growRange(s, linked(130));
+  expect(s.range).toBeUndefined();
+  expect(s.messages.get('m120')).toMatchObject({ text: 'new words', linkPreview: null });
+  expect(s.messages.get('m121')).toMatchObject({ text: 'new words', linkPreview: other });
+});
+
 it('quotes: missing, asked, unknown, edited, unsent, kept from the range', () => {
   const live = loadInitial(emptyRoom(), {
     cursor: 5_000,
@@ -160,6 +202,9 @@ it('quotes: missing, asked, unknown, edited, unsent, kept from the range', () =>
   expect(missingQuotes(live, shown(live), null).sort()).toEqual(['a', 'x']);
   expect(missingQuotes(live, shown(live), 'b').sort()).toEqual(['a', 'b', 'x']);
   expect(missingQuotes(live, shown(live), 'a').sort()).toEqual(['a', 'x']);
+  // An unsent message shows no quote.
+  const unsent = applyEvents(live, [deleted(5_001, 'm4998')]);
+  expect(missingQuotes(unsent, shown(unsent), null)).toEqual(['a']);
 
   let s = takeQuotes(live, ['a', 'x'], [msg(7, { id: 'a' })]);
   expect(findMessage(s, 'a')?.text).toBe('text 7');

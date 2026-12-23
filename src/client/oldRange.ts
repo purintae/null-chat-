@@ -36,7 +36,11 @@ const kept = (had: LocalMessage | null | undefined, m: Message): LocalMessage =>
  */
 function read(s: RoomState, m: LocalMessage): LocalMessage {
   const live = s.messages.get(m.id);
-  return live || s.pendingOps[m.id] ? mergeServerCopy(live, m, s.pendingOps).message : m;
+  if (!live && !s.pendingOps[m.id]) return m;
+  const { message } = mergeServerCopy(live, m, s.pendingOps);
+  // The merge takes whatever card the copy has. The live message was told of every change to its card, and
+  // none of them waits any more: only a copy from after a later edit can know better.
+  return live?.status === 'sent' && (m.editedAt ?? 0) <= (live.editedAt ?? 0) ? { ...message, linkPreview: live.linkPreview } : message;
 }
 
 /** A message the server sent, as it is now; null when it was unsent. */
@@ -54,7 +58,9 @@ function withPage(s: RoomState, range: OldRange, page: Message[]): RoomState {
     order = place(messages, order, m.id);
   }
   // Only a shared message tells: `seq` has gaps, so two stretches that touch look like two that do not.
-  if (order.some((id) => s.messages.get(id)?.status === 'sent')) return mergeMessages(closeRange(s), [...messages.values()]);
+  if (order.some((id) => s.messages.get(id)?.status === 'sent')) {
+    return mergeMessages(closeRange(s), [...messages.values()].map((m) => read(s, m)));
+  }
   return { ...s, range: { ...range, messages, order } };
 }
 
@@ -101,8 +107,9 @@ export function keepQuote(s: RoomState, id: string): RoomState {
   return m ? takeQuotes(s, [], [m]) : s;
 }
 
-/** The originals to ask for: those of the shown replies, and `also` (the one being replied to). */
+/** The originals to ask for: those of the shown replies (an unsent one shows no quote), and `also` (the one being replied to). */
 export function missingQuotes(s: RoomState, shown: ShownList, also: string | null): string[] {
-  const ids = [also, ...shown.order.map((id) => shown.messages.get(id)?.replyToId)];
+  const ids = [also];
+  for (const m of shown.messages.values()) if (m.deletedAt === null) ids.push(m.replyToId);
   return [...new Set(ids)].filter((id): id is string => !!id && findMessage(s, id) === undefined);
 }
