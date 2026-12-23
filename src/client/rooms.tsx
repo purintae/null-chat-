@@ -51,6 +51,8 @@ const CATCH_UP_WAIT_MS = 3000;
 const JUMP_MAX_PAGES = 20;
 
 export type LoadStatus = 'loading' | 'ready' | 'error';
+/** Where looking for a message ended: `too_old` is further back than JUMP_MAX_PAGES, or not there at all. */
+export type Reach = 'found' | 'too_old' | 'failed' | 'stopped';
 export interface RoomMeta {
   status: LoadStatus;
   hasMore: boolean;
@@ -82,10 +84,13 @@ export interface RoomActions {
   pin(roomId: string, id: string, replace?: string): Promise<PinOutcome>;
   unpin(roomId: string, id: string): Promise<PinOutcome>;
   openRoom(roomId: string): Promise<void>;
-  /** Older page; resolves true when there may be more. */
-  loadOlder(roomId: string): Promise<boolean>;
-  /** Make sure a message is in memory (paging back if needed). */
-  ensureMessage(roomId: string, id: string): Promise<boolean>;
+  /** Older page; resolves true when there may be more. `beforeMerge` runs just before the page joins the list. */
+  loadOlder(roomId: string, beforeMerge?: () => void): Promise<boolean>;
+  /**
+   * Make sure a message is in memory (paging back if needed). `signal` ends the looking at once, even with a
+   * page on its way (that one still joins the list when it comes, after `beforeMerge`).
+   */
+  ensureMessage(roomId: string, id: string, o?: { signal?: AbortSignal; beforeMerge?(): void }): Promise<Reach>;
   send(roomId: string, text: string, replyToId?: string): boolean;
   /**
    * A message with files (already prepared). Shows the pending message(s) at once and queues the uploads; more
@@ -473,7 +478,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   );
 
   const loadOlder = useCallback(
-    async (roomId: string): Promise<boolean> => {
+    async (roomId: string, beforeMerge?: () => void): Promise<boolean> => {
       const state = statesRef.current[roomId];
       if (!state) return false;
       const oldest = oldestSeq(state);
@@ -484,6 +489,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       const token = loadToken.current[roomId];
       const page = await api.history(roomId, { before: oldest, limit: PAGE });
       if (loadToken.current[roomId] !== token) return false;
+      beforeMerge?.();
       update(roomId, (s) => mergeMessages(s, page));
       const more = page.length >= PAGE;
       setMeta(roomId, { hasMore: more });
@@ -493,20 +499,29 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   );
 
   const ensureMessage = useCallback(
-    async (roomId: string, id: string): Promise<boolean> => {
+    async (roomId: string, id: string, { signal, beforeMerge }: { signal?: AbortSignal; beforeMerge?(): void } = {}): Promise<Reach> => {
+      const stopped = signal && new Promise<'stopped'>((done) => signal.addEventListener('abort', () => done('stopped'), { once: true }));
+      const here = () => statesRef.current[roomId]?.messages.has(id) ?? false;
       // Message ids carry no seq, so `history({around})` has nothing to aim at:
       // page backwards until the message turns up.
       for (let i = 0; i < JUMP_MAX_PAGES; i++) {
-        if (statesRef.current[roomId]?.messages.has(id)) return true;
+        if (here()) return 'found';
+        if (signal?.aborted) return 'stopped';
         const state = statesRef.current[roomId];
-        if (!state || oldestSeq(state) <= 1) return false;
+        if (!state) return 'failed';
+        if (oldestSeq(state) <= 1) return 'too_old';
+        const token = loadToken.current[roomId];
         try {
-          if (!(await loadOlder(roomId))) return statesRef.current[roomId]?.messages.has(id) ?? false;
+          const page = loadOlder(roomId, beforeMerge);
+          const more = await (stopped ? Promise.race([page, stopped]) : page);
+          if (more === 'stopped') return more;
+          // The room was loaded again meanwhile: this page went nowhere.
+          if (!more && !here()) return loadToken.current[roomId] === token ? 'too_old' : 'failed';
         } catch {
-          return false;
+          return 'failed';
         }
       }
-      return statesRef.current[roomId]?.messages.has(id) ?? false;
+      return here() ? 'found' : 'too_old';
     },
     [loadOlder],
   );

@@ -47,7 +47,7 @@ const { emptyRoom, loadInitial, reconcilePins } = await import('@/client/store')
 const { toast } = await import('@/client/ui/toast');
 // Lazy code is in before each start, so no test's clock runs while it loads.
 await (await import('@/client/pages')).Room.preload();
-await import('@/client/components/Viewer');
+await import('@/client/components/room/PinnedSheet');
 
 /** A WebSocket the test drives. */
 export class FakeWS {
@@ -130,6 +130,8 @@ afterAll(() => {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   vi.stubGlobal('WebSocket', FakeWS);
+  // Files: a picture the page asks after is there.
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(1))));
   vi.stubGlobal('requestIdleCallback', () => 0);
   vi.stubGlobal('cancelIdleCallback', () => {});
   FakeWS.all = [];

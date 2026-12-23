@@ -1,7 +1,7 @@
 import { useForward } from '../components/useForward';
 import { ReactionProvider } from '../components/reactions/ReactionContext';
 import { PanelRight } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
 import { DropOverlay } from '../components/room/DropOverlay';
@@ -18,7 +18,7 @@ import { useMessageMenu } from '../components/room/useMessageMenu';
 import { usePinActions } from '../components/room/usePinActions';
 import { usePanel } from '../components/room/usePanel';
 import { peerDisplayName } from '../copy';
-import { cycleNext, cycleOn, pinChangeText, pinnedByText, pinText, type Cycle } from '../lib/pins';
+import { cycleNext, cycleOn, PIN_JUMP_MS, pinChangeText, pinnedByText, pinText, type Cycle, type Miss } from '../lib/pins';
 import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
@@ -27,7 +27,7 @@ import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import type { PinRef } from '@/shared/protocol';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
-import { pinnedMessage, pinsNeedLoad, type LocalMessage } from '../store';
+import { isUnsent, pinnedMessage, pinsNeedLoad, type LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
@@ -35,11 +35,15 @@ import { Avatar } from '../ui/Avatar';
 import { useLayout } from '../ui/layout';
 import { FADE, NavBar, useBarChrome } from '../ui/TopBar';
 
+const PinnedSheet = lazy(() => import('../components/room/PinnedSheet'));
+
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 const NO_PINS: readonly PinRef[] = [];
+/** Why looking for a pinned message stopped: the room is not on screen any more. */
+const LEFT = 'left';
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -64,11 +68,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // Keep presence in this room (no extra push) and continue sending delivery receipts.
   // Only the visible timeline may advance read receipts or follow new messages.
   const forward = useForward();
-  const covered = nav.route.name === 'viewer' || forward.active;
+  /** A pinned message shown in a sheet, as the list can not be scrolled to it. `closing`: on its way out. */
+  const [sheet, setSheet] = useState<{ id: string; miss: Miss; closing?: true } | null>(null);
+  const covered = nav.route.name === 'viewer' || forward.active || (sheet !== null && !sheet.closing);
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { react, refreshRooms, loadPins, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, currentRoom, loadPins, unpin, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -263,7 +269,10 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
     if (prependSnap.current) {
-      el.scrollTop = prependSnap.current.top + (el.scrollHeight - prependSnap.current.h);
+      const grown = el.scrollHeight - prependSnap.current.h;
+      el.scrollTop = prependSnap.current.top + grown;
+      // Covered: the place to come back to is further down by as much.
+      if (paused.current) paused.current.top += grown;
       prependSnap.current = null;
       return;
     }
@@ -329,8 +338,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   }
 
   async function jumpTo(id: string) {
-    const found = await ensureMessage(roomId, id);
-    if (!found) {
+    if ((await ensureMessage(roomId, id)) !== 'found') {
       toast('ไม่พบข้อความต้นทาง');
       return;
     }
@@ -365,29 +373,61 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   useLayoutEffect(() => {
     pinsNow.current = pins;
   });
-  const onTheWay = useRef(false);
+  /** On its way to a pinned message; aborted when that takes too long, or (LEFT) when the room is left. */
+  const onTheWay = useRef<AbortController | null>(null);
   const [going, setGoing] = useState(false);
+  useEffect(() => () => onTheWay.current?.abort(LEFT), [roomId]);
+
+  /** Just before older messages join the list above the reader: what is on screen stays where it is. */
+  const keepPlace = useCallback(() => {
+    const el = scroller.current;
+    if (el && didInitialScroll.current) prependSnap.current = { h: el.scrollHeight, top: el.scrollTop };
+  }, []);
 
   async function goToPin(viaKeyboard: boolean) {
     // Not before the room's own first scroll, which would move the list away again.
     if (!cycle || !settled || onTheWay.current) return;
     const id = cycle.shown;
-    onTheWay.current = true;
+    const way = new AbortController();
+    onTheWay.current = way;
     setGoing(true);
+    const timer = setTimeout(() => way.abort(), PIN_JUMP_MS);
     try {
-      if (!(await ensureMessage(roomId, id))) {
-        toast('ไม่พบข้อความต้นทาง');
+      const miss = await missOf(id, way.signal);
+      if (way.signal.reason === LEFT) return;
+      if (miss) {
+        const now = currentRoom(roomId);
+        if (now && pinnedMessage(now, id)) setSheet({ id, miss });
+        else toast('ไม่พบข้อความต้นทาง');
         return;
       }
       await showMessage(id);
       // As a link does: Enter on the message then opens its menu. A finger's focus stays where it is.
       if (viaKeyboard) document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
-      setCycle((c) => (c?.shown === id ? cycleNext(c, pinsNow.current) : c));
+      nextPin(id);
     } finally {
-      onTheWay.current = false;
+      clearTimeout(timer);
+      onTheWay.current = null;
       setGoing(false);
     }
   }
+
+  /** Loads the list back to the message; null once it is there, else why it is not. */
+  async function missOf(id: string, signal: AbortSignal): Promise<Miss | null> {
+    if (state?.messages.has(id)) return null;
+    if (status !== 'open') return 'offline';
+    const reach = await ensureMessage(roomId, id, { signal, beforeMerge: keepPlace });
+    if (reach === 'found') return null;
+    return reach === 'too_old' ? 'old' : 'slow';
+  }
+
+  /** The visit to `id` is over; a pin that came meanwhile keeps its place in the bar. */
+  const nextPin = (id: string) => setCycle((c) => (c?.shown === id ? cycleNext(c, pinsNow.current) : c));
+
+  const sheetPinned = sheet !== null && pins.some((p) => p.messageId === sheet.id);
+  const sheetMessage = sheetPinned ? pinnedMessage(state!, sheet.id) : undefined;
+  // Gone from under the reader (unpinned, replaced, unsent): the room is not covered any more.
+  if (sheet && !sheet.closing && !sheetMessage) setSheet({ ...sheet, closing: true });
 
   // What the friend just did to the pins, for a screen reader: only what happens while the room is open, and
   // not what I did on another device. The bar itself says it to everyone else.
@@ -484,6 +524,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   let subtitle: string | undefined;
   if (summary && !closed) subtitle = typingNow ? 'กำลังพิมพ์…' : peer && isOnline(peer) ? 'ออนไลน์' : undefined;
 
+  /** Where focus lands when what had it is gone: the room's name, never the composer (it raises the keyboard). */
+  function focusTitle() {
+    focusAfterPasswordSet(false, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current })?.focus({ preventScroll: true });
+  }
+
   const shownPin = cycle ? pins.findIndex((p) => p.messageId === cycle.shown) : -1;
   const pinnedBar = ready && shownPin >= 0 && (
     <PinnedBar
@@ -493,7 +538,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       by={pinnedByText(pins[shownPin]!.by, me.id, peerName, peer?.username === '')}
       busy={going}
       onGo={(viaKeyboard) => void goToPin(viaKeyboard)}
-      onGoneFocused={() => focusAfterPasswordSet(false, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current })?.focus({ preventScroll: true })}
+      onGoneFocused={focusTitle}
     />
   );
 
@@ -688,6 +733,30 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       )}
 
       {menu.overlay}
+      {sheet && state && (
+        <Suspense fallback={null}>
+          <PinnedSheet
+            key={sheet.id}
+            roomId={roomId}
+            message={sheetMessage}
+            unsent={isUnsent(state, sheet.id)}
+            meId={me.id}
+            peerName={peerName}
+            miss={sheet.miss}
+            canUnpin={roomOpen && status === 'open'}
+            onUnpin={() => void unpin(roomId, sheet.id)}
+            onClose={() => {
+              setSheet({ ...sheet, closing: true });
+              nextPin(sheet.id);
+            }}
+            onClosed={() => {
+              setSheet(null);
+              // The bar it came from may be gone with the last pin.
+              if (document.activeElement === document.body) focusTitle();
+            }}
+          />
+        </Suspense>
+      )}
       {forward.dialog}
       {drop.over && <DropOverlay name={peerName} />}
       {passwordSheet}
