@@ -37,7 +37,7 @@ async function openSheet(m?: Message, opts?: Parameters<typeof openRoom>[1]) {
 }
 const scrollTo = (top: number) =>
   act(async () => {
-    list.scrollTop = top;
+    scroller()!.scrollTop = top;
     scroller()!.dispatchEvent(new Event('scroll'));
   });
 
@@ -95,7 +95,8 @@ it('offline and not on the device: the sheet opens at once, to read and to copy'
   expect(bar().textContent).toContain('2 จาก 2');
 });
 
-it('pages that land on the way do not move the reader', async () => {
+it.each([['Safari', false], ['Chrome, which anchors the list itself', true]])('pages that land on the way do not move the reader (%s)', async (_, anchoring) => {
+  list.anchoring = anchoring;
   apiMock.history.mockImplementation(pages);
   await openRoom(room());
   await scrollTo(1_000);
@@ -108,7 +109,8 @@ it('pages that land on the way do not move the reader', async () => {
   expect(topOf('r1-m4965')).toBe(at);
 });
 
-it('a page that lands behind the sheet does not move the reader', async () => {
+it.each([['Safari', false], ['Chrome, which anchors the list itself', true]])('a page that lands behind the sheet does not move the reader (%s)', async (_, anchoring) => {
+  list.anchoring = anchoring;
   const release = hang();
   await openRoom(room());
   await scrollTo(1_000);
@@ -129,7 +131,11 @@ it('messages arriving behind the sheet are not read', async () => {
   await settle(2_000);
   expect(reads()).toEqual([]);
   await close();
-  await scrollTo(100_000);
+  // Past the end of this fake list, which has no room under its last row: the row clears the composer.
+  await act(async () => {
+    list.scrollTop = 2_600;
+    scroller()!.dispatchEvent(new Event('scroll'));
+  });
   await settle(2_000);
   expect(reads()).toEqual([5_001]);
 });

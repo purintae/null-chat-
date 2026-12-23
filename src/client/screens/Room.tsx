@@ -269,10 +269,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
     if (prependSnap.current) {
-      const grown = el.scrollHeight - prependSnap.current.h;
-      el.scrollTop = prependSnap.current.top + grown;
-      // Covered: the place to come back to is further down by as much.
-      if (paused.current) paused.current.top += grown;
+      // Set, not added to: Chrome may have moved the list by itself already (scroll anchoring), Safari not.
+      const top = prependSnap.current.top + (el.scrollHeight - prependSnap.current.h);
+      el.scrollTop = top;
+      // Covered (a pinned message's sheet): the place to come back to has moved with it.
+      if (paused.current) paused.current.top = top;
       prependSnap.current = null;
       return;
     }

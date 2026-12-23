@@ -106,7 +106,22 @@ export const held = (messages: Message[], pins?: RoomPins, cursor = messages.at(
 export const ROW = 50;
 export const VIEW = 600;
 export const BAR_TOP = 550;
-export const list = { scrollTop: 0 };
+/**
+ * `anchoring`: as Chrome does by itself (scroll anchoring), rows added above what is on screen move the list
+ * with them the next time its layout is read. Safari leaves the list where it was.
+ */
+export const list = { scrollTop: 0, anchoring: false };
+let anchor: { row: Element; offset: number } | null = null;
+const holdAnchor = () => {
+  const i = Math.floor(list.scrollTop / ROW);
+  const row = rows()[i];
+  anchor = row ? { row, offset: i * ROW - list.scrollTop } : null;
+};
+const settleAnchor = () => {
+  if (!list.anchoring || !anchor) return;
+  const i = rows().indexOf(anchor.row as HTMLElement);
+  if (i >= 0) list.scrollTop = i * ROW - anchor.offset;
+};
 export const scroller = () => document.querySelector<HTMLElement>('[data-chat-scroller]');
 const isScroller = (el: Element) => el.hasAttribute('data-chat-scroller');
 const rows = () => [...(scroller()?.querySelectorAll<HTMLElement>('[id^="msg-"], #unread-divider') ?? [])];
@@ -136,6 +151,8 @@ beforeEach(() => {
   vi.stubGlobal('cancelIdleCallback', () => {});
   FakeWS.all = [];
   list.scrollTop = 0;
+  list.anchoring = false;
+  anchor = null;
   apiMock.rooms.mockReset();
   apiMock.history.mockReset().mockResolvedValue([]);
   apiMock.pins.mockReset().mockResolvedValue({ version: 0, pins: [], messages: [] });
@@ -143,13 +160,19 @@ beforeEach(() => {
   apiMock.unpin.mockReset();
   spies.push(
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
-      return isScroller(this) ? list.scrollTop : 0;
+      if (!isScroller(this)) return 0;
+      settleAnchor();
+      return list.scrollTop;
     }),
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, v: number) {
-      if (isScroller(this)) list.scrollTop = Math.min(Math.max(0, v), contentHeight() - VIEW);
+      if (!isScroller(this)) return;
+      list.scrollTop = Math.min(Math.max(0, v), contentHeight() - VIEW);
+      holdAnchor();
     }),
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return isScroller(this) ? contentHeight() : 0;
+      if (!isScroller(this)) return 0;
+      settleAnchor();
+      return contentHeight();
     }),
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return isScroller(this) ? VIEW : 0;
