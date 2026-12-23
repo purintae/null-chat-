@@ -395,6 +395,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     if (!el) return;
     if (old) backToLatest();
     else {
+      forgetTrips();
       const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
       el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     }

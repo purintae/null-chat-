@@ -32,7 +32,7 @@ function hang() {
   const waiting: { go(): void; fail(error: Error): void }[] = [];
   apiMock.history.mockImplementation((r, q) => new Promise((ok, fail) => waiting.push({ go: () => ok(answer(r, q)), fail })));
   return {
-    release: () => act(async () => waiting.shift()!.go()),
+    release: (turn = 0) => act(async () => waiting.splice(turn, 1)[0]!.go()),
     refuse: (error: Error) => act(async () => waiting.shift()!.fail(error)),
   };
 }
@@ -287,6 +287,25 @@ it('the button gives up a trip that is still on its way', async () => {
   expect(toasts()).toEqual([]);
 });
 
+it('so does the scroll-down button at the latest messages', async () => {
+  await openRoom(room(1_200, { [TO - 1]: { replyToId: id(300) } }));
+  const load = hang();
+  await tapQuote();
+  await scrollTo(end() - VIEW - ROW);
+  await click(byRole('button', 'เลื่อนลงล่างสุด')[0]!);
+  await load.release();
+  await frames();
+  await settle(50);
+  expect([shows(TO), shows(1_200)]).toEqual([true, false]);
+  expect(list.scrollTop).toBe(end());
+  expect(ringed()).toEqual([]);
+  expect(toasts()).toEqual([]);
+  // The next trip is not held up by the one that was given up.
+  apiMock.history.mockImplementation(answer);
+  await tapQuote(TO - 1);
+  expect(topOf(id(300))).toBe(MIDDLE);
+});
+
 it('sending from there goes to the end; my own pending message is there', async () => {
   await openRoom(room(1_200));
   await tapQuote();
@@ -489,6 +508,51 @@ it('above, a page that failed waits for the button while the connection stays', 
   await click(byRole('button', 'โหลดข้อความเก่า')[0]!);
   await settle(50);
   expect(shows(1_125)).toBe(true);
+});
+
+it('a page that comes after one that failed takes the toast of it away, and no other', async () => {
+  await openRoom(room(1_200));
+  await tapQuote();
+  const failed = { older: 'โหลดข้อความเก่าไม่สำเร็จ', newer: 'โหลดข้อความถัดไปไม่สำเร็จ' };
+  apiMock.history.mockRejectedValue(new ApiError(503, 'unavailable'));
+  await scrollTo(0);
+  await scrollTo(end());
+  await settle(1_000);
+  expect(toasts().sort()).toEqual([failed.older, failed.newer].sort());
+  // Below: away from the end and back to it.
+  apiMock.history.mockImplementation(answer);
+  await scrollTo(end() - 400);
+  await scrollTo(end());
+  await settle(1_000);
+  expect(shows(1_273)).toBe(true);
+  expect(toasts()).toEqual([failed.older]);
+  // Above: the connection came back.
+  await drop();
+  await settle();
+  await connect();
+  await receive({ t: 'events', roomId: 'r1', events: [] });
+  await settle();
+  await scrollTo(0);
+  await settle(1_000);
+  expect(shows(1_125)).toBe(true);
+  expect(toasts()).toEqual([]);
+});
+
+it('a page of a stretch the reader left leaves the toast of the one that shows', async () => {
+  await openRoom(room(1_200));
+  const load = hang();
+  await scrollTo(0);
+  await tapQuote();
+  const [older, trip] = [0, 1];
+  await load.release(trip);
+  expect(shows(1_200)).toBe(true);
+  apiMock.history.mockRejectedValue(new ApiError(503, 'unavailable'));
+  await scrollTo(10);
+  await settle(1_000);
+  expect(toasts()).toEqual(['โหลดข้อความเก่าไม่สำเร็จ']);
+  await load.release(older);
+  await settle(1_000);
+  expect(toasts()).toEqual(['โหลดข้อความเก่าไม่สำเร็จ']);
 });
 
 it('a page the reader no longer waits for says nothing when it fails, and does not hold up the next one', async () => {

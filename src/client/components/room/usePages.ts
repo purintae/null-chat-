@@ -56,11 +56,16 @@ export function usePages(o: {
     const here = pages.current;
     if (here[end] === 'loading' || (here[end] === 'failed' && !byHand)) return;
     here[end] = 'loading';
+    const id = `load-${end}`;
     page().then(
-      () => void delete here[end],
+      () => {
+        delete here[end];
+        // It may have been asked for again without the toast's button.
+        if (pages.current === here) toast.dismiss(id);
+      },
       () => {
         here[end] = 'failed';
-        if (pages.current === here) toast(failed, { id: `load-${end}`, action: { label: 'ลองใหม่', onAction: again } });
+        if (pages.current === here) toast(failed, { id, action: { label: 'ลองใหม่', onAction: again } });
       },
     );
   }, []);
