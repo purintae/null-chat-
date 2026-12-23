@@ -88,7 +88,7 @@ adminRoutes.post('/admin/users/:id/disable', requireSession, requireAdmin, async
 
 /**
  * Deletes the account. Chat history lives in the ChatRoom DOs and keeps the
- * user id (shown as "deleted account"); rooms stay readable but closed to them.
+ * user id (shown as "deleted account"); direct rooms stay readable but nobody can send in them.
  */
 adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) => {
   const id = c.req.param('id');
@@ -98,8 +98,15 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
     .first<{ id: string }>();
   if (!found) return c.json({ error: 'not_found' }, 404);
 
-  const [rooms, peers] = await Promise.all([
-    c.env.DB.prepare('SELECT room_id FROM room_members WHERE user_id = ?').bind(id).all<{ room_id: string }>(),
+  const [members, peers] = await Promise.all([
+    // Who may no longer send: they in every room, and in a direct room the friend too (as when unfriending).
+    c.env.DB.prepare(
+      `SELECT m.room_id, m.user_id FROM room_members m JOIN rooms r ON r.id = m.room_id
+        WHERE m.room_id IN (SELECT room_id FROM room_members WHERE user_id = ?1)
+          AND (m.user_id = ?1 OR r.kind = 'direct')`,
+    )
+      .bind(id)
+      .all<{ room_id: string; user_id: string }>(),
     c.env.DB.prepare(
       `SELECT CASE WHEN user_a = ?1 THEN user_b ELSE user_a END AS peer_id
          FROM relationships WHERE user_a = ?1 OR user_b = ?1`,
@@ -120,8 +127,8 @@ adminRoutes.delete('/admin/users/:id', requireSession, requireAdmin, async (c) =
   // D1 has committed; the rest is best effort.
   await Promise.allSettled([
     kickAll(c.env, id),
-    ...rooms.results.map((r) =>
-      c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(r.room_id)).setCanSend(id, false),
+    ...members.results.map((m) =>
+      c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName(m.room_id)).setCanSend(m.user_id, false),
     ),
     notify(c.env, peers.results.map((p) => p.peer_id), { t: 'friends.changed' }),
     deleteUserFiles(c.env, id).catch((err) => {

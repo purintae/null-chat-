@@ -1,6 +1,8 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { ORIGIN, get, openSocket, post, signup, type Me } from './helpers';
+import type { RoomSummary } from '../../src/shared/protocol';
+import { befriend } from './files-helpers';
+import { ORIGIN, del, get, openSocket, post, signup, type Me } from './helpers';
 
 async function makeAdmin(userId: string): Promise<void> {
   await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(userId).run();
@@ -119,5 +121,54 @@ describe('admin lookup by username', () => {
     const admin = await signup('Admin');
     await makeAdmin(admin.user.id);
     expect((await get('/api/admin/users/by-username/nobody22', admin.cookie)).status).toBe(404);
+  });
+});
+
+describe('admin delete', () => {
+  /** Alice and Bob are friends, Alice and Carol too; Bob is deleted by an admin. */
+  async function setup() {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    const [alice, bob, carol] = [await signup('Alice'), await signup('Bob'), await signup('Carol')];
+    const dead = await befriend(alice, bob);
+    const live = await befriend(alice, carol);
+    const remove = () => del(`/api/admin/users/${bob.user.id}`, admin.cookie);
+    const summary = async (id: string) =>
+      (await (await get('/api/rooms', alice.cookie)).json<RoomSummary[]>()).find((r) => r.id === id)!;
+    return { alice, bob, carol, dead, live, remove, summary };
+  }
+  const room = (id: string) => env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(id));
+
+  it('closes the direct room for the friend who stays, and leaves their other rooms open', async () => {
+    const t = await setup();
+    await room(t.dead).send(t.bob.user.id, { id: crypto.randomUUID(), text: 'from bob' });
+    expect((await t.remove()).status).toBe(204);
+
+    expect(await room(t.dead).canSend(t.alice.user.id)).toBe(false);
+    expect(await room(t.dead).send(t.alice.user.id, { id: crypto.randomUUID(), text: 'anyone?' })).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await t.summary(t.dead)).toMatchObject({ canSend: false, peer: { username: '' }, lastMessage: { text: 'from bob' } });
+    expect(await t.summary(t.live)).toMatchObject({ canSend: true });
+  });
+
+  it('refuses a forward into the room of a deleted account', async () => {
+    const t = await setup();
+    const id = crypto.randomUUID();
+    await room(t.live).send(t.carol.user.id, { id, text: 'original' });
+    await t.remove();
+    const start = await post(`/api/rooms/${t.live}/forward`, { messageId: id, editedAt: null, text: 'original', note: '' }, t.alice.cookie);
+    const { token } = await start.json<{ token: string }>();
+    expect(await (await post(`/api/forward/${token}/${t.dead}`, {}, t.alice.cookie)).json()).toEqual({ status: 'failed' });
+    expect(await room(t.dead).history(t.alice.user.id, {})).toHaveLength(0);
+  });
+
+  it('a room left open by an earlier deletion closes when the friend next loads their rooms', async () => {
+    const t = await setup();
+    await t.remove();
+    // What a deletion before this fix left behind.
+    await room(t.dead).setCanSend(t.alice.user.id, true);
+
+    expect(await t.summary(t.dead)).toMatchObject({ canSend: false });
+    expect(await room(t.dead).canSend(t.alice.user.id)).toBe(false);
+    expect(await room(t.live).canSend(t.alice.user.id)).toBe(true);
   });
 });
