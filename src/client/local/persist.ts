@@ -28,6 +28,8 @@ function stored(m: LocalMessage): StoredMessage {
   return rest;
 }
 
+const mapValues = <A, B>(o: Record<string, A>, f: (a: A) => B): Record<string, B> => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]));
+
 /**
  * What a snapshot keeps of a room: the newest `LOCAL_MESSAGES_PER_ROOM` sent messages by seq. My own
  * messages that are not the server's copy yet (sending, failed, or acked while still holding their
@@ -51,7 +53,14 @@ function keptMessages(state: RoomState): LocalMessage[] {
 export async function saveRoomSnapshot(db: AccountDb, roomId: string, state: RoomState): Promise<void> {
   const kept = keptMessages(state);
   const files = new Set(kept.flatMap((m) => (m.filesGone ? [] : m.attachments.map((a) => a.id))));
-  const room: StoredRoom = { roomId, cursor: state.cursor, members: state.members };
+  const { pins } = state;
+  const room: StoredRoom = {
+    roomId,
+    cursor: state.cursor,
+    members: state.members,
+    // Whole messages, not only their ids: a pin is often older than what is kept above.
+    ...(pins && { pins: { version: pins.version, items: pins.items, copies: mapValues(pins.copies, stored) } }),
+  };
   await db.run('snapshot.save', async (d) => {
     const tx = d.transaction(['rooms', 'messages', 'thumbs'], 'readwrite');
     const req = txRequests(tx.done);
@@ -81,6 +90,7 @@ export async function loadRoomSnapshots(db: AccountDb): Promise<Record<string, R
         pendingOps: {},
         stale: false,
         members: room.members,
+        ...(room.pins && { pins: { ...room.pins, copies: mapValues(room.pins.copies, (m) => ({ ...m, status: 'sent' as const })) } }),
       };
     }
     await req.settled();

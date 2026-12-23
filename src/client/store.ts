@@ -1,7 +1,7 @@
 import { FORWARD_NOTE, WITH_NOTE } from '@/shared/forward';
 import { applyReaction, type ReactionState } from '@/shared/reactions';
 import type { AttachmentKind } from '@/shared/files';
-import type { Message, RoomEvent } from '@/shared/protocol';
+import type { Message, PinRef, RoomEvent, RoomPins } from '@/shared/protocol';
 
 /**
  * A file of my own message that the server has not confirmed yet. It has no server id: `localId` is only
@@ -37,6 +37,21 @@ export interface PendingOp {
   preview?: Message['linkPreview'];
 }
 
+/** The room's pins as this device knows them. */
+export interface PinnedState {
+  /** The cursor of the change they were last taken from: nothing older replaces them. */
+  version: number;
+  /** Pinned longest first. */
+  items: PinRef[];
+  /**
+   * The pinned messages by id, kept apart from `messages`: one may be far older than what is loaded, and the
+   * list has to stay without gaps for paging back. One that is missing has to be asked for (`pinsNeedLoad`).
+   */
+  copies: Record<string, LocalMessage>;
+  /** The last change that came in live (not while catching up), for the screen reader. Never stored. */
+  change?: { cursor: number; actor: string; kind: 'pin' | 'swap' | 'unpin' };
+}
+
 export interface RoomState {
   messages: Map<string, LocalMessage>;
   /** Message ids: server messages by seq, then local unsent ones in send order. */
@@ -49,6 +64,8 @@ export interface RoomState {
   /** A gap was seen: the app should `resync` this room (or reset it on a `reset` frame). */
   stale: boolean;
   members: Record<string, { lastReadSeq: number; lastDeliveredSeq: number }>;
+  /** Undefined until this device knows them. */
+  pins?: PinnedState;
 }
 
 export function emptyRoom(): RoomState {
@@ -235,15 +252,84 @@ export function loadInitial(state: RoomState, init: { cursor: number; messages: 
   return { ...merged, cursor, seen, stale: cursor < seen };
 }
 
+type Known = Pick<RoomState, 'messages' | 'pendingOps'>;
+
+/** This device was told the message was unsent, whether or not it is loaded. */
+const knownDeleted = (s: Known, id: string): boolean =>
+  (s.messages.get(id)?.deletedAt ?? null) !== null || s.pendingOps[id]?.deletedAt !== undefined;
+
+/** The loaded message when it is the server's copy, else the copy kept with the pins. */
+function pinSource(s: Known & Pick<RoomState, 'pins'>, id: string): LocalMessage | undefined {
+  const m = s.messages.get(id);
+  return m?.status === 'sent' && !m.localAttachments?.length ? m : s.pins?.copies[id];
+}
+
+/**
+ * The pins as `GET /pins`, a pin or an unpin answered them. An answer can come after newer events: it never
+ * replaces newer pins (it only fills in content they lack), undoes an edit, or brings an unsent message back.
+ * The room's cursor moves only with events.
+ */
+export function reconcilePins(state: RoomState, incoming: RoomPins): RoomState {
+  const cur = state.pins;
+  const newer = !cur || incoming.version >= cur.version;
+  const items = (newer ? incoming.pins : cur.items).filter((p) => !knownDeleted(state, p.messageId));
+  const answered = new Map(incoming.messages.map((m) => [m.id, m]));
+  const copies: PinnedState['copies'] = {};
+  for (const { messageId: id } of items) {
+    const known = pinSource(state, id);
+    const m = answered.get(id);
+    // Buffered edits apply here too, and stay buffered for when the message itself is loaded.
+    const copy = m ? mergeServerCopy(known, m, state.pendingOps).message : known;
+    if (copy) copies[id] = copy;
+  }
+  const { change } = cur ?? {};
+  return { ...state, pins: { version: newer ? incoming.version : cur.version, items, copies, ...(change && { change }) } };
+}
+
+/** The pins, or the content of one of them, still have to be asked for. */
+export function pinsNeedLoad(state: RoomState): boolean {
+  return !state.pins || state.pins.items.some((p) => !pinnedMessage(state, p.messageId));
+}
+
+export function pinnedMessage(state: RoomState, id: string): LocalMessage | undefined {
+  return state.messages.get(id) ?? state.pins?.copies[id];
+}
+
 type Draft = {
   messages: Map<string, LocalMessage>;
   order: string[];
   members: RoomState['members'];
   pendingOps: Record<string, PendingOp>;
+  pins: RoomState['pins'];
 };
 
-function applyOne(d: Draft, e: RoomEvent): void {
+/** Changes the copy of a pinned message, if there is one. */
+function editCopy(d: Draft, id: string, change: (m: LocalMessage) => LocalMessage): void {
+  const copy = d.pins?.copies[id];
+  if (d.pins && copy) d.pins = { ...d.pins, copies: { ...d.pins.copies, [id]: change(copy) } };
+}
+
+/** `live`: the event came alone, as it happened, not in a batch that catches this device up. */
+function applyPins(d: Draft, e: Extract<RoomEvent, { kind: 'room.pins' }>, live: boolean): void {
+  if (d.pins && e.cursor <= d.pins.version) return; // an answer already had it
+  const items = e.pins.filter((p) => !knownDeleted(d, p.messageId));
+  const copies: PinnedState['copies'] = {};
+  for (const { messageId: id } of items) {
+    const copy = pinSource(d, id);
+    if (copy) copies[id] = copy;
+  }
+  const had = d.pins?.items.map((p) => p.messageId);
+  const added = !!had && items.some((p) => !had.includes(p.messageId));
+  const removed = !!had && had.some((id) => !items.some((p) => p.messageId === id));
+  const kind = added ? (removed ? 'swap' : 'pin') : 'unpin';
+  d.pins = { version: e.cursor, items, copies, ...(live && (added || removed) && { change: { cursor: e.cursor, actor: e.actor, kind } }) };
+}
+
+function applyOne(d: Draft, e: RoomEvent, live: boolean): void {
   switch (e.kind) {
+    case 'room.pins':
+      applyPins(d, e, live);
+      return;
     case 'message.created': {
       const r = mergeServerCopy(d.messages.get(e.message.id), e.message, d.pendingOps);
       d.messages.set(e.message.id, r.message);
@@ -263,6 +349,7 @@ function applyOne(d: Draft, e: RoomEvent): void {
       return;
     }
     case 'message.edited': {
+      editCopy(d, e.id, (c) => (e.editedAt >= (c.editedAt ?? 0) ? { ...c, text: e.text, entities: e.entities, editedAt: e.editedAt } : c));
       const m = d.messages.get(e.id);
       if (!m) {
         const op = d.pendingOps[e.id] ?? {};
@@ -278,9 +365,15 @@ function applyOne(d: Draft, e: RoomEvent): void {
       const m = d.messages.get(e.id);
       if (m) d.messages.set(e.id, tombstone(m, e.deletedAt));
       else d.pendingOps = { ...d.pendingOps, [e.id]: { ...d.pendingOps[e.id], deletedAt: e.deletedAt } };
+      // The server sends no pins of its own for this: an unsent message is never pinned.
+      if (d.pins?.items.some((p) => p.messageId === e.id)) {
+        const { [e.id]: _gone, ...copies } = d.pins.copies;
+        d.pins = { ...d.pins, version: Math.max(d.pins.version, e.cursor), items: d.pins.items.filter((p) => p.messageId !== e.id), copies };
+      }
       return;
     }
     case 'message.preview': {
+      editCopy(d, e.id, (c) => ({ ...c, linkPreview: e.preview }));
       const m = d.messages.get(e.id);
       // A local copy that is not the server's yet takes it when the server's copy arrives, like an early edit.
       if (!m || m.status !== 'sent') d.pendingOps = { ...d.pendingOps, [e.id]: { ...d.pendingOps[e.id], preview: e.preview } };
@@ -303,7 +396,7 @@ function applyOne(d: Draft, e: RoomEvent): void {
  */
 export function applyEvents(state: RoomState, events: RoomEvent[]): RoomState {
   const sorted = [...events].sort((a, b) => a.cursor - b.cursor);
-  const d: Draft = { messages: new Map(state.messages), order: state.order, members: state.members, pendingOps: state.pendingOps };
+  const d: Draft = { messages: new Map(state.messages), order: state.order, members: state.members, pendingOps: state.pendingOps, pins: state.pins };
   let cursor = state.cursor;
   let seen = state.seen;
   let gap = false;
@@ -322,12 +415,12 @@ export function applyEvents(state: RoomState, events: RoomEvent[]): RoomState {
         continue;
       }
     }
-    applyOne(d, e);
+    applyOne(d, e, events.length === 1);
     cursor = e.cursor;
   }
   const stale = cursor < seen;
   if (cursor === state.cursor && seen === state.seen && stale === state.stale) return state;
-  return { ...state, messages: d.messages, order: d.order, members: d.members, pendingOps: d.pendingOps, cursor, seen, stale };
+  return { ...state, messages: d.messages, order: d.order, members: d.members, pendingOps: d.pendingOps, ...(d.pins && { pins: d.pins }), cursor, seen, stale };
 }
 
 /** HTTP confirmations can precede the room stream. Never advance the shared room cursor here. */

@@ -46,6 +46,21 @@ it('marks only the files the deleted account sent itself, and names every copy t
   expect(withoutFilesOf(before, null).state).toBe(before);
 });
 
+it('a pinned copy loses its files too, whether or not the message is loaded', () => {
+  const old = msg('old', 1, { attachments: [att('p')], linkPreview: preview });
+  const mine = msg('mine', 2, { senderId: 'me', attachments: [att('b')] });
+  const before = {
+    ...room(msg('text', 3)),
+    pins: { version: 3, items: [{ messageId: 'old', seq: 1, by: 'me', at: 1 }, { messageId: 'mine', seq: 2, by: 'me', at: 2 }], copies: { old, mine } },
+  };
+  const { state, urls } = withoutFilesOf(before, 'bob');
+  expect(urls).toEqual(['/api/files/p', '/api/files/p/thumb', '/api/files/card']);
+  expect(state.pins!.copies.old).toMatchObject({ filesGone: true, text: 'caption', attachments: [{ id: 'p', placeholder: null }], linkPreview: { image: null } });
+  expect(state.pins!.copies.mine).toBe(mine);
+  expect(state.pins!.items).toBe(before.pins.items);
+  expect(withoutFilesOf(state, 'bob').state).toBe(state);
+});
+
 it('a gone file is not in the viewer and can not be forwarded', () => {
   const gone = msg('m1', 1, { attachments: [att('a')], filesGone: true });
   const kept = msg('m2', 2, { senderId: 'me', attachments: [att('b')] });
