@@ -46,11 +46,11 @@ function keptMessages(state: RoomState): LocalMessage[] {
 /**
  * Stores the room as of `state` (spec 7.3): its newest messages, the cursor they were applied up to and
  * the members' read/delivered marks. It replaces the room's earlier rows, and the room's thumbs of any
- * message no longer kept go with them.
+ * message no longer kept, or whose files are gone, go with them.
  */
 export async function saveRoomSnapshot(db: AccountDb, roomId: string, state: RoomState): Promise<void> {
   const kept = keptMessages(state);
-  const files = new Set(kept.flatMap((m) => m.attachments.map((a) => a.id)));
+  const files = new Set(kept.flatMap((m) => (m.filesGone ? [] : m.attachments.map((a) => a.id))));
   const room: StoredRoom = { roomId, cursor: state.cursor, members: state.members };
   await db.run('snapshot.save', async (d) => {
     const tx = d.transaction(['rooms', 'messages', 'thumbs'], 'readwrite');

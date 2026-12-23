@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Attachment } from '@/shared/files';
 import { LOCAL_MESSAGES_PER_ROOM, THUMB_MAX_BYTES } from '@/shared/limits';
 import type { Message, RoomSummary, ServerMsg } from '@/shared/protocol';
-import type { Me } from '@/shared/types';
+import type { Me, Peer } from '@/shared/types';
 import { ApiError } from '@/client/api';
 import { AttachmentBody } from '@/client/components/AttachmentBubble';
 import type { ViewAttachment } from '@/client/lib/media';
@@ -882,4 +882,66 @@ it('treats membership as authoritative even with missing or stale summaries, nev
   vi.stubGlobal('fetch', fetchRooms);
   expect(await api.rooms()).toEqual([summary('r1'), { id: 'r2', unavailable: true }]);
   await expect(api.rooms()).rejects.toThrow('missing_membership');
+});
+
+describe('files of a deleted account', () => {
+  const peer = (over: Partial<Peer> = {}): Peer => ({ userId: 'u2', username: 'bob-aaaaaa', profileName: 'Bob', avatarId: null, online: false, roomId: 'r1', ...over });
+  const deleted = summary('r1', { peer: peer({ username: '', profileName: '' }), canSend: false });
+  /** Bob's photo and my own, both opened here before: thumbs kept, a blurred placeholder in the message. */
+  const photo = (id: string) => ({ ...file(id), placeholder: 'data:image/png;base64,AA' });
+  const theirs = msg(1, { type: 'attachment', attachments: [photo('bob')] });
+  const mine = msg(2, { type: 'attachment', senderId: 'A', attachments: [photo('mine')] });
+  const requests = () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{"error":"not_found"}', { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+
+  it('leave the device once the rooms list says the account is gone, and mine stay', async () => {
+    const seed = await enterAccount(me('A'));
+    await saveRoomList(seed.db!, [summary('r1', { peer: peer() })]);
+    await saveRoomSnapshot(seed.db!, 'r1', roomWith([theirs, mine], 2));
+    await putThumb(seed.db!, 'bob', 'r1', jpeg());
+    await putThumb(seed.db!, 'mine', 'r1', jpeg());
+    seed.close();
+
+    const fetchMock = requests();
+    apiMock.rooms.mockResolvedValue([deleted]);
+    const local = await openLocalAccount('A');
+    await mount(local, me('A'));
+
+    // In the room: Bob's photo is marked gone, mine is as it was.
+    await vi.waitFor(() => expect(rooms.states.r1!.messages.get('m1')!.filesGone).toBe(true));
+    expect(rooms.states.r1!.messages.get('m2')!.filesGone).toBeUndefined();
+    // The browser's own copies are replaced by the server's answer.
+    await vi.waitFor(() => expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.cache])).toEqual([['/api/files/bob', 'reload'], ['/api/files/bob/thumb', 'reload']]));
+    // And the database keeps neither the thumb nor the blurred placeholder.
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+    await vi.waitFor(async () => expect(await getThumb(local.db!, 'bob')).toBeNull());
+    expect(await getThumb(local.db!, 'mine')).not.toBeNull();
+    const kept = (await loadRoomSnapshots(local.db!)).r1!;
+    expect(kept.messages.get('m1')).toMatchObject({ filesGone: true, text: theirs.text, attachments: [{ id: 'bob', placeholder: null }] });
+    expect(kept.messages.get('m2')).toEqual({ ...mine, status: 'sent' });
+  });
+
+  it('are gone too in history loaded from the server afterwards', async () => {
+    const fetchMock = requests();
+    apiMock.rooms.mockResolvedValue([deleted]);
+    apiMock.history.mockResolvedValue([{ ...theirs, attachments: [photo('older')] }, mine]);
+    await mount(accountWithoutCache('A'), me('A'));
+    await act(async () => rooms.openRoom('r1'));
+    expect(rooms.states.r1!.messages.get('m1')!.filesGone).toBe(true);
+    expect(rooms.states.r1!.messages.get('m2')!.filesGone).toBeUndefined();
+    await vi.waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/files/older', '/api/files/older/thumb']));
+  });
+
+  it('stay while the friend still has an account', async () => {
+    const fetchMock = requests();
+    apiMock.rooms.mockResolvedValue([summary('r1', { peer: peer(), canSend: false })]);
+    apiMock.history.mockResolvedValue([theirs]);
+    await mount(accountWithoutCache('A'), me('A'));
+    await act(async () => rooms.openRoom('r1'));
+    expect(rooms.states.r1!.messages.get('m1')!.filesGone).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

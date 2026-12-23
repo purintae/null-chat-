@@ -1,0 +1,72 @@
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import type { Attachment } from '@/shared/files';
+import { FORWARDED } from '@/shared/forward';
+import { AttachmentBody } from '@/client/components/AttachmentBubble';
+import { withoutFilesOf } from '@/client/lib/deletedFiles';
+import { viewAttachments } from '@/client/lib/media';
+import { canForward } from '@/client/lib/messageActions';
+import { viewerItems } from '@/client/lib/viewer';
+import { emptyRoom, loadInitial, type LocalMessage } from '@/client/store';
+
+const att = (id: string, over: Partial<Attachment> = {}): Attachment => ({
+  id, kind: 'image', mime: 'image/jpeg', size: 10, name: null, width: 100, height: 50, durationMs: null, placeholder: 'data:image/png;base64,AA', hasThumb: true, ...over,
+});
+const msg = (id: string, seq: number, over: Partial<LocalMessage> = {}): LocalMessage =>
+  ({
+    id, roomId: 'r', seq, senderId: 'bob', type: 'attachment', text: 'caption', entities: [], attachmentIds: [], attachments: [],
+    replyToId: null, forwardedFrom: null, threadId: null, flags: 0, linkPreview: null, createdAt: seq, editedAt: null, deletedAt: null, status: 'sent', ...over,
+  }) as LocalMessage;
+const room = (...messages: LocalMessage[]) => loadInitial(emptyRoom(), { cursor: messages.length, messages });
+const preview = { url: 'https://example.com', title: 'Title', description: null, siteName: null, image: { id: 'card', width: 1, height: 1 } };
+
+beforeAll(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it('marks only the files the deleted account sent itself, and names every copy to forget', () => {
+  const before = room(
+    msg('photo', 1, { attachments: [att('a'), att('doc', { kind: 'file', mime: 'application/pdf', hasThumb: false })] }),
+    msg('link', 2, { linkPreview: preview }),
+    msg('text', 3),
+    msg('mine', 4, { senderId: 'me', attachments: [att('b')] }),
+    // Someone else's file may live on: the server is asked each time it shows, and it is never kept here.
+    msg('passed-on', 5, { flags: FORWARDED, attachments: [att('c')] }),
+  );
+  const { state, urls } = withoutFilesOf(before, 'bob');
+  expect(urls).toEqual(['/api/files/a', '/api/files/a/thumb', '/api/files/doc', '/api/files/card']);
+  expect(state.messages.get('photo')).toMatchObject({ filesGone: true, text: 'caption', attachments: [{ id: 'a', placeholder: null }, { id: 'doc' }] });
+  expect(state.messages.get('link')!.linkPreview).toEqual({ ...preview, image: null });
+  for (const id of ['text', 'mine', 'passed-on']) expect(state.messages.get(id)).toBe(before.messages.get(id));
+  // Nothing left to do: the same state comes back, so nothing renders or saves again.
+  expect(withoutFilesOf(state, 'bob')).toEqual({ state, urls: [] });
+  expect(withoutFilesOf(state, 'bob').state).toBe(state);
+  expect(withoutFilesOf(before, null).state).toBe(before);
+});
+
+it('a gone file is not in the viewer and can not be forwarded', () => {
+  const gone = msg('m1', 1, { attachments: [att('a')], filesGone: true });
+  const kept = msg('m2', 2, { senderId: 'me', attachments: [att('b')] });
+  expect(viewerItems([gone, kept], 'a')).toMatchObject({ items: [{ id: 'b' }], index: -1 });
+  expect(canForward(gone)).toBe(false);
+  expect(canForward(kept)).toBe(true);
+});
+
+it('the bubble says the file was deleted, with no picture, no link and no request', async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const { state } = withoutFilesOf(room(msg('m1', 1, { attachments: [att('a'), att('doc', { kind: 'file', mime: 'application/pdf', name: 'plan.pdf', hasThumb: false })] })), 'bob');
+  const files = viewAttachments(state.messages.get('m1')!);
+  await act(async () =>
+    root.render(<AttachmentBody roomId="r" messageId="m1" mine={false} files={files} tabStop overlayTime={null} upload={undefined} onOpenMedia={() => {}} onCancel={() => {}} />),
+  );
+  expect(host.textContent!.match(/ไฟล์นี้ถูกลบแล้ว/g)).toHaveLength(2);
+  expect(host.querySelectorAll('img, a')).toHaveLength(0);
+  expect(host.querySelector('button')!.disabled).toBe(true);
+  expect(fetchMock).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
