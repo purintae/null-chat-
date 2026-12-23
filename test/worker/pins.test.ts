@@ -1,6 +1,8 @@
-import { env, runInDurableObject } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import type { RoomEvent } from '../../src/shared/protocol';
+import type { RoomEvent, RoomPins } from '../../src/shared/protocol';
+import { befriend } from './files-helpers';
+import { del, get, openSocket, ORIGIN, post, put, signup, type TestSocket } from './helpers';
 
 type Room = Awaited<ReturnType<typeof fixture>>['room'];
 const uuid = () => crypto.randomUUID();
@@ -171,4 +173,114 @@ it('pins change no unread count, no last message and no activity', async () => {
   expect(await room.summary(b)).toMatchObject(before);
   const hub = env.USER_HUB.get(env.USER_HUB.idFromName(b));
   expect((await hub.activityPage(null, 30)).rows).toHaveLength(0);
+});
+
+// ---- over HTTP ----
+
+async function friends() {
+  const [ann, bo] = [await signup('Ann'), await signup('Bo')];
+  const roomId = await befriend(ann, bo);
+  const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
+  const say = async (text: string) => {
+    const id = uuid();
+    await room.send(ann.user.id, { id, text });
+    return id;
+  };
+  return { ann, bo, roomId, room, say, path: (id?: string) => `/api/rooms/${roomId}/pins${id ? `/${id}` : ''}` };
+}
+const read = async (res: Response | Promise<Response>) => {
+  const r = await res;
+  return { status: r.status, body: (await r.json()) as RoomPins & { error?: string; pins: unknown } };
+};
+const idsIn = (p: RoomPins) => p.pins.map((x) => x.messageId);
+
+it('pins over HTTP: put, get, replace, delete', async () => {
+  const { ann, bo, say, path } = await friends();
+  const [m1, m2, m3, m4] = [await say('1'), await say('2'), await say('3'), await say('4')];
+  for (const m of [m1, m2, m3]) expect((await put(path(m), {}, ann.cookie)).status).toBe(200);
+  const listed = await get(path(), bo.cookie);
+  expect(listed.headers.get('Cache-Control')).toBe('no-store');
+  const now = (await listed.json()) as RoomPins;
+  expect(idsIn(now)).toEqual([m1, m2, m3]);
+  expect(await read(put(path(m4), {}, bo.cookie))).toEqual({ status: 409, body: { error: 'full', pins: now } });
+  const swapped = await read(put(path(m4), { replace: m1 }, bo.cookie));
+  expect(swapped.status).toBe(200);
+  expect(idsIn(swapped.body)).toEqual([m2, m3, m4]);
+  expect(idsIn((await read(del(path(m3), ann.cookie))).body)).toEqual([m2, m4]);
+});
+
+it('a stranger gets 404 for all three, whether or not the room exists', async () => {
+  const { ann, say, path, roomId } = await friends();
+  const m1 = await say('1');
+  await put(path(m1), {}, ann.cookie);
+  const cat = await signup('Cat');
+  for (const call of [(p: string) => get(p.replace(`/${m1}`, ''), cat.cookie), (p: string) => put(p, {}, cat.cookie), (p: string) => del(p, cat.cookie)]) {
+    const real = await read(call(path(m1)));
+    expect(real).toEqual({ status: 404, body: { error: 'not_found' } });
+    expect(await read(call(path(m1).replace(roomId, uuid())))).toEqual(real);
+  }
+  expect((await get(path())).status).toBe(401);
+});
+
+it('bad input is 400', async () => {
+  const { ann, say, path } = await friends();
+  const m1 = await say('1');
+  const raw = (body: string) => SELF.fetch(`${ORIGIN}${path(m1)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Origin: ORIGIN, Cookie: ann.cookie }, body });
+  expect((await raw('{')).status).toBe(400);
+  expect((await raw('null')).status).toBe(400);
+  expect((await put(path(m1), { replace: 5 }, ann.cookie)).status).toBe(400);
+  expect((await put(path(m1), { replace: 'x'.repeat(65) }, ann.cookie)).status).toBe(400);
+  expect((await put(path('x'.repeat(65)), {}, ann.cookie)).status).toBe(400);
+  expect((await del(path('x'.repeat(65)), ann.cookie)).status).toBe(400);
+  expect((await put(path(uuid()), {}, ann.cookie)).status).toBe(404);
+  expect(idsIn((await read(get(path(), ann.cookie))).body)).toEqual([]);
+});
+
+it.each([
+  ['unfriending', (f: Awaited<ReturnType<typeof friends>>) => del(`/api/friends/${f.bo.user.id}`, f.ann.cookie)],
+  ['blocking', (f: Awaited<ReturnType<typeof friends>>) => post(`/api/friends/${f.bo.user.id}/block`, {}, f.ann.cookie)],
+])('after %s the pins can be read and not changed, on both sides', async (_, close) => {
+  const f = await friends();
+  const [m1, m2] = [await f.say('1'), await f.say('2')];
+  await put(f.path(m1), {}, f.ann.cookie);
+  expect((await close(f)).ok).toBe(true);
+  for (const { cookie } of [f.ann, f.bo]) {
+    expect((await put(f.path(m2), {}, cookie)).status).toBe(403);
+    expect((await del(f.path(m1), cookie)).status).toBe(403);
+    expect(idsIn((await read(get(f.path(), cookie))).body)).toEqual([m1]);
+  }
+});
+
+it('both devices get one room.pins frame, and no activity', async () => {
+  const { ann, bo, say, path } = await friends();
+  const m1 = await say('1');
+  const sockets = [await openSocket(ann.cookie), await openSocket(bo.cookie)];
+  await put(path(m1), {}, ann.cookie);
+  await say('after');
+  for (const s of sockets) {
+    const kinds: string[] = [];
+    while (!kinds.includes('message.created')) kinds.push(...(await framesOf(s)));
+    expect(kinds).toEqual(['room.pins', 'message.created']);
+    s.ws.close();
+  }
+});
+/** The kinds in the next frame that says something about a room or the activity list. */
+async function framesOf(s: TestSocket): Promise<string[]> {
+  for (;;) {
+    const m = await s.next();
+    if (m.t === 'events') return m.events.map((e) => e.kind);
+    if (m.t.startsWith('activity')) return [m.t];
+  }
+}
+
+it('deleting the account leaves its pins readable to the friend, who can not change them', async () => {
+  const { ann, bo, say, path } = await friends();
+  const [m1, m2] = [await say('1'), await say('2')];
+  await put(path(m1), {}, ann.cookie);
+  const admin = await signup('Admin');
+  await env.DB.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').bind(admin.user.id).run();
+  expect((await del(`/api/admin/users/${ann.user.id}`, admin.cookie)).status).toBe(204);
+  expect((await read(get(path(), bo.cookie))).body).toMatchObject({ pins: [{ messageId: m1, by: ann.user.id }], messages: [{ text: '1' }] });
+  expect((await put(path(m2), {}, bo.cookie)).status).toBe(403);
+  expect((await del(path(m1), bo.cookie)).status).toBe(403);
 });
