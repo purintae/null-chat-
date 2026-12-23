@@ -2,7 +2,7 @@
 
 **Design Spec V.0.1 · Jean Review ผ่านแล้ว · แผน 3 · Direct Chat · 23 ธันวาคม 2569**
 
-**สถานะ 23 ธ.ค. 2569** Jean Review ผ่าน เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-pinned-messages-plan.md) ดู[ผลทดสอบ](#local-results) ยังไม่ขึ้น Dev และยังไม่ลองบน iPhone จริง
+**สถานะ 23 ธ.ค. 2569** Jean Review ผ่าน เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-pinned-messages-plan.md) ดู[ผลทดสอบ](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `e28a6079` จุดย้อนกลับ `1a410adc` รอ Jean ลองบน iPhone จริง ยังไม่ขึ้น Production
 
 ปักข้อความสำคัญในห้องไว้ใต้หัวห้องได้สูงสุด 3 ข้อความ ทั้งสองคนเห็นหมุดชุดเดียวกัน ปักและเอาออกได้เท่ากัน แตะแถบเพื่อไปที่ข้อความนั้น แล้วแถบเลื่อนไปหมุดถัดไป
 
