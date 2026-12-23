@@ -104,10 +104,16 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-18 | `ebc9b597` | PR #34 ships Message Reactions V.0.4 with one choice per person per message, explicit removal and unchanged Seen status on replacement | No D1 changes. ChatRoom normalizes legacy choices on read and UserHub compacts Activity on startup. |
 | 2026-12-19 | `a6b9e882` | PR #36 ships Forward Message V.0.5 in direct chats and isolates Liquid Glass buttons across overlays | 0006 adds forward sessions, quota windows, delivery receipts and attachment indexes. |
 | 2026-12-23 | `3f637567` | PR #38 closes a direct room for both sides when an account is deleted; a room left open by an earlier deletion closes when the remaining friend next loads their rooms | No D1 changes. ChatRoom only updates existing `can_send` values. |
+| 2026-12-23 | `74a7433b` | PR #40 removes a deleted account's directly sent files from the friend's device (thumbs, blurred placeholders and the browser's cached copies), and tells friends about a deletion only after its files are gone | No D1 changes. Devices update their own IndexedDB copy. |
 
-The current deploy (`3f637567`, main `0f7861a`) passed health, sign-in shell, asset and signed-out API checks.
-It can roll back to `a6b9e882` with `npx wrangler rollback a6b9e882 --env production`; no migrations ran. The
-D1 recovery reference before it is 2026-12-23T04:51:24Z. Rooms it has closed stay closed after a rollback.
+The current deploy (`74a7433b`, main `da16885`) passed health, sign-in shell, asset and signed-out API checks.
+It can roll back to `3f637567` with `npx wrangler rollback 3f637567 --env production`; no migrations ran. The
+D1 recovery reference before it is 2026-12-23T05:04:23Z. Copies already dropped from a device do not come back.
+Right after a deploy the edge can serve the previous `/sw.js` for a few seconds; check it again before acting on it.
+
+The PR #38 deploy (`3f637567`, main `0f7861a`) can roll back to `a6b9e882` with
+`npx wrangler rollback a6b9e882 --env production`; no migrations ran. The D1 recovery reference before it is
+2026-12-23T04:51:24Z. Rooms it has closed stay closed after a rollback.
 
 The PR #36 deploy (`a6b9e882`, main `a6b8471`) passed health, sign-in shell, asset and signed-out Forward checks.
 The pre-migration D1 recovery reference is 2026-12-19T04:10:10Z. The exact bookmark is kept outside Git.
