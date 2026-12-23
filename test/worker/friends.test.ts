@@ -377,7 +377,7 @@ describe('admin delete account', () => {
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM relationships').first<{ n: number }>()).toEqual({ n: 0 });
     expect(await roomIds()).toEqual([roomId]);
     expect(await canSend(roomId!, a.user.id)).toBe(0);
-    expect(await canSend(roomId!, b.user.id)).toBe(1); // b's own flag is untouched; a is just gone
+    expect(await canSend(roomId!, b.user.id)).toBe(0); // nobody is left to read what b would send
     expect((await lists(b)).friends).toEqual([]);
   });
 

@@ -63,6 +63,14 @@ roomRoutes.get('/rooms', async (c) => {
       : Promise.resolve<Record<string, boolean>>({}),
   ]);
 
+  // A peer with no user row is a deleted account. Close a room its deletion left open to me.
+  const leftOpen = live.filter((x) => x.r.kind === 'direct' && x.other && x.canSend && !names.has(x.other.userId));
+  await Promise.allSettled(leftOpen.map((x) => roomStub(c.env, x.r.id).setCanSend(me, false)));
+  for (const x of leftOpen) {
+    x.canSend = false;
+    x.s.members = x.s.members.map((m) => (m.userId === me ? { ...m, canSend: false } : m));
+  }
+
   const rooms = live.map(({ r, s, other, canSend }): RoomSummary => {
     // Presence is for friends only: both members may send.
     const showOnline = !!other && canSend && other.canSend;
