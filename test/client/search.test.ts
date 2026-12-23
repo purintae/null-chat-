@@ -104,6 +104,33 @@ describe('row lines', () => {
     expect(rowLines(m, ['ประชุม', 'q4']).map((l) => l.kind)).toEqual(['text', 'file']);
   });
 
+  it('a long name or title is cut to where its word is', () => {
+    const deep = `${'ก'.repeat(180)} กล้อง`;
+    for (const m of [message({ linkPreview: card(deep) }), message({ attachments: [file(deep)] })]) {
+      const [line] = rowLines(m, ['กล้อง']);
+      const all = joined(line!.pieces);
+      expect(all.startsWith('…')).toBe(true);
+      expect(all.indexOf('กล้อง')).toBeGreaterThan(0);
+      expect(all.indexOf('กล้อง')).toBeLessThan(60);
+      expect(line!.pieces).toContainEqual(hit('กล้อง'));
+    }
+  });
+
+  it('a word already shown does not hold the cut away from the new one', () => {
+    const title = `ประชุม ${'ก'.repeat(150)} q4`;
+    const lines = rowLines(message({ text: 'ประชุม', linkPreview: card(title) }), ['ประชุม', 'q4']);
+    expect(lines.map((l) => l.kind)).toEqual(['text', 'link']);
+    expect(joined(lines[1]!.pieces).indexOf('q4')).toBeGreaterThan(0);
+    expect(joined(lines[1]!.pieces).indexOf('q4')).toBeLessThan(60);
+    expect(lines[1]!.pieces).toContainEqual(hit('q4'));
+  });
+
+  it('a word too far along the text line to be in view still brings its file', () => {
+    const text = `ประชุม ${'ก'.repeat(112)} q4`;
+    const lines = rowLines(message({ text, attachments: [file('q4.pdf')] }), ['ประชุม', 'q4']);
+    expect(shown(lines)).toEqual([['text', text], ['file', 'q4.pdf']]);
+  });
+
   it('no file line for a picture or for files that are gone', () => {
     const picture = message({ text: 'img', attachments: [file('img_1.jpg', 'image')] });
     expect(rowLines(picture, ['img']).map((l) => l.kind)).toEqual(['text']);
