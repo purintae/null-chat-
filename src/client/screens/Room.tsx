@@ -19,6 +19,7 @@ import { usePages } from '../components/room/usePages';
 import { usePinActions } from '../components/room/usePinActions';
 import { usePinnedBar } from '../components/room/usePinnedBar';
 import { usePanel } from '../components/room/usePanel';
+import { useQuotes } from '../components/room/useQuotes';
 import { peerDisplayName } from '../copy';
 import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
@@ -70,7 +71,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { react, refreshRooms, currentRoom, loadPins, openRoom, goTo, toLatest, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, currentRoom, loadPins, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -347,7 +348,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       syncScroll(lastId);
       return;
     }
-    if (to) {
+    if (to && nearBottom.current && (!paused.current || paused.current.lastId === lastId)) {
+      // At the end it is the end that stays: a quote that grew in view would push the last message down.
+      el.scrollTop = el.scrollHeight;
+      if (paused.current) paused.current.top = el.scrollTop;
+    } else if (to) {
       const added = putBack(el, to.row);
       // Covered (a pinned message's sheet): the place to come back to has moved with it.
       if (paused.current) paused.current.top += added;
@@ -467,8 +472,16 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     seenFailures.current = failures;
   }, [failures]);
 
-  const target = useComposerTarget((id) => state !== undefined && isUnsent(state, id), roomOpen);
+  // Unsent as this device was told, or as the message says itself when it is asked for only now.
+  const target = useComposerTarget((id) => state !== undefined && (isUnsent(state, id) || !!findMessage(state, id)?.deletedAt), roomOpen);
   const { replyId, editing } = target;
+  /** What the reply shows of its message is kept first: the reply outlives the older stretch it was begun in. */
+  function reply(id: string) {
+    keepQuote(roomId, id);
+    target.reply(id);
+  }
+  // Not while the room is loaded again: that drops the answers on their way, and what is missing is asked for after it.
+  useQuotes({ roomId, state, shown: shown ?? null, replyId, online: connected && ready, holdPlace });
   // Files dropped on the room join the composer's tray (desktop spec 7.4), when the attach menu would work:
   // the composer is there, its summary is known (`waiting`) and no message is being edited.
   const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null, (files) => addFiles.current?.(files));
@@ -484,7 +497,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     meId: me.id,
     peerName,
     roomOpen,
-    onReply: target.reply,
+    onReply: reply,
     onEdit: target.edit,
     unsend: (id) => unsend(roomId, id),
   });
@@ -514,7 +527,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     }
   }, [outboxStatus, state?.messages]);
   const typingNow = typingUsers(roomId).length > 0;
+  // The bar is there for as long as a reply is set: a message must never go out as a reply the reader can not see.
   const replyTarget = state && replyId ? findMessage(state, replyId) : undefined;
+  const replyTo = replyId === null ? null : {
+    id: replyId,
+    name: replyTarget ? (replyTarget.senderId === me.id ? 'คุณ' : peerName) : '',
+    text: replyTarget ? messageSnippet(replyTarget, 80) : 'ข้อความต้นทาง',
+  };
 
   function closePanel(restoreFocus: boolean) {
     panel.close();
@@ -596,7 +615,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
           onJump={(id) => void jumpTo(id)}
           onOpenMenu={menu.openMenu}
           onForward={openForward}
-          onReply={target.reply}
+          onReply={reply}
         />
       </div>
     );
@@ -701,7 +720,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
               roomId={roomId}
               disabledReason={banner === 'offline' ? 'offline' : null}
               waiting={!summary}
-              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: messageSnippet(replyTarget, 80) } : null}
+              replyTo={replyTo}
               editing={editing}
               onSend={(text) => {
                 const ok = send(roomId, text, replyId ?? undefined);

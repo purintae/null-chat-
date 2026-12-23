@@ -19,8 +19,8 @@ interface Props {
   disabledReason: 'offline' | null;
   /** The room's summary is not known yet (so neither is canSend): the field and send wait. */
   waiting: boolean;
-  /** Set while replying: name and short text of the original. */
-  replyTo: { name: string; text: string } | null;
+  /** Set while replying: the original's id, and its name and short text (which can come later, or change). */
+  replyTo: { id: string; name: string; text: string } | null;
   /** Set while editing one of my messages. */
   editing: { id: string; text: string } | null;
   onSend(text: string): boolean;
@@ -90,10 +90,11 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     setError(null);
     area.current?.focus({ preventScroll: true });
   }, [editingId, editingText]);
-  const replyKey = replyTo?.text;
+  // A new reply takes the focus; new words in the same one do not.
+  const replyId = replyTo?.id;
   useEffect(() => {
-    if (replyKey !== undefined) area.current?.focus({ preventScroll: true });
-  }, [replyKey]);
+    if (replyId !== undefined) area.current?.focus({ preventScroll: true });
+  }, [replyId]);
 
   // iPhone: a tap that focuses the field makes iOS scroll the whole page to reveal it, and useKeyboardInsets
   // then fights that scroll (the room "bounces"). So the first tap focuses the field itself, with

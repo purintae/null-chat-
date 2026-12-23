@@ -13,7 +13,8 @@ import type { RoomState } from '@/client/store';
 
 /**
  * One room with a friend (Mint) in the real shell, over a fake API and a socket the test drives, as in
- * roomCatchUp.test.tsx: a laid-out list (every row 50 px, a 600 px list, the composer's top at 550 px).
+ * roomCatchUp.test.tsx: a laid-out list (a row 50 px unless the test says otherwise, a 600 px list, the composer's
+ * top at 550 px).
  * Importing it installs the mocks and the before/after hooks of the test file: import it before the app's code.
  */
 const apiMock = vi.hoisted(() => ({
@@ -114,18 +115,21 @@ export const BAR_TOP = 550;
 /**
  * `anchoring`: as Chrome does by itself (scroll anchoring), rows added above what is on screen move the list
  * with them the next time its layout is read. Safari leaves the list where it was.
+ * `heightOf`: a row's height, asked each time the layout is read, so it can go by what the row shows.
  */
-export const list = { scrollTop: 0, anchoring: false };
-let anchor: { row: Element; offset: number } | null = null;
+export const list = { scrollTop: 0, anchoring: false, heightOf: (_row: HTMLElement): number => ROW };
+/** Where row `i` starts, from the top of the first one. */
+const startOf = (i: number) => rows().slice(0, i).reduce((sum, row) => sum + list.heightOf(row), 0);
+let anchor: { row: HTMLElement; offset: number } | null = null;
 const holdAnchor = () => {
-  const i = Math.floor(list.scrollTop / ROW);
-  const row = rows()[i];
-  anchor = row ? { row, offset: i * ROW - list.scrollTop } : null;
+  let bottom = 0;
+  const row = rows().find((el) => (bottom += list.heightOf(el)) > list.scrollTop);
+  anchor = row ? { row, offset: bottom - list.heightOf(row) - list.scrollTop } : null;
 };
 const settleAnchor = () => {
   if (!list.anchoring || !anchor) return;
-  const i = rows().indexOf(anchor.row as HTMLElement);
-  if (i >= 0) list.scrollTop = i * ROW - anchor.offset;
+  const i = rows().indexOf(anchor.row);
+  if (i >= 0) list.scrollTop = startOf(i) - anchor.offset;
 };
 export const scroller = () => document.querySelector<HTMLElement>('[data-chat-scroller]');
 const isScroller = (el: Element) => el.hasAttribute('data-chat-scroller');
@@ -156,7 +160,7 @@ export const resizeHeader = (by: number) =>
     header.grown += by;
     for (const o of [...observers]) if ([...o.els].some(isHeader)) o.cb();
   });
-export const contentHeight = () => Math.max(VIEW, header.grown + rows().length * ROW);
+export const contentHeight = () => Math.max(VIEW, header.grown + startOf(rows().length));
 const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
 /** Where a message's row starts, from the top of the list as it is scrolled now. */
 export const topOf = (id: string) => document.getElementById(`msg-${id}`)!.getBoundingClientRect().top;
@@ -183,6 +187,7 @@ beforeEach(() => {
   FakeWS.all = [];
   list.scrollTop = 0;
   list.anchoring = false;
+  list.heightOf = () => ROW;
   anchor = null;
   Object.assign(header, { height: 100, grown: 0 });
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
@@ -217,8 +222,9 @@ beforeEach(() => {
       if (isScroller(this)) return rect(0, VIEW);
       if (this.style.bottom === 'var(--kb, 0px)') return rect(BAR_TOP, VIEW);
       const i = rows().indexOf(this);
-      const top = header.grown + i * ROW - list.scrollTop;
-      return i < 0 ? rect(0, 0) : rect(top, top + ROW);
+      if (i < 0) return rect(0, 0);
+      const top = header.grown + startOf(i) - list.scrollTop;
+      return rect(top, top + list.heightOf(this));
     }),
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return isHeader(this) ? header.height : 0;
