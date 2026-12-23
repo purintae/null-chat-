@@ -1,8 +1,8 @@
 # Null[Chat] — เติมรายการให้เองตอนขึ้นบรรทัดใหม่
 
-**Design Spec V.0.2 · ผ่าน iPhone แล้ว รอขึ้น Production · แผน 3 · Direct Chat · 23 ธันวาคม 2569**
+**Design Spec V.0.2 · ขึ้น Production แล้ว · แผน 3 · Direct Chat · 23 ธันวาคม 2569**
 
-**สถานะ 23 ธ.ค. 2569** Jean อนุมัติ V.0.1 แล้ว เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-list-continuation-plan.md) V.0.2 เปลี่ยนเฉพาะวิธีทำภายใน พฤติกรรมเหมือนที่อนุมัติ ดู[ผลทดสอบ Local](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `5171302a` จุดย้อนกลับ `e28a6079` Jean ลองบน iPhone แล้วแจ้งว่าผ่าน
+**สถานะ 23 ธ.ค. 2569** Jean อนุมัติ V.0.1 แล้ว เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-23-list-continuation-plan.md) V.0.2 เปลี่ยนเฉพาะวิธีทำภายใน พฤติกรรมเหมือนที่อนุมัติ ดู[ผลทดสอบ Local](#local-results) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `5171302a` จุดย้อนกลับ `e28a6079` Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ขึ้น [Production](https://chatbynull.site) แล้วในรุ่น `95d023ce` จาก [PR #44](https://github.com/purintae/null-chat-/pull/44)
 
 พิมพ์ `- ` หรือ `1. ` แล้วขึ้นบรรทัดใหม่ แอปเติม `- ` หรือเลขถัดไปให้ ข้อความที่ส่งยังเป็นตัวอักษรธรรมดา
 
