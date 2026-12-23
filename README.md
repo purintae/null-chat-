@@ -103,11 +103,16 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-18 | `87c12b61` | PR #32 adds Message Reactions and shared Activity seen state in direct chats | No D1 changes. ChatRoom adds a SQLite column and an outbox table on initialization. |
 | 2026-12-18 | `ebc9b597` | PR #34 ships Message Reactions V.0.4 with one choice per person per message, explicit removal and unchanged Seen status on replacement | No D1 changes. ChatRoom normalizes legacy choices on read and UserHub compacts Activity on startup. |
 | 2026-12-19 | `a6b9e882` | PR #36 ships Forward Message V.0.5 in direct chats and isolates Liquid Glass buttons across overlays | 0006 adds forward sessions, quota windows, delivery receipts and attachment indexes. |
+| 2026-12-23 | `3f637567` | PR #38 closes a direct room for both sides when an account is deleted; a room left open by an earlier deletion closes when the remaining friend next loads their rooms | No D1 changes. ChatRoom only updates existing `can_send` values. |
 
-The current deploy (`a6b9e882`, main `a6b8471`) passed health, sign-in shell, asset and signed-out Forward checks.
+The current deploy (`3f637567`, main `0f7861a`) passed health, sign-in shell, asset and signed-out API checks.
+It can roll back to `a6b9e882` with `npx wrangler rollback a6b9e882 --env production`; no migrations ran. The
+D1 recovery reference before it is 2026-12-23T04:51:24Z. Rooms it has closed stay closed after a rollback.
+
+The PR #36 deploy (`a6b9e882`, main `a6b8471`) passed health, sign-in shell, asset and signed-out Forward checks.
 The pre-migration D1 recovery reference is 2026-12-19T04:10:10Z. The exact bookmark is kept outside Git.
 Migration 0006 is additive. Leave it in place during a Worker recovery.
-**Shared files need reference-aware cleanup.** The previous Worker (`ebc9b597`) can delete an R2 object
+**Shared files need reference-aware cleanup.** Workers before `a6b9e882` (such as `ebc9b597`) can delete an R2 object
 that a forwarded message still uses. Once files have been forwarded, prefer a corrective deploy that
 retains the live-reference check in `src/worker/files/service.ts` and the cleanup in `src/worker/forward.ts`.
 
