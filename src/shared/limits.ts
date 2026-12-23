@@ -38,6 +38,8 @@ export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;
 /** Bound a recovery lookup independently of the length of the chat history. */
 export const RECOVERY_BATCH = 32;
 export const MESSAGE_MAX = 4000;
+/** Pinned messages in one room, shared by its members. */
+export const PINS_MAX = 3;
 
 /** A device further behind than this many room events reloads instead of replaying. */
 export const SYNC_GAP_MAX = 500;

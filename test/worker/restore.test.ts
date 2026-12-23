@@ -287,6 +287,8 @@ describe('ChatRoom PITR RPCs', () => {
     expect(await stub.send('alice', { id: uuid(), text: 'lost' })).toEqual({ ok: false, reason: 'invalid' });
     expect(await stub.edit('alice', (await stub.history('alice', {}))[0]!.id, 'edited')).toMatchObject({ ok: false });
     expect(await stub.unsend('alice', (await stub.history('alice', {}))[0]!.id)).toMatchObject({ ok: false });
+    expect(await stub.pin('alice', (await stub.history('alice', {}))[0]!.id)).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await stub.unpin('alice', (await stub.history('alice', {}))[0]!.id)).toEqual({ ok: false, reason: 'not_allowed' });
     await stub.mark('bob', 'read', 1);
     expect(await rejection(stub, (i) => i.setCanSend('bob', false))).toBe(true);
     expect(await rejection(stub, (i) => i.init('x', []))).toBe(true);

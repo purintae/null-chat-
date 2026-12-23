@@ -33,6 +33,22 @@ export interface Message {
   deletedAt: number | null;
 }
 
+/** One pinned message: which, who pinned it and when. */
+export interface PinRef {
+  messageId: string;
+  seq: number;
+  by: string;
+  at: number;
+}
+
+/** A room's pins, the one pinned longest first, and their messages in the same order. */
+export interface RoomPins {
+  /** The cursor of the event that last changed them; 0 when there never was one. */
+  version: number;
+  pins: PinRef[];
+  messages: Message[];
+}
+
 export type RoomEvent =
   | { cursor: number; kind: 'message.reaction'; id: string; change: ReactionChange | null }
   | { cursor: number; kind: 'message.created'; message: Message }
@@ -40,6 +56,8 @@ export type RoomEvent =
   | { cursor: number; kind: 'message.deleted'; id: string; deletedAt: number }
   /** The message's link preview changed (null: it has none any more). */
   | { cursor: number; kind: 'message.preview'; id: string; preview: LinkPreview | null }
+  /** Every pin the room has now, without their content; `actor` is who changed them. */
+  | { cursor: number; kind: 'room.pins'; pins: PinRef[]; actor: string }
   | { cursor: number; kind: 'member.read'; userId: string; seq: number }
   | { cursor: number; kind: 'member.delivered'; userId: string; seq: number };
 
