@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { PINS_MAX } from '@/shared/limits';
 import type { PinRef } from '@/shared/protocol';
-import { messageSnippet } from '../../lib/media';
+import { pinText } from '../../lib/pins';
+import { short } from '../../lib/room';
 import { useRoomActions } from '../../rooms';
 import { isUnsent, pinnedMessage, type RoomState } from '../../store';
 import { useConfirm } from '../../ui/confirm';
@@ -26,8 +27,7 @@ export function usePinActions(o: { roomId: string; state: RoomState | undefined;
 
   async function mayReplace(id: string, oldest: PinRef): Promise<boolean> {
     const now = currentRoom(roomId);
-    const message = now && pinnedMessage(now, oldest.messageId);
-    const words = message ? messageSnippet(message, 60) : '…';
+    const words = short(pinText(now && pinnedMessage(now, oldest.messageId)), 60);
     const by = oldest.by === o.meId ? 'คุณ' : ` ${o.peerName} `;
     const stop = new AbortController();
     asking.current = { ids: [id, oldest.messageId], stop };

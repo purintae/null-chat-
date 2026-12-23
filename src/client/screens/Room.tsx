@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
 import { DropOverlay } from '../components/room/DropOverlay';
+import { PinnedBar } from '../components/room/PinnedBar';
 import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
 import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
 import { focusAfterPasswordSet, usePasswordNudge } from '../components/room/PasswordNudge';
@@ -17,14 +18,16 @@ import { useMessageMenu } from '../components/room/useMessageMenu';
 import { usePinActions } from '../components/room/usePinActions';
 import { usePanel } from '../components/room/usePanel';
 import { peerDisplayName } from '../copy';
+import { cycleNext, cycleOn, pinChangeText, pinnedByText, pinText, type Cycle } from '../lib/pins';
 import { useFileDrop } from '../lib/fileDrop';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
 import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
+import type { PinRef } from '@/shared/protocol';
 import { useNav } from '../nav/NavProvider';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
-import { pinsNeedLoad, type LocalMessage } from '../store';
+import { pinnedMessage, pinsNeedLoad, type LocalMessage } from '../store';
 import { useSession } from '../session';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
@@ -36,6 +39,7 @@ const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อค
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
+const NO_PINS: readonly PinRef[] = [];
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -87,6 +91,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
   const [anchor, setAnchor] = useState<number | null | undefined>(undefined);
   const [highlight, setHighlight] = useState<string | null>(null);
+  const ringTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // The header's scroll edge starts shown: a room opens scrolled to its end, and an edge that faded
   // in after the first scroll left messages bare under the title while the page slid in.
   const [atTop, setAtTop] = useState(false);
@@ -329,17 +334,66 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       toast('ไม่พบข้อความต้นทาง');
       return;
     }
+    await showMessage(id);
+  }
+
+  /** Scrolls to a loaded message and rings it for a moment; resolves once it is on screen. */
+  function showMessage(id: string): Promise<void> {
     prependSnap.current = null;
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const el = scroller.current;
-        const target = document.getElementById(`msg-${id}`);
-        if (el && target) scrollInList(el, target, 'center');
-        setHighlight(id);
-        setTimeout(() => setHighlight((h) => (h === id ? null : h)), 1500);
-      }),
+    return new Promise((done) =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const el = scroller.current;
+          const target = document.getElementById(`msg-${id}`);
+          if (el && target) scrollInList(el, target, 'center');
+          setHighlight(id);
+          // One timer: that of an earlier visit to the same message must not cut this one short.
+          clearTimeout(ringTimer.current);
+          ringTimer.current = setTimeout(() => setHighlight(null), 1500);
+          done();
+        }),
+      ),
     );
   }
+
+  // The pinned bar goes round the room's pins, newest first (lib/pins); where it is belongs to this visit.
+  const pins = state?.pins?.items ?? NO_PINS;
+  const [storedCycle, setCycle] = useState<Cycle | null>(null);
+  const cycle = cycleOn(storedCycle, pins);
+  if (cycle !== storedCycle) setCycle(cycle);
+  const pinsNow = useRef(pins);
+  useLayoutEffect(() => {
+    pinsNow.current = pins;
+  });
+  const onTheWay = useRef(false);
+  const [going, setGoing] = useState(false);
+
+  async function goToPin(viaKeyboard: boolean) {
+    // Not before the room's own first scroll, which would move the list away again.
+    if (!cycle || !settled || onTheWay.current) return;
+    const id = cycle.shown;
+    onTheWay.current = true;
+    setGoing(true);
+    try {
+      if (!(await ensureMessage(roomId, id))) {
+        toast('ไม่พบข้อความต้นทาง');
+        return;
+      }
+      await showMessage(id);
+      // As a link does: Enter on the message then opens its menu. A finger's focus stays where it is.
+      if (viaKeyboard) document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      setCycle((c) => (c?.shown === id ? cycleNext(c, pinsNow.current) : c));
+    } finally {
+      onTheWay.current = false;
+      setGoing(false);
+    }
+  }
+
+  // What the friend just did to the pins, for a screen reader: only what happens while the room is open, and
+  // not what I did on another device. The bar itself says it to everyone else.
+  const change = state?.pins?.change;
+  const [oldChange] = useState(change?.cursor);
+  const pinNews = change && change.cursor !== oldChange && change.actor !== me.id ? pinChangeText(change, peerName) : '';
 
   const jumped = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -366,9 +420,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     if (message) forward.open(message);
   };
   const pinActions = usePinActions({ roomId, state, meId: me.id, peerName });
-  const pinItems = state?.pins?.items;
   const menu = useMessageMenu({
-    pins: pinItems && roomOpen && status === 'open' ? { has: (id) => pinItems.some((p) => p.messageId === id), ...pinActions } : undefined,
+    pins: state?.pins && roomOpen && status === 'open' ? { has: (id) => pins.some((p) => p.messageId === id), ...pinActions } : undefined,
     onForward: openForward,
     messages: state?.messages ?? NO_MESSAGES,
     meId: me.id,
@@ -431,11 +484,25 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   let subtitle: string | undefined;
   if (summary && !closed) subtitle = typingNow ? 'กำลังพิมพ์…' : peer && isOnline(peer) ? 'ออนไลน์' : undefined;
 
+  const shownPin = cycle ? pins.findIndex((p) => p.messageId === cycle.shown) : -1;
+  const pinnedBar = ready && shownPin >= 0 && (
+    <PinnedBar
+      index={shownPin}
+      count={pins.length}
+      text={pinText(pinnedMessage(state, pins[shownPin]!.messageId))}
+      by={pinnedByText(pins[shownPin]!.by, me.id, peerName, peer?.username === '')}
+      busy={going}
+      onGo={(viaKeyboard) => void goToPin(viaKeyboard)}
+      onGoneFocused={() => focusAfterPasswordSet(false, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current })?.focus({ preventScroll: true })}
+    />
+  );
+
   const below =
-    notice || nudge ? (
+    notice || nudge || pinnedBar ? (
       <div className="flex flex-col gap-[8px]">
         {notice}
         {nudge}
+        {pinnedBar}
       </div>
     ) : null;
 
@@ -489,6 +556,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       onClickCapture={desktop ? () => void (toggledNow.current = false) : undefined}
       onClick={desktop ? () => void (!toggledNow.current && panelOpen && layout === 'wide' && closePanel(false)) : undefined}
     >
+      <p role="status" data-pin-news className="sr-only">
+        {/* A new node each time, so the same words twice in a row are read out twice. */}
+        {pinNews && <span key={change?.cursor}>{pinNews}</span>}
+      </p>
+
       <div ref={topBar} className="absolute inset-x-0 z-10" style={{ top: 'var(--vv-top, 0px)' }}>
         <NavBar
           onBack={nav.back}

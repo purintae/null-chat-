@@ -57,6 +57,7 @@ const TEXT_PAIRS: [string, string][] = [
   ['on-primary', 'danger'],
   ['ink', 'attention'],
   ['sub', 'surface'],
+  ['ink', 'surface'],
   // A menu out of a `secondary` button (menuTriggerProps in src/client/ui/Button.tsx) is glass in
   // `chip`: its rows in `ink`, a row's second line in `sub`, a destructive one in `danger`.
   ['ink', 'chip'],
