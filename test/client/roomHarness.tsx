@@ -163,6 +163,11 @@ export const resizeHeader = (by: number) =>
     header.height += by;
     for (const o of [...observers]) if ([...o.els].some(isHeader)) o.cb();
   });
+/** `el` has another size: whoever watches it hears of it. */
+export const resized = (el: Element) =>
+  act(async () => {
+    for (const o of [...observers]) if (o.els.has(el)) o.cb();
+  });
 export const contentHeight = () => Math.max(VIEW, headerGrown() + startOf(rows().length) + list.under);
 /** Before anything of the layout is read. */
 const clamp = () => void (list.scrollTop = Math.min(list.scrollTop, contentHeight() - VIEW));
@@ -228,6 +233,14 @@ beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (isScroller(this)) return rect(0, VIEW);
       if (this.style.bottom === 'var(--kb, 0px)') return rect(BAR_TOP, VIEW);
+      // The scroll-down button, 44 px and 8 px over the composer.
+      if (this.style.bottom.startsWith('calc(var(--bar-bottom')) return rect(BAR_TOP - 52, BAR_TOP - 8);
+      // A found word: 20 px in the middle of its row.
+      const marked = this.tagName === 'MARK' && this.closest<HTMLElement>('[id^="msg-"]');
+      if (marked) {
+        const { top, height } = marked.getBoundingClientRect();
+        return rect(top + (height - 20) / 2, top + (height + 20) / 2);
+      }
       const i = rows().indexOf(this);
       if (i < 0) return rect(0, 0);
       clamp();

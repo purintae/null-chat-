@@ -140,6 +140,6 @@ describe('row lines', () => {
 });
 
 it('Marked wraps only the hits, and the words read on as one sentence', () => {
-  const html = renderToStaticMarkup(createElement(Marked, { text: 'ไปประชุมกัน', words: ['ประชุม'], on: 'page' }));
+  const html = renderToStaticMarkup(createElement(Marked, { text: 'ไปประชุมกัน', words: ['ประชุม'] }));
   expect(html).toMatch(/^ไป<mark class="[^"]*font-bold[^"]*">ประชุม<\/mark>กัน$/);
 });

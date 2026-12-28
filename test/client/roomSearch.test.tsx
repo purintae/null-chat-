@@ -2,7 +2,7 @@ import { act, useEffect, useRef, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message, RoomEvent, SearchResult } from '@/shared/protocol';
-import { apiMock, byRole, choose, click, connect, contentHeight, drop, event, frames, held, list, ME, msg, nav, openMenu, openRoom, pinsOf, range, reads, receive, resizeHeader, ROW, scroller, settle, summary, text, toasts, topOf, VIEW } from './roomHarness';
+import { apiMock, byRole, choose, click, connect, contentHeight, drop, event, frames, held, list, ME, msg, nav, openMenu, openRoom, pinsOf, range, reads, receive, resized, resizeHeader, ROW, scroller, settle, summary, text, toasts, topOf, VIEW } from './roomHarness';
 import { ApiError, type HistoryQuery } from '@/client/api';
 import type { Attachment } from '@/shared/files';
 import { FORWARDED } from '@/shared/forward';
@@ -81,6 +81,8 @@ const deleted = (cursor: number, seq: number): RoomEvent => ({ cursor, kind: 'me
 /** The results' own list, laid out: a row 60 px, a 600 px window on them. */
 const RESULT = 60;
 let resultsTop = 0;
+/** What a keyboard covers of the results: their padding. */
+let under = 0;
 const isPanel = (el: Element) => el.hasAttribute('data-search-results');
 const spies: { mockRestore(): void }[] = [];
 /** Over the harness's own layout, which knows the room's list only. */
@@ -105,6 +107,20 @@ beforeEach(() => {
   layOut('scrollTop', () => resultsTop);
   layOut('scrollHeight', () => Math.max(VIEW, rowsShown().length * RESULT));
   layOut('clientHeight', () => VIEW);
+  under = 0;
+  const boxes = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  const boxOf = boxes.getMockImplementation()!;
+  boxes.mockImplementation(function (this: HTMLElement) {
+    const i = rowsShown().indexOf(this);
+    if (i < 0) return boxOf.call(this);
+    const top = i * RESULT - resultsTop;
+    return { top, bottom: top + RESULT, height: RESULT } as DOMRect;
+  });
+  const styleOf = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+    const style = styleOf(el, pseudo);
+    return isPanel(el) ? new Proxy(style, { get: (t, p) => (p === 'paddingTop' ? '0px' : p === 'paddingBottom' ? `${under}px` : Reflect.get(t, p, t)) }) : style;
+  });
 });
 // Before the harness takes its own away.
 afterEach(() => {
@@ -913,7 +929,8 @@ describe('going to a result', () => {
   });
 
   it('a message taller than the screen shows from its top, or the found word when that is further down', async () => {
-    list.heightOf = (row) => (row.id === `msg-${id(1_200)}` ? 3_000 : ROW);
+    let tall = 1_200;
+    list.heightOf = (row) => (row.id === `msg-${id(tall)}` ? (tall === 1_200 ? 3_000 : 700) : ROW);
     /** How far down in its bubble the word is. */
     let down = 100;
     const layout = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
@@ -927,10 +944,33 @@ describe('going to a result', () => {
     await searched([4_990, 1_200]);
     await go(1);
     expect(topOf(id(1_200))).toBe(0);
-    await tap(newer());
-    down = 2_000;
-    await tap(older());
-    expect(topOf(id(1_200))).toBe((VIEW - 20) / 2 - 2_000);
+    const again = async (at: number) => {
+      down = at;
+      await tap(newer());
+      await tap(older());
+      return topOf(id(1_200));
+    };
+    const word = (VIEW - 20) / 2;
+    expect(await again(2_000)).toBe(word - 2_000);
+    // Over the composer, whose top is at 550: under "ไปข้อความล่าสุด" (498 to 542), and just clear of it.
+    expect(await again(490)).toBe(word - 490);
+    expect(await again(477)).toBe(0);
+    // And in the fade of the header.
+    expect(await again(10)).toBe(word - 10);
+
+    // Near the end of the room there is no such button, and still the fade of the composer, from 522 on.
+    special[4_995] = { text: 'ประชุม 4995' };
+    apiMock.search.mockResolvedValue(found([at(4_995), at(4_990)]));
+    tall = 4_995;
+    down = 495;
+    await act(async () => field().focus());
+    await searchFor('ประชุม 499');
+    await go(0);
+    expect([latest(), topOf(id(4_995))]).toEqual([undefined, 0]);
+    down = 510;
+    await act(async () => field().focus());
+    await go(0);
+    expect(topOf(id(4_995))).toBe(word - 510);
   });
 
   it('the words are marked in every part of the message, and its links lead where they did', async () => {
@@ -1051,6 +1091,38 @@ describe('going to a result', () => {
     // Other words begin at the top.
     await searchFor('ประชุ');
     expect(resultsTop).toBe(0);
+  });
+
+  it('the list that comes back shows the visited row, scrolled no further than that takes', async () => {
+    await searched(range(4_951, 4_990).reverse());
+    await go(3);
+    const list = async () => {
+      await act(async () => field().focus());
+      const row = rowsShown().find((el) => el.getAttribute('aria-current') === 'true')!;
+      return [rowsShown().indexOf(row), resultsTop];
+    };
+    for (let i = 0; i < 20; i++) await tap(older());
+    // Row 23, from 1,380 to 1,440: its end at the end of what shows.
+    expect(await list()).toEqual([23, 1_440 - VIEW]);
+    // A keyboard that comes with the field takes 300 px of that, and the row stays in what is left.
+    under = 300;
+    await resized(panel()!);
+    expect(resultsTop).toBe(1_440 - VIEW + 300);
+    // Not once the reader has scrolled.
+    await scrollResults(700);
+    under = 350;
+    await resized(panel()!);
+    expect(resultsTop).toBe(700);
+    under = 0;
+
+    // Above: clear of the header's fade.
+    await scrollResults(1_500);
+    await go(30);
+    for (let i = 0; i < 20; i++) await tap(newer());
+    expect(await list()).toEqual([10, 600 - 28]);
+    // One that shows leaves the list where it was.
+    await go(11);
+    expect(await list()).toEqual([11, 600 - 28]);
   });
 
   it('the field gives up a step that is on its way', async () => {
@@ -1351,6 +1423,45 @@ describe('going to a result', () => {
   });
 
   it.each([
+    ['their answer first, then the message', 'words', true],
+    ['the message first, then their answer', 'message', true],
+    ['their answer, and no message', 'words', false],
+  ] as const)('newer words are dropped at the tap on a row of the ones before: %s', async (_, first, lands) => {
+    await searched([4_990, 1_200]);
+    // This search does not hear that it was given up, and has the tapped row as well.
+    let answerNewer!: () => void;
+    apiMock.search.mockImplementation(() => new Promise((ok) => (answerNewer = () => ok(found([meeting(1_200, { text: 'ประชุมใหญ่' })])))));
+    await searchFor('ประชุมใหญ่');
+    const asks = asked().length;
+    const load = hold();
+    await go(1);
+    // The rows, the field and the marks agree from the tap on.
+    const agree = () => expect([field().value, asked().length]).toEqual(['ประชุม', asks]);
+    agree();
+    expect([rowsShown().length, marked()[0]]).toEqual([2, 'ประชุม']);
+    const message = () => (lands ? load.release() : load.refuse(new ApiError(503, 'unavailable')));
+    const steps = [message, () => act(async () => answerNewer())];
+    for (const step of first === 'words' ? steps.reverse() : steps) {
+      await step();
+      agree();
+    }
+    await settle(1_000);
+    agree();
+    if (lands) expect([count(), marks()]).toEqual(['2/2', [`${id(1_200)}: ประชุม`]]);
+    else expect([toasts(), rowsShown().length]).toEqual([[FAILED], 2]);
+  });
+
+  it('newer words that are answered already are not touched by the tap', async () => {
+    await searched([4_990, 4_980]);
+    apiMock.search.mockResolvedValue(found([at(4_980)]));
+    await searchFor('ประชุม 4980');
+    const asks = asked().length;
+    await go(0);
+    await settle(1_000);
+    expect([field().value, count(), asked().length]).toEqual(['ประชุม 4980', '1/1', asks]);
+  });
+
+  it.each([
     ['before they are asked for', 0],
     ['while they are asked for', 300],
   ])('a row of the words before is gone to with those words: the newer ones are dropped, %s', async (_, ms) => {
@@ -1440,9 +1551,10 @@ describe('going to a result', () => {
     beforeEach(() => {
       grown = 0;
       vi.stubGlobal('visualViewport', vv);
-      const real = window.getComputedStyle.bind(window);
-      vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-        const style = real(el, pseudo);
+      const styles = vi.spyOn(window, 'getComputedStyle');
+      const styleOf = styles.getMockImplementation()!;
+      styles.mockImplementation((el, pseudo) => {
+        const style = styleOf(el, pseudo);
         if (!el.hasAttribute('data-chat-scroller')) return style;
         const padding: Record<PropertyKey, string> = { paddingTop: `${grown}px`, paddingBottom: `${window.innerHeight - vv.height}px` };
         return new Proxy(style, { get: (t, p) => padding[p as string] ?? Reflect.get(t, p, t) });

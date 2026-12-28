@@ -93,3 +93,10 @@ it('a found word is marked in the title, all of which then shows, and in neither
   await show(p, ['สวัสดี']);
   expect([host.querySelector('mark'), title().className.includes('line-clamp-2')]).toEqual([null, true]);
 });
+
+it("the title's lines stand further apart as its text grows", async () => {
+  await show(base, ['หัวข้อ']);
+  const title = host.querySelector('mark')!.parentElement!;
+  // A line height in px stays as it is at twice the text size, and the lines overlap.
+  expect(title.className).toMatch(/\btext-secondary\/\[[\d.]+\](?= |$)/);
+});

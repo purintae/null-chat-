@@ -125,13 +125,14 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const downButton = useRef<HTMLDivElement>(null);
   const didInitialScroll = useRef(false);
   const nearBottom = useRef(true);
   const lastScrollTop = useRef(-1);
   const prevLast = useRef<string | undefined>(undefined);
   /** Set just before the rows change, for the layout effect right after. */
   const place = useRef<Place | null>(null);
-  const { centre, keep: keepCentred, scrolled: centredScrolled, release: releaseCentred } = useCentred(scroller, bottomBar);
+  const { centre, keep: keepCentred, scrolled: centredScrolled, release: releaseCentred } = useCentred({ list: scroller, topBar, bottomBar, down: downButton });
 
   // The right panel (desktop spec 5.4): not on the phone, where the title opens the friend's page.
   const layout = useLayout();
@@ -877,7 +878,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       */}
       {listOpen && <SearchResults search={search} field={searchField} meId={me.id} peerName={peerName} going={going} onGo={results.go} onTop={setAtTop} />}
       {(old || showDown) && !listOpen && (
-        <div className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
+        <div ref={downButton} className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
           <ScrollDownButton count={unseen} old={old} onClick={scrollToEnd} />
         </div>
       )}

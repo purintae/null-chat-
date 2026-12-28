@@ -235,7 +235,7 @@ export function MessageItem(p: Props) {
   };
   const linked = useMemo(() => (caption === null ? null : splitLinks(caption)), [caption]);
   const { words } = p;
-  const marked = (text: string) => (words ? <Marked text={text} words={words} on={mine ? 'mine' : 'peer'} /> : text);
+  const marked = (text: string) => (words ? <Marked text={text} words={words} /> : text);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.target !== e.currentTarget || !menuable) return;

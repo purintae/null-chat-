@@ -328,7 +328,7 @@ function FileRow({ a, mine, words, tabStop, upload, onCancel, onOpen }: { a: Vie
   const circle = `grid size-[40px] shrink-0 place-items-center rounded-full ${mine ? 'bg-on-mine/15' : 'bg-bg'}`;
   const row = 'flex w-[262px] max-w-full items-center gap-[12px] px-[12px] py-[10px]';
   // A file without a name was not found by the word that stands in for it.
-  const name = <MarkedName text={a.name ?? 'ไฟล์'} words={a.name === null ? undefined : words} on={mine ? 'mine' : 'peer'} className="text-secondary font-bold [overflow-wrap:anywhere]" />;
+  const name = <MarkedName text={a.name ?? 'ไฟล์'} words={a.name === null ? undefined : words} className="text-secondary font-bold [overflow-wrap:anywhere]" />;
 
   const body = uploading ? (
     <>

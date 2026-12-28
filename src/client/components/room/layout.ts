@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { viewportInsets } from '../../lib/keyboard';
+import { FADE } from '../../ui/TopBar';
 
 /**
  * The room's floating bars and the keyboard set CSS variables on the room's root, which the
@@ -182,14 +183,16 @@ export function putBack(list: HTMLElement, held: HeldRow): number {
 
 /**
  * Scrolls the list (never the page: no scrollIntoView, which also scrolls every scrollable
- * ancestor) so `target` sits at the top of what shows between the bars, or in its middle.
+ * ancestor) so `target` sits at the top of what shows between the bars, or in its middle; `nearest`: only as
+ * far as it takes to show, clear of the header's fade.
  */
-export function scrollInList(list: HTMLElement, target: HTMLElement, align: 'start' | 'center') {
+export function scrollInList(list: HTMLElement, target: HTMLElement, align: 'start' | 'center' | 'nearest') {
   const style = getComputedStyle(list);
   const padTop = parseFloat(style.paddingTop) || 0;
   const padBottom = parseFloat(style.paddingBottom) || 0;
   const box = target.getBoundingClientRect();
   const offset = box.top - list.getBoundingClientRect().top;
-  const want = align === 'start' ? padTop : Math.max(padTop, padTop + (list.clientHeight - padTop - padBottom - box.height) / 2);
-  list.scrollTop += offset - want;
+  const last = list.clientHeight - padBottom - box.height;
+  const want = { start: padTop, center: Math.max(padTop, (padTop + last) / 2), nearest: Math.max(padTop + FADE, Math.min(offset, last)) }[align];
+  if (offset !== want) list.scrollTop += offset - want;
 }

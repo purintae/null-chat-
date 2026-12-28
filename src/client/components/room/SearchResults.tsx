@@ -9,6 +9,7 @@ import type { LocalMessage } from '../../store';
 import { Button } from '../../ui/Button';
 import { ROW_PRESSABLE } from '../../ui/ListRow';
 import { Pieces } from '../../ui/Marked';
+import { scrollInList, useResize } from './layout';
 import type { RoomSearch } from './useRoomSearch';
 
 export const SEARCH_OFFLINE = 'ออฟไลน์อยู่ ค้นหาได้เมื่อกลับมาออนไลน์';
@@ -79,10 +80,11 @@ const Row = memo(function Row({
         </span>
         {lines.map(({ of, pieces }, i) => (
           // The lines stand far enough apart, and the last px is clipped, so the tall marks of a third line do not show.
+          // Those of the first line need 2 px over it, which move nothing.
           <span key={i} className="flex w-full items-start gap-[6px] text-secondary leading-[1.6] text-ink">
             {of && <of.icon aria-hidden className="mt-[0.27em] size-[1.07em] shrink-0 text-sub" />}
-            <span className="line-clamp-2 min-w-0 [clip-path:inset(0_0_1px)] [overflow-wrap:anywhere]">
-              <Pieces pieces={pieces} on="page" />
+            <span className="-mt-[2px] line-clamp-2 min-w-0 pt-[2px] [clip-path:inset(0_0_1px)] [overflow-wrap:anywhere]">
+              <Pieces pieces={pieces} />
             </span>
           </span>
         ))}
@@ -152,14 +154,28 @@ export function SearchResults({
     if (latest.current.going === null) latest.current.onGo(id, viaKeyboard);
   }, []);
 
-  // The same list again, after a result was looked at: where the reader left it. Other words: from its top.
+  /** Where the list stands to show the row that was visited, until the reader scrolls it. */
+  const shown = useRef<number | null>(null);
+  function showVisited() {
+    const el = list.current!;
+    const row = el.querySelector<HTMLElement>('[aria-current]');
+    if (row) scrollInList(el, row, 'nearest');
+    shown.current = el.scrollTop;
+  }
+  // The same list again, after a result was looked at: where the reader left it, but with that result's row in
+  // view, which may be many steps from there. Other words: from its top.
   useLayoutEffect(() => {
     const el = list.current!;
-    const top = listPlace.current.words === words ? listPlace.current.top : 0;
-    el.scrollTop = top;
-    onTop(top <= 0);
+    const again = listPlace.current.words === words;
+    el.scrollTop = again ? listPlace.current.top : 0;
+    if (again) showVisited();
+    onTop(el.scrollTop <= 0);
     return () => void (listPlace.current = { words, top: el.scrollTop });
   }, [words, listPlace, onTop]);
+  // The keyboard that comes with the field takes its room from the list a moment later.
+  useResize(list, () => {
+    if (list.current!.scrollTop === shown.current) showVisited();
+  });
 
   // After a failure only its button asks again.
   function loadNext() {

@@ -35,6 +35,11 @@ export interface RoomSearch {
   /** `viaKeyboard`: it was closed with a key, whose focus has to go on somewhere. */
   close(viaKeyboard?: boolean): void;
   showList(): void;
+  /**
+   * The reader takes one of the rows: newer words, typed and not answered yet, are dropped, and the field has the
+   * words of the rows again.
+   */
+  settle(): void;
   arrived(id: string): void;
   setQuery(q: string): void;
   /** Asks at once for what is typed, if it is still waiting to be asked for. */
@@ -226,17 +231,19 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
     open: () => setMode('list'),
     close,
     showList: () => setMode('list'),
+    settle: () => {
+      // An answer that has only just come counts, even if its rows are not drawn yet.
+      const now = latest.current.found;
+      if (!now || now.key === key) return;
+      giveUp();
+      setQueryNow(now.query);
+    },
     arrived: (id) => {
       // Not `rows`: it may be of a page that has only just come.
       const message = latest.current.found?.messages.find((m) => m.id === id);
       if (!message) return;
       setAt({ id, seq: message.seq });
       setMode('at');
-      // Newer words were typed, and not answered yet: the reader took a result of the ones before, so those it is.
-      if (found && found.key !== key) {
-        giveUp();
-        setQueryNow(found.query);
-      }
     },
     setQuery: (q) => {
       const line = oneLine(q);

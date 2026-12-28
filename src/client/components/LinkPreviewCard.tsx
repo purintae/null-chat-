@@ -72,7 +72,7 @@ export function LinkPreviewCard(p: {
             {siteLine(preview)}
           </span>
           {title !== '' && (
-            <MarkedName dir="auto" text={title} words={p.words} on={mine ? 'mine' : 'peer'} className="text-secondary/[20px] font-bold [overflow-wrap:anywhere]" />
+            <MarkedName dir="auto" text={title} words={p.words} className="text-secondary/[1.334] font-bold [overflow-wrap:anywhere]" />
           )}
           {description !== '' && (
             <span dir="auto" className={`line-clamp-2 text-caption [overflow-wrap:anywhere] ${meta}`}>

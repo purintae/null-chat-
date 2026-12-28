@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import css from '../../src/client/styles.css?raw';
 import { FAILED_BUBBLE_OPACITY, MINE_QUOTE_INSET } from '@/client/lib/room';
-import { MARK_TONE } from '@/client/ui/Marked';
+import { MARK } from '@/client/ui/Marked';
 import { TAB_ICON } from '@/client/ui/TabBar';
 
 // Reads the real stylesheet so future token edits are guarded (no copied table).
@@ -152,12 +152,19 @@ describe('tab bar: the selected icon', () => {
   }
 });
 
-// A found word (search) is bold on its own fill: in a result row, and in a peer's bubble and mine.
+// A found word (search) is bold, in the colour of the words around it, on a fill of that same colour laid thinly
+// over what they lie on: a result row (`chip` under a pointer), a peer's bubble and mine. Thai tone marks stick out
+// of any fill, so a mark that had a colour of its own would lose them.
 it('marks pass AA in both themes on the page and both bubbles', () => {
-  for (const [on, className] of Object.entries(MARK_TONE)) {
-    const fill = /\bbg-([a-z-]+)/.exec(className)![1]!;
-    const text = /\btext-([a-z-]+)/.exec(className)![1]!;
-    for (const p of [light, dark]) expect(contrast(p[text]!, p[fill]!), on).toBeGreaterThanOrEqual(4.5);
+  expect(MARK).toContain('text-inherit');
+  const alpha = Number(/\bbg-current\/(\d+)\b/.exec(MARK)![1]) / 100;
+  for (const [text, under] of [['ink', 'bg'], ['ink', 'chip'], ['ink', 'bubble-peer'], ['on-mine', 'bubble-mine']] as const) {
+    for (const [mode, p] of [['light', light], ['dark', dark]] as const) {
+      const fill = over(p[text]!, p[under]!, alpha);
+      expect(contrast(p[text]!, fill), `${mode}: ${text} on its mark on ${under}`).toBeGreaterThanOrEqual(4.5);
+      // It is seen: `chip` on the dark page, 1.3, was not.
+      expect(contrast(fill, p[under]!), `${mode}: the mark on ${under}`).toBeGreaterThanOrEqual(1.45);
+    }
   }
 });
 

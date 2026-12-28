@@ -161,7 +161,11 @@ export function useSearchTrips(o: {
         search.setQuery(q);
       },
     },
-    go: (id, viaKeyboard) => void travel(() => id, viaKeyboard),
+    go: (id, viaKeyboard) =>
+      void travel(() => {
+        search.settle();
+        return id;
+      }, viaKeyboard),
     older: () => void travel(() => near?.older?.id ?? nextPage()),
     newer: () => near?.newer && void travel(() => near.newer!.id),
     canOlder: near !== null && (near.older !== undefined || search.more),
