@@ -1125,6 +1125,20 @@ describe('going to a result', () => {
     expect(await list()).toEqual([11, 600 - 28]);
   });
 
+  it('new words leave the list at its top, also when the keyboard goes', async () => {
+    await searched([4_970, 4_960]);
+    await go(1);
+    // Back with the visited row in view, the list at its very top.
+    await act(async () => field().focus());
+    // It is a result of the next words too, further down than the screen.
+    apiMock.search.mockResolvedValue(found(range(4_941, 4_990).reverse().map((seq) => meeting(seq))));
+    await searchFor('ประชุ');
+    const visited = () => rowsShown().findIndex((el) => el.getAttribute('aria-current') === 'true');
+    expect([rowsShown().length, visited(), resultsTop]).toEqual([50, 30, 0]);
+    await resized(panel()!);
+    expect(resultsTop).toBe(0);
+  });
+
   it('the field gives up a step that is on its way', async () => {
     await searched([4_990, 1_200]);
     await go(0);
@@ -1575,6 +1589,55 @@ describe('going to a result', () => {
       expect(topOf(id(1_200))).toBe(MIDDLE);
     });
 
+    it.each([['Safari', false], ['Chrome, which anchors the list itself', true]])('what the room does to the list meanwhile is no scroll of the reader (%s)', async (_, anchoring) => {
+      list.anchoring = anchoring;
+      // A quote takes a line more once its words are here.
+      list.heightOf = (row) => (/ข้อความ 30\d/.test(row.textContent!) ? ROW + 30 : ROW);
+      let originals!: (m: Message[]) => void;
+      apiMock.lookup.mockImplementation(() => new Promise((ok) => (originals = ok)));
+      for (const n of [0, 1, 2]) special[1_190 + n] = { replyToId: id(300 + n) };
+      await searched([4_990, 1_200]);
+      await keyboard(300);
+      await go(1);
+      await act(async () => originals([300, 301, 302].map(at)));
+      expect(topOf(id(1_200))).toBe((VIEW - 300 - ROW) / 2);
+      await keyboard(0);
+      expect(topOf(id(1_200))).toBe(MIDDLE);
+    });
+
+    it('over it, with the list of results open again, the room comes back to the message where it was', async () => {
+      list.heightOf = (row) => (/ข้อความ 300/.test(row.textContent!) ? ROW + 30 : ROW);
+      let originals!: (m: Message[]) => void;
+      apiMock.lookup.mockImplementation(() => new Promise((ok) => (originals = ok)));
+      special[1_190] = { replyToId: id(300) };
+      await searched([4_990, 1_200]);
+      await go(1);
+      await act(async () => field().focus());
+      expect(panel()).not.toBeNull();
+      await act(async () => originals([at(300)]));
+      // Long enough for the message to be let go.
+      await settle(2_000);
+      await click(cancel());
+      expect([panel(), topOf(id(1_200))]).toEqual([null, MIDDLE]);
+    });
+
+    it('but what the reader does before it is one', async () => {
+      list.heightOf = (row) => (/ข้อความ 300/.test(row.textContent!) ? ROW + 30 : ROW);
+      let originals!: (m: Message[]) => void;
+      apiMock.lookup.mockImplementation(() => new Promise((ok) => (originals = ok)));
+      special[1_190] = { replyToId: id(300) };
+      await searched([4_990, 1_200]);
+      await keyboard(300);
+      await go(1);
+      // The browser has not told of this scroll yet.
+      list.scrollTop += 40;
+      const top = topOf(id(1_200));
+      await act(async () => originals([at(300)]));
+      expect(topOf(id(1_200))).toBe(top);
+      await keyboard(0);
+      expect(topOf(id(1_200))).toBe(top);
+    });
+
     it('near the end too, where the list gets shorter with the keyboard and can not stay where it stood', async () => {
       // Seven from the end: just far enough up to stand in the middle.
       await searched([4_994, 4_960]);
@@ -1610,6 +1673,34 @@ describe('going to a result', () => {
       grown = 48;
       await resizeHeader(grown);
       expect(topOf(id(1_200))).toBe(grown + (VIEW - grown - ROW) / 2);
+    });
+
+    it.each([
+      // With its top at the top there is more than a screen under it, and with the word in the middle there is not:
+      // the button goes when the word moves.
+      ['11 messages from the end of the room', NEWEST - 11, ROW],
+      // Never more than a screen under it, and the button is there all the same.
+      ['in a short older stretch', 1_200, 20],
+    ])('a found word that the scroll-down button would cover stays in one place (a tall message %s)', async (_, tall, others) => {
+      list.heightOf = (row) => (row.id === `msg-${id(tall)}` ? 700 : others);
+      const layout = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+      const boxOf = layout.getMockImplementation()!;
+      layout.mockImplementation(function (this: HTMLElement) {
+        const row = this.tagName === 'MARK' && this.closest('[id^="msg-"]');
+        if (!row) return boxOf.call(this);
+        const top = row.getBoundingClientRect().top + 490;
+        return { top, bottom: top + 20, height: 20 } as DOMRect;
+      });
+      await searched([tall]);
+      await go(0);
+      const places: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        // The browser tells of the room's own scroll as well, and the button comes and goes with it.
+        await act(async () => void scroller()!.dispatchEvent(new Event('scroll')));
+        await resized(scroller()!);
+        places.push(topOf(id(tall)));
+      }
+      expect(places).toEqual(Array(4).fill((VIEW - 20) / 2 - 490));
     });
 
     it('a reader at the very end still follows what comes', async () => {

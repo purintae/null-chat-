@@ -54,9 +54,10 @@ const SEARCH_LABEL = 'ค้นหาในแชท';
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 /**
  * Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its
- * end. `endAt`: the list's height, for a reader who was at the very end of the room and stays there instead.
+ * end. `endAt`: the list's height, for a reader who was at the very end of the room and stays there instead;
+ * `centred`: the message just gone to, which goes back to the middle.
  */
-type Place = { at: 'row'; row: HeldRow; endAt?: number } | { at: 'middle'; id: string } | { at: 'end' };
+type Place = { at: 'row'; row: HeldRow; endAt?: number; centred: string | null } | { at: 'middle'; id: string } | { at: 'end' };
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -132,7 +133,6 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const prevLast = useRef<string | undefined>(undefined);
   /** Set just before the rows change, for the layout effect right after. */
   const place = useRef<Place | null>(null);
-  const { centre, keep: keepCentred, scrolled: centredScrolled, release: releaseCentred } = useCentred({ list: scroller, topBar, bottomBar, down: downButton });
 
   // The right panel (desktop spec 5.4): not on the phone, where the title opens the friend's page.
   const layout = useLayout();
@@ -180,6 +180,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const shownMessages = shown?.messages ?? NO_MESSAGES;
   const rows = useMemo(() => (old ? shown!.order.map((id) => shown!.messages.get(id)!) : live), [old, shown, live]);
   const stretch = state?.range?.target;
+  const { centre, held: heldCentred, keep: keepCentred, scrolled: centredScrolled, release: releaseCentred } = useCentred({ list: scroller, topBar, bottomBar, down: downButton, old });
 
   const connected = status === 'open';
   const online = useOnline();
@@ -351,8 +352,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     // Only at the very end, not near it: one row below the fold is already a place to keep. The end of an
     // older stretch is not the end of the room.
     const atEnd = shownStretch.current === undefined && distanceFromBottom(el) <= 1;
-    place.current = row && { at: 'row', row, ...(atEnd && { endAt: el.scrollHeight }) };
-  }, []);
+    place.current = row && { at: 'row', row, ...(atEnd && { endAt: el.scrollHeight }), centred: heldCentred() };
+  }, [heldCentred]);
   const pages = usePages({ roomId, connected, placed, stretch, hasOlder: shown?.hasOlder === true, holdPlace });
 
   // The rows changed. Before anything is painted the list stands where it has to: a message that was gone to in
@@ -384,7 +385,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       syncScroll(lastId);
       return;
     }
-    if (to?.endAt !== undefined && (!paused.current || paused.current.lastId === lastId)) {
+    // What the room does itself is no scroll of the reader's: the message stays in the middle.
+    if (to?.centred && !covered) centre(to.centred);
+    else if (to?.endAt !== undefined && (!paused.current || paused.current.lastId === lastId)) {
       // At the end it is the end that stays: a quote that grew in view would push the last message down. Not over
       // a message that came while the room was covered.
       if (el.scrollHeight !== to.endAt) {

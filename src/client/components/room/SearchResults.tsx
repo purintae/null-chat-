@@ -169,6 +169,7 @@ export function SearchResults({
     const again = listPlace.current.words === words;
     el.scrollTop = again ? listPlace.current.top : 0;
     if (again) showVisited();
+    else shown.current = null;
     onTop(el.scrollTop <= 0);
     return () => void (listPlace.current = { words, top: el.scrollTop });
   }, [words, listPlace, onTop]);
