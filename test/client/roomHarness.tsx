@@ -241,6 +241,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   while (spies.length) spies.pop()!.mockRestore();
   host.remove();
+  resizeWindow(PHONE);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -258,8 +259,12 @@ function NavProbe() {
   return null;
 }
 
-/** Opens r1 on the phone from what this device holds, the socket connected (unless `offline`). */
-export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb } = {}): Promise<FakeWS> {
+const PHONE = window.innerWidth;
+const resizeWindow = (width: number) => (window as unknown as { happyDOM: { setInnerWidth(width: number): void } }).happyDOM.setInnerWidth(width);
+
+/** Opens r1 on the phone, or in a window `width` px wide, from what this device holds, the socket connected (unless `offline`). */
+export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; width?: number; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb } = {}): Promise<FakeWS> {
+  if (opts.width) resizeWindow(opts.width);
   const summaries = opts.summaries ?? [summary('r1', state.cursor)];
   if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
   else apiMock.rooms.mockResolvedValue(summaries);
@@ -268,7 +273,7 @@ export async function openRoom(state: RoomState, opts: { offline?: boolean; conn
     root.render(
       <LocalContext.Provider value={local}>
         <SessionProvider me={ME} pendingAdd={null} clearPendingAdd={() => {}} onSignedOut={() => {}}>
-          <NavProvider initial={{ name: 'room', roomId: 'r1' }} wide={false}>
+          <NavProvider initial={{ name: 'room', roomId: 'r1' }} wide={opts.width !== undefined}>
             <NavProbe />
             <AppShell />
           </NavProvider>

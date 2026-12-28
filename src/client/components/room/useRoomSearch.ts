@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { SEARCH_MAX } from '@/shared/limits';
 import type { Message } from '@/shared/protocol';
 import { matches, searchWords } from '@/shared/search';
@@ -27,8 +27,13 @@ export interface RoomSearch {
   more: boolean;
   /** The result that was gone to last. */
   at: string | null;
+  /** Its `seq`: it goes on telling which results are older and which newer once it is none of them any more. */
+  atSeq: number | null;
+  /** Where the reader left the list, which is not there while the room shows a result, and the `words` it was for. */
+  listPlace: RefObject<{ words: string[]; top: number }>;
   open(): void;
-  close(): void;
+  /** `viaKeyboard`: it was closed with a key, whose focus has to go on somewhere. */
+  close(viaKeyboard?: boolean): void;
   showList(): void;
   arrived(id: string): void;
   setQuery(q: string): void;
@@ -67,10 +72,24 @@ function rowsOf(found: Found, state: RoomState, gonePeer: string | null): { rows
   return { rows, kept: kept.length < found.messages.length ? kept : found.messages };
 }
 
-/** The place among the results of the one that was gone to: "3/12", or "3/50+" while there are more. Null: not at one. */
-export function resultPlace({ mode, rows, more, at }: RoomSearch): string | null {
-  const i = mode === 'at' ? rows.findIndex((m) => m.id === at) : -1;
-  return i < 0 ? null : `${i + 1}/${rows.length}${more ? '+' : ''}`;
+/** The results on either side of the one that was gone to, whether or not it still is one itself. */
+export function neighbours(rows: LocalMessage[], atSeq: number): { older: LocalMessage | undefined; newer: LocalMessage | undefined } {
+  return { older: rows.find((m) => m.seq < atSeq), newer: rows.filter((m) => m.seq > atSeq).at(-1) };
+}
+
+/**
+ * Which of the results the room shows, counted from the newest; null while it shows none. One that was unsent
+ * leaves its number to the next older one, if there is any.
+ */
+export function placeOf({ mode, rows, atSeq }: RoomSearch): number | null {
+  if (mode !== 'at' || atSeq === null) return null;
+  return Math.min(rows.filter((m) => m.seq > atSeq).length + 1, rows.length);
+}
+
+/** The place in the results as the bar shows it: "3/12", or "3/50+" while there are more. */
+export function resultPlace(search: RoomSearch): string | null {
+  const place = placeOf(search);
+  return place === null ? null : `${place}/${search.rows.length}${search.more ? '+' : ''}`;
 }
 
 /** One line the server takes. Half an emoji at the cut would be found nowhere. */
@@ -94,7 +113,8 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
   const [found, setFound] = useState<Found | null>(null);
   /** The words whose search, or whose next page, failed. */
   const [failed, setFailed] = useState<string | null>(null);
-  const [at, setAt] = useState<string | null>(null);
+  const [at, setAt] = useState<{ id: string; seq: number } | null>(null);
+  const listPlace = useRef({ words: NO_WORDS, top: 0 });
 
   const typed = query.trim();
   // The same words are the same search, however they are spaced or written.
@@ -197,17 +217,24 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
     phase,
     rows,
     more: found?.more === true,
-    at,
+    at: at?.id ?? null,
+    atSeq: at?.seq ?? null,
+    listPlace,
     open: () => setMode('list'),
     close,
     showList: () => setMode('list'),
     arrived: (id) => {
-      setAt(id);
+      // Not `rows`: it may be of a page that has only just come.
+      const message = latest.current.found?.messages.find((m) => m.id === id);
+      if (!message) return;
+      setAt({ id, seq: message.seq });
       setMode('at');
     },
     setQuery: (q) => {
       const line = oneLine(q);
       setQueryNow(line);
+      // The answer comes as a list.
+      if (mode === 'at') setMode('list');
       // Too short to find anything: there is no answer to wait for that the old rows could stand in for.
       if (!searchWords(line)) setFound(null);
     },

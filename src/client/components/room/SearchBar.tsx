@@ -1,19 +1,22 @@
 import { ChevronDown, ChevronUp, LoaderCircle, Search, X } from 'lucide-react';
-import { useEffect, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
 import { SEARCH_MAX } from '@/shared/limits';
 import { finePointer } from '../../lib/keyboard';
 import { typeOver } from '../../lib/typeOver';
 import { Button, FOCUS_RING } from '../../ui/Button';
-import { SEARCH_FAILED, SEARCH_OFFLINE } from './SearchResults';
-import type { RoomSearch } from './useRoomSearch';
+import { focusFirstRow, SEARCH_FAILED, SEARCH_OFFLINE } from './SearchResults';
+import { placeOf, type RoomSearch } from './useRoomSearch';
 
 /** The results have to stand this long before a screen reader is told of them, so not at every key. */
 const STILL_MS = 1_000;
 
 const ROUND = `flex size-[44px] shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-chip active:bg-chip disabled:cursor-not-allowed disabled:bg-transparent disabled:text-placeholder ${FOCUS_RING}`;
 
-/** What a screen reader hears of the results; '' while there is nothing to say. */
-function newsOf({ mode, phase, rows, more }: RoomSearch): string {
+/** What a screen reader hears of the results, or of the place among them; '' while there is nothing to say. */
+function newsOf(search: RoomSearch): string {
+  const { mode, phase, rows, more } = search;
+  const place = placeOf(search);
+  if (place !== null) return `ผลที่ ${place} จาก${more ? 'มากกว่า ' : ' '}${rows.length}`;
   if (mode !== 'list') return '';
   if (phase === 'offline') return SEARCH_OFFLINE;
   if (phase === 'failed') return SEARCH_FAILED;
@@ -66,9 +69,19 @@ export function SearchBar({
   const there = search.mode === 'at';
   const news = useStill(newsOf(search));
 
+  // An arrow with nothing left to go to is off, and the focus would go with it: the other one takes it.
+  const older = useRef<HTMLButtonElement>(null);
+  const newer = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const [off, on] = canOlder ? [newer, older] : [older, newer];
+    if (off.current?.disabled && document.activeElement === off.current) on.current?.focus({ preventScroll: true });
+  }, [canOlder, canNewer]);
+
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
-    // Not the Enter that only ends what an IME is composing (229: Safari sends that one after the end).
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // Not a key that an IME is composing with (229: Safari sends the Enter that ends it after the end).
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'ArrowDown' && focusFirstRow()) e.preventDefault();
+    if (e.key !== 'Enter') return;
     e.preventDefault();
     search.submit();
     // The on-screen keyboard goes, to show the results; with a real one the field stays the place to go on from.
@@ -98,6 +111,8 @@ export function SearchBar({
             onKeyDown={onKeyDown}
             onPaste={onPaste}
             onFocus={() => there && search.showList()}
+            // It can have the focus already (the room's panel, when it closes, hands it on).
+            onClick={() => there && search.showList()}
             aria-label="ค้นหาในแชท"
             placeholder="ค้นหา"
             enterKeyHint="search"
@@ -128,16 +143,24 @@ export function SearchBar({
               {busy ? <LoaderCircle aria-hidden className="size-[18px] motion-safe:animate-spin" /> : count}
             </span>
             {/* Not disabled while busy: that would take the focus from the one that was pressed. */}
-            <button type="button" aria-label="ผลก่อนหน้า เก่ากว่า" disabled={!canOlder} onClick={() => !busy && onOlder()} className={ROUND}>
+            <button ref={older} type="button" aria-label="ผลก่อนหน้า เก่ากว่า" disabled={!canOlder} onClick={() => !busy && onOlder()} className={ROUND}>
               <ChevronUp aria-hidden className="size-[22px]" />
             </button>
-            <button type="button" aria-label="ผลถัดไป ใหม่กว่า" disabled={!canNewer} onClick={() => !busy && onNewer()} className={ROUND}>
+            <button ref={newer} type="button" aria-label="ผลถัดไป ใหม่กว่า" disabled={!canNewer} onClick={() => !busy && onNewer()} className={ROUND}>
               <ChevronDown aria-hidden className="size-[22px]" />
             </button>
           </div>
         )}
       </div>
-      <Button kind="ghost" size="md" label="ยกเลิก" aria-label="ปิดค้นหา" onClick={search.close} capped className="min-h-[44px] px-[12px]!" />
+      <Button
+        kind="ghost"
+        size="md"
+        label="ยกเลิก"
+        aria-label="ปิดค้นหา"
+        onClick={(e) => search.close(e.currentTarget.matches(':focus-visible'))}
+        capped
+        className="min-h-[44px] px-[12px]!"
+      />
       <p role="status" className="sr-only">
         {news}
       </p>

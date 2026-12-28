@@ -11,11 +11,13 @@ export const JUMP_MS = 10_000;
  */
 export type Trip = 'found' | 'missing' | 'failed' | 'offline' | 'slow' | 'left' | 'busy';
 
+export const TRIP_FAILED = 'ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง';
+
 /** What the reader is told of a trip that did not get there; null when there is nothing to tell. */
 export function tripText(trip: Trip): string | null {
   // Only when the server said so: any other end leaves the message where it was, to be tried again.
   if (trip === 'missing') return 'ไม่พบข้อความต้นทาง';
-  return trip === 'failed' || trip === 'offline' || trip === 'slow' ? 'ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง' : null;
+  return trip === 'failed' || trip === 'offline' || trip === 'slow' ? TRIP_FAILED : null;
 }
 
 /**

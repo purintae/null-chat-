@@ -1,6 +1,7 @@
 import { FileText, Image, Link, LoaderCircle, RefreshCw, Video, type LucideIcon } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { SEARCH_MIN } from '@/shared/limits';
+import { rovingTarget } from '../../lib/messageActions';
 import { distanceFromBottom } from '../../lib/room';
 import { rowLines, type RowLine } from '../../lib/search';
 import { viewerStamp } from '../../lib/viewer';
@@ -90,6 +91,27 @@ const Row = memo(function Row({
   );
 });
 
+/** Every row, in order. */
+const rowButtons = () => [...document.querySelectorAll<HTMLElement>('[data-search-results] li > button')];
+
+/** ArrowDown in the search field; false when there is no row to go to. */
+export function focusFirstRow(): boolean {
+  const first = rowButtons()[0];
+  first?.focus();
+  return first !== undefined;
+}
+
+/** ArrowUp, ArrowDown, Home and End along the rows, as along the room's messages. */
+function onListKey(e: KeyboardEvent<HTMLUListElement>) {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  const all = rowButtons();
+  const next = rovingTarget(e.key, all.indexOf(e.target as HTMLElement), all.length);
+  if (next === null) return;
+  e.preventDefault();
+  // Native focus scrolls the list just enough, kept clear of the bars by its scroll padding.
+  all[next]!.focus();
+}
+
 function Note({ children }: { children: ReactNode }) {
   return <p className="px-[16px] py-[32px] text-center text-secondary text-sub [overflow-wrap:anywhere]">{children}</p>;
 }
@@ -118,7 +140,7 @@ export function SearchResults({
   /** Whether the list stands at its very top. */
   onTop(atTop: boolean): void;
 }) {
-  const { phase, rows, words, more, at } = search;
+  const { phase, rows, words, more, at, listPlace } = search;
   const list = useRef<HTMLDivElement>(null);
 
   const latest = useRef({ going, onGo });
@@ -130,11 +152,14 @@ export function SearchResults({
     if (latest.current.going === null) latest.current.onGo(id, viaKeyboard);
   }, []);
 
-  // Other words, another list: from its top.
+  // The same list again, after a result was looked at: where the reader left it. Other words: from its top.
   useLayoutEffect(() => {
-    list.current!.scrollTop = 0;
-    onTop(true);
-  }, [words, onTop]);
+    const el = list.current!;
+    const top = listPlace.current.words === words ? listPlace.current.top : 0;
+    el.scrollTop = top;
+    onTop(top <= 0);
+    return () => void (listPlace.current = { words, top: el.scrollTop });
+  }, [words, listPlace, onTop]);
 
   // After a failure only its button asks again.
   function loadNext() {
@@ -169,7 +194,7 @@ export function SearchResults({
       {phase === 'short' && <Note>{`พิมพ์อย่างน้อย ${SEARCH_MIN} ตัวอักษร`}</Note>}
       {phase === 'ready' && rows.length === 0 && !more && <Note>{`ไม่พบข้อความที่ตรงกับ “${search.query.trim()}”`}</Note>}
       {rows.length > 0 && (
-        <ul role="list" className="divide-y divide-line">
+        <ul role="list" onKeyDown={onListKey} className="divide-y divide-line">
           {rows.map((m) => (
             <Row key={m.id} message={m} words={words} who={m.senderId === meId ? 'คุณ' : peerName} current={at === m.id} busy={going === m.id} onGo={go} />
           ))}

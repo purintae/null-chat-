@@ -2,13 +2,14 @@ import { act, useEffect, useRef, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message, RoomEvent, SearchResult } from '@/shared/protocol';
-import { apiMock, byRole, choose, click, connect, contentHeight, drop, event, held, list, ME, msg, nav, openMenu, openRoom, pinsOf, range, reads, receive, ROW, scroller, settle, summary, text, topOf, VIEW } from './roomHarness';
-import { ApiError } from '@/client/api';
+import { apiMock, byRole, choose, click, connect, contentHeight, drop, event, frames, held, list, ME, msg, nav, openMenu, openRoom, pinsOf, range, reads, receive, resizeHeader, ROW, scroller, settle, summary, text, toasts, topOf, VIEW } from './roomHarness';
+import { ApiError, type HistoryQuery } from '@/client/api';
 import type { Attachment } from '@/shared/files';
 import { FORWARDED } from '@/shared/forward';
 import { viewerStamp } from '@/client/lib/viewer';
 import type { RoomState } from '@/client/store';
 import type { RoomSearch } from '@/client/components/room/useRoomSearch';
+import { toast } from '@/client/ui/toast';
 
 const { SearchBar } = await import('@/client/components/room/SearchBar');
 const { SearchResults } = await import('@/client/components/room/SearchResults');
@@ -748,6 +749,719 @@ describe('the room under it', () => {
     await act(async () => nav.replace({ name: 'room', roomId: 'r1', messageId: id(5) }));
     await settle();
     expect(panel()).toBeNull();
+  });
+});
+
+// ---- going to a result ----
+
+describe('going to a result', () => {
+  const FAILED = 'ไปที่ข้อความนี้ไม่สำเร็จ ลองอีกครั้ง';
+  const NEWEST = 5_000;
+  /** What the server's room holds: messages 1 to `NEWEST`, these ones other than plain words of Mint's. */
+  let special: Record<number, Partial<Message>> = {};
+  const at = (seq: number) => msg(seq, special[seq]);
+  const answer = async (_: string, q: HistoryQuery): Promise<Message[]> => {
+    if (q.aroundId !== undefined) {
+      const seq = Number(q.aroundId.slice('r1-m'.length));
+      return range(Math.max(1, seq - 25), Math.min(NEWEST, seq + 24)).map(at);
+    }
+    const before = q.before ?? NEWEST + 1;
+    return range(q.from ?? Math.max(1, before - 50), q.from === undefined ? before - 1 : Math.min(NEWEST, q.from + 49)).map(at);
+  };
+  /** From now on history answers only when it is told to, each request in turn. */
+  function hold() {
+    const waiting: { go(): void; fail(error: Error): void }[] = [];
+    apiMock.history.mockImplementation((r, q) => new Promise((ok, fail) => waiting.push({ go: () => ok(answer(r, q)), fail })));
+    return {
+      release: () => act(async () => waiting.shift()!.go()),
+      refuse: (error: Error) => act(async () => waiting.shift()!.fail(error)),
+    };
+  }
+  beforeEach(() => {
+    special = {};
+    apiMock.history.mockImplementation(answer);
+  });
+
+  /** Opens the room (its last 60 messages are here), and searches it: these messages have the word, newest first. */
+  async function searched(seqs: number[], opts: { more?: boolean; over?: Record<number, Partial<Message>> } & Parameters<typeof openRoom>[1] = {}) {
+    for (const seq of seqs) special[seq] = { text: `ประชุม ${seq}`, ...opts.over?.[seq] };
+    apiMock.search.mockResolvedValue(found(seqs.map(at), opts.more));
+    await openRoom(held(range(4_941, NEWEST).map(at)), opts);
+    await openSearch();
+    await searchFor('ประชุม');
+  }
+  const bubble = (seq: number) => document.querySelector<HTMLElement>(`[data-msg-id="${id(seq)}"]`)!;
+  const marks = () => [...scroller()!.querySelectorAll('mark')].map((el) => `${el.closest('[data-msg-id]')!.getAttribute('data-msg-id')}: ${el.textContent}`);
+  const ringed = () => [...document.querySelectorAll('[data-msg-id]')].filter((el) => el.className.includes('ring-ink ring-offset-2')).map((el) => el.getAttribute('data-msg-id'));
+  const MIDDLE = (VIEW - ROW) / 2;
+  const older = () => byRole('button', 'ผลก่อนหน้า เก่ากว่า')[0] as HTMLButtonElement;
+  const newer = () => byRole('button', 'ผลถัดไป ใหม่กว่า')[0] as HTMLButtonElement;
+  /** The place among the results, while the room shows one of them. */
+  const count = () => (older() ? older().previousElementSibling!.textContent : null);
+  const latest = () => byRole('button', /^ไปข้อความล่าสุด/)[0];
+  const cancel = () => byRole('button', 'ปิดค้นหา')[0]!;
+  const composer = () => document.querySelector<HTMLTextAreaElement>('#composer')!;
+  const viewer = () => document.querySelector<HTMLElement>('[aria-label="ดูรูปและวิดีโอ"]');
+  /** A press of the row or button at hand with a finger: happy-dom counts any focus as a visible one. */
+  const tap = async (el: HTMLElement) => {
+    el.focus();
+    const seen = vi.spyOn(el, 'matches').mockImplementation((s) => s !== ':focus-visible' && HTMLElement.prototype.matches.call(el, s));
+    await click(el);
+    seen.mockRestore();
+    await frames();
+  };
+  const go = async (row: number) => tap(rowsShown()[row]!);
+  /** A key where the focus is, or on the page. */
+  const key = async (name: string, init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
+    await act(async () => void (document.activeElement ?? document.body).dispatchEvent(e));
+    // As the browser does with a button that has the focus.
+    if (name === 'Enter' && !e.defaultPrevented && document.activeElement instanceof HTMLButtonElement) await click(document.activeElement);
+    await frames();
+  };
+  const back = async () => {
+    await act(async () => history.back());
+    await settle(700);
+  };
+  const scrollRoom = (top: number) =>
+    act(async () => {
+      scroller()!.scrollTop = top;
+      scroller()!.dispatchEvent(new Event('scroll'));
+    });
+  const send = async (words: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer(), words);
+      composer().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => void composer().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await settle(50);
+  };
+
+  it('a row goes to its message: the list closes when it is there, not before', async () => {
+    // The mark makes the bubble taller: the middle is that of the bubble with it.
+    list.heightOf = (row) => (row.querySelector('mark') ? 90 : ROW);
+    await searched([4_990, 1_200, 900]);
+    const load = hold();
+    expect(document.activeElement).toBe(field());
+    await click(rowsShown()[1]!);
+    expect(rowsShown().map((el) => el.getAttribute('aria-busy'))).toEqual([null, 'true', null]);
+    await click(rowsShown()[1]!);
+    await click(rowsShown()[2]!);
+    expect(apiMock.history.mock.calls).toEqual([['r1', { aroundId: id(1_200), limit: 50 }, expect.any(AbortSignal)]]);
+    expect([rowsShown().length, count()]).toEqual([3, null]);
+
+    await load.release();
+    // The first time the room is drawn again, before any frame.
+    expect(panel()).toBeNull();
+    expect(topOf(id(1_200))).toBe((VIEW - 90) / 2);
+    expect(marks()).toEqual([`${id(1_200)}: ประชุม`]);
+    expect(count()).toBe('2/3');
+    expect(document.activeElement).not.toBe(field());
+    await frames();
+    expect(topOf(id(1_200))).toBe((VIEW - 90) / 2);
+    expect(ringed()).toEqual([id(1_200)]);
+    // The words are marked for as long as the reader is there, the ring only for a moment.
+    await settle(5_000);
+    expect([ringed(), marks()]).toEqual([[], [`${id(1_200)}: ประชุม`]]);
+    expect(apiMock.history).toHaveBeenCalledTimes(1);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('a result that is loaded is gone to at once, wherever the room stood before', async () => {
+    await searched([4_990, 4_960]);
+    await click(cancel());
+    await scrollRoom(100);
+    await openSearch();
+    await searchFor('ประชุม');
+    await click(rowsShown()[1]!);
+    // At once, before any frame, and it stays.
+    expect([panel(), topOf(id(4_960)), count()]).toEqual([null, MIDDLE, '2/2']);
+    await frames();
+    expect(topOf(id(4_960))).toBe(MIDDLE);
+    expect(marks()).toEqual([`${id(4_960)}: ประชุม`]);
+    expect([apiMock.history.mock.calls.length, latest()]).toEqual([0, undefined]);
+    // The same one again, from the list.
+    await scrollRoom(100);
+    await act(async () => field().focus());
+    await go(1);
+    expect([panel(), topOf(id(4_960)), count()]).toEqual([null, MIDDLE, '2/2']);
+  });
+
+  it.each([
+    ['of the latest messages', [4_980, 4_970]],
+    ['of an older stretch', [1_210, 1_200]],
+  ])('a step to a loaded message %s is there at once, before any frame', async (_, seqs) => {
+    await searched(seqs);
+    await go(1);
+    await click(newer());
+    expect([count(), topOf(id(seqs[0]!))]).toEqual(['1/2', MIDDLE]);
+    await click(older());
+    expect([count(), topOf(id(seqs[1]!))]).toEqual(['2/2', MIDDLE]);
+
+    // A held key steps faster than a visit is over: the one before does not take the list back.
+    await frames();
+    let due: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => due.push(run));
+    const frame = () => act(async () => due.splice(0).forEach((run) => run(0)));
+    await click(newer());
+    await frame();
+    await click(older());
+    await frame();
+    expect(topOf(id(seqs[1]!))).toBe(MIDDLE);
+    await frame();
+    expect([topOf(id(seqs[1]!)), ringed()]).toEqual([MIDDLE, [id(seqs[1]!)]]);
+  });
+
+  it('a message taller than the screen shows from its top, or the found word when that is further down', async () => {
+    list.heightOf = (row) => (row.id === `msg-${id(1_200)}` ? 3_000 : ROW);
+    /** How far down in its bubble the word is. */
+    let down = 100;
+    const layout = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    const boxOf = layout.getMockImplementation()!;
+    layout.mockImplementation(function (this: HTMLElement) {
+      const row = this.tagName === 'MARK' && this.closest('[id^="msg-"]');
+      if (!row) return boxOf.call(this);
+      const top = row.getBoundingClientRect().top + down;
+      return { top, bottom: top + 20, height: 20 } as DOMRect;
+    });
+    await searched([4_990, 1_200]);
+    await go(1);
+    expect(topOf(id(1_200))).toBe(0);
+    await tap(newer());
+    down = 2_000;
+    await tap(older());
+    expect(topOf(id(1_200))).toBe((VIEW - 20) / 2 - 2_000);
+  });
+
+  it('the words are marked in every part of the message, and its links lead where they did', async () => {
+    const words = 'Domain ใหม่ https://example.com/domain?q=DOMAIN แล้ว domain เก่า';
+    apiMock.search.mockResolvedValue(found([msg(4_980, { text: words })]));
+    await openRoom(held(range(4_941, NEWEST).map((s) => msg(s, s === 4_980 ? { text: words } : { text: 'domain อื่น' }))));
+    await openSearch();
+    await searchFor('DOMAIN');
+    await go(0);
+    expect(marks()).toEqual(['Domain', 'domain', 'DOMAIN', 'domain'].map((w) => `${id(4_980)}: ${w}`));
+    expect(bubble(4_980).querySelector('a')!.getAttribute('href')).toBe('https://example.com/domain?q=DOMAIN');
+    expect(bubble(4_980).textContent).toContain(words);
+  });
+
+  it('˄ goes older, ˅ newer, across the page of 50', async () => {
+    const all = range(4_901, 4_970).reverse();
+    for (const seq of all) special[seq] = { text: `ประชุม ${seq}` };
+    const pages = async (_r: string, _q: string, before = Infinity) => {
+      const rest = all.filter((s) => s < before).map(at);
+      return found(rest.slice(0, 50), rest.length > 50);
+    };
+    // All but the very last of them are loaded in the room.
+    await openRoom(held(range(4_902, NEWEST).map(at)));
+    await openSearch();
+    apiMock.search.mockResolvedValue(found(all.slice(0, 12).map(at)));
+    await searchFor('ประชุม');
+    await go(2);
+    expect(count()).toBe('3/12');
+    await tap(older());
+    expect([count(), topOf(id(4_967)), marks()]).toEqual(['4/12', MIDDLE, [`${id(4_967)}: ประชุม`]]);
+    await settle(1_000);
+    expect(said()).toBe('ผลที่ 4 จาก 12');
+    for (let i = 0; i < 3; i++) await tap(newer());
+    expect([count(), newer().disabled, older().disabled]).toEqual(['1/12', true, false]);
+
+    // The last of the page: the next one is loaded first, once.
+    apiMock.search.mockImplementation(pages);
+    await act(async () => field().focus());
+    await searchFor('ประชุ');
+    await go(49);
+    expect([count(), older().disabled]).toEqual(['50/50+', false]);
+    await settle(1_000);
+    expect(said()).toBe('ผลที่ 50 จากมากกว่า 50');
+    let more!: () => void;
+    apiMock.search.mockImplementation((r, q, before) => new Promise((ok) => (more = () => ok(pages(r, q, before)))));
+    const asks = asked().length;
+    await tap(older());
+    expect(older().closest('[aria-busy="true"]')).not.toBeNull();
+    await tap(older());
+    await act(async () => more());
+    await frames();
+    expect(asked().slice(asks)).toEqual([['ประชุ', 4_921]]);
+    expect([count(), topOf(id(4_920)), marks()]).toEqual(['51/70', MIDDLE, [`${id(4_920)}: ประชุ`]]);
+    expect(older().closest('[aria-busy="true"]')).toBeNull();
+    // ˄ ends at the last of all, which is the only one that the room had to load.
+    for (let i = 0; i < 19; i++) await tap(older());
+    expect([count(), older().disabled, newer().disabled]).toEqual(['70/70', true, false]);
+    expect([topOf(id(4_901)), apiMock.history.mock.calls.length]).toEqual([MIDDLE, 1]);
+  });
+
+  it('˄ at the end of a page that does not come says so, and can be pressed again', async () => {
+    await searched(range(4_951, 4_990).reverse(), { more: true });
+    apiMock.search.mockRejectedValue(new ApiError(503, 'unavailable'));
+    await go(39);
+    await tap(older());
+    expect([toasts(), count(), topOf(id(4_951))]).toEqual([[FAILED], '40/40+', MIDDLE]);
+    special[1_200] = { text: 'ประชุม 1200' };
+    apiMock.search.mockResolvedValue(found([at(1_200)]));
+    await tap(older());
+    expect([count(), topOf(id(1_200))]).toEqual(['41/41', MIDDLE]);
+    await settle(1_000);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('an arrow with nothing left to go to hands the focus to the other one', async () => {
+    await searched([4_990, 4_980]);
+    await go(0);
+    older().focus();
+    await key('Enter');
+    expect([count(), older().disabled, document.activeElement === newer()]).toEqual(['2/2', true, true]);
+    await key('Enter');
+    expect([count(), newer().disabled, document.activeElement === older()]).toEqual(['1/2', true, true]);
+  });
+
+  it('the field brings the list back where it was, with the visited row marked', async () => {
+    await searched(range(4_951, 4_990).reverse());
+    await scrollResults(500);
+    await go(10);
+    expect(panel()).toBeNull();
+    resultsTop = 0; // a list that is there anew
+    await act(async () => field().focus());
+    expect([rowsShown().length, resultsTop]).toEqual([40, 500]);
+    expect(rowsShown().filter((el) => el.getAttribute('aria-current') === 'true')).toEqual([rowsShown()[10]]);
+    // The header's edge is that of the list as it stands.
+    expect(roomBox().hasAttribute('data-scroll-top')).toBe(false);
+
+    // On from there, and back: a step does not move the list.
+    await go(10);
+    await tap(older());
+    resultsTop = 0;
+    await act(async () => field().focus());
+    expect(resultsTop).toBe(500);
+    expect(rowsShown().findIndex((el) => el.getAttribute('aria-current') === 'true')).toBe(11);
+    // Other words begin at the top.
+    await searchFor('ประชุ');
+    expect(resultsTop).toBe(0);
+  });
+
+  it('the field gives up a step that is on its way', async () => {
+    await searched([4_990, 1_200]);
+    await go(0);
+    const load = hold();
+    await tap(older());
+    expect(older().closest('[aria-busy="true"]')).not.toBeNull();
+    await act(async () => field().focus());
+    expect(rowsShown().map((el) => el.getAttribute('aria-busy'))).toEqual([null, null]);
+    await load.release();
+    await frames();
+    expect([rowsShown().length, latest(), toasts()]).toEqual([2, undefined, []]);
+    // So do other words for a row that was tapped.
+    await go(1);
+    await searchFor('ประชุ');
+    await load.release();
+    await frames();
+    expect([rowsShown().length, toasts()]).toEqual([2, []]);
+  });
+
+  it('cancel after a visit stays at the message; before one, where it was', async () => {
+    await searched([4_990, 1_200]);
+    await tap(cancel());
+    expect(list.scrollTop).toBe(contentHeight() - VIEW);
+
+    await openSearch();
+    await searchFor('ประชุม');
+    await go(1);
+    await tap(cancel());
+    expect([field(), title()!.textContent, marks()]).toEqual([null, 'Mint', []]);
+    expect(topOf(id(1_200))).toBe(MIDDLE);
+    expect(latest()).toBeDefined();
+    // From the list as well: the room under it stands at the message.
+    await openSearch();
+    await searchFor('ประชุม');
+    await go(1);
+    await act(async () => field().focus());
+    await tap(cancel());
+    expect([panel(), topOf(id(1_200))]).toEqual([null, MIDDLE]);
+  });
+
+  it('the marks that go with the search do not move what is being read, below the message they were in', async () => {
+    list.heightOf = (row) => (row.querySelector('mark') ? 90 : ROW);
+    await searched([4_990, 1_200]);
+    await go(1);
+    await scrollRoom(list.scrollTop + 400);
+    const top = topOf(id(1_204));
+    await tap(cancel());
+    expect([marks(), topOf(id(1_204))]).toEqual([[], top]);
+  });
+
+  it('failed, 10 s, or offline: stays put with one toast; a loaded message is still reached offline', async () => {
+    await searched([4_990, 1_200]);
+    const stays = async () => {
+      expect([toasts(), rowsShown().length, count()]).toEqual([[FAILED], 2, null]);
+      expect(rowsShown().filter((el) => el.hasAttribute('aria-busy'))).toEqual([]);
+    };
+    apiMock.history.mockRejectedValueOnce(new ApiError(503, 'unavailable'));
+    await go(1);
+    await stays();
+    // It was a result a moment ago: the same words.
+    apiMock.history.mockRejectedValueOnce(new ApiError(404, 'not_found'));
+    await go(1);
+    await stays();
+    const load = hold();
+    await go(1);
+    await settle(9_900);
+    expect(rowsShown()[1]!.getAttribute('aria-busy')).toBe('true');
+    await settle(200);
+    await stays();
+    await load.release();
+    await frames();
+    await stays();
+
+    apiMock.history.mockClear();
+    await online(false);
+    await go(1);
+    await stays();
+    expect(apiMock.history).not.toHaveBeenCalled();
+    await go(0);
+    expect([panel(), topOf(id(4_990)) >= 0, count()]).toEqual([null, true, '1/2']);
+    await settle(1_000);
+    expect(toasts()).toEqual([]);
+    // A step that can not be made says the same, and the room stays.
+    await tap(older());
+    expect([toasts(), count()]).toEqual([[FAILED], '1/2']);
+  });
+
+  it('the message is unsent while there', async () => {
+    await searched([4_990, 4_980, 4_970, 4_960]);
+    await go(1);
+    expect(count()).toBe('2/4');
+    await event(deleted(5_001, 4_980));
+    expect(bubble(4_980).textContent).toContain('ยกเลิกข้อความแล้ว');
+    expect([count(), marks()]).toEqual(['2/3', []]);
+    await tap(older());
+    expect([count(), marks()]).toEqual(['2/3', [`${id(4_970)}: ประชุม`]]);
+    await event(deleted(5_002, 4_970));
+    await tap(newer());
+    expect([count(), marks()]).toEqual(['1/2', [`${id(4_990)}: ประชุม`]]);
+    await tap(older());
+    expect(count()).toBe('2/2');
+    // The last one: there is nothing older to go to.
+    await event(deleted(5_003, 4_960));
+    expect([count(), older().disabled, newer().disabled]).toEqual(['1/1', true, false]);
+  });
+
+  it('a row that goes away while it is gone to is not gone to', async () => {
+    await searched([4_990, 1_200]);
+    const load = hold();
+    await go(1);
+    await event(deleted(5_001, 1_200));
+    await load.release();
+    await frames();
+    expect([rowsShown().length, count(), toasts()]).toEqual([1, null, []]);
+    // Nor has the room under the list gone anywhere.
+    await tap(cancel());
+    expect([latest(), list.scrollTop]).toEqual([undefined, contentHeight() - VIEW]);
+  });
+
+  it('sending closes the search at the end of the room', async () => {
+    await searched([4_990, 1_200]);
+    await go(1);
+    expect(latest()).toBeDefined();
+    composer().focus();
+    await send('ตามนั้น');
+    expect([field(), latest(), title()!.textContent]).toEqual([null, undefined, 'Mint']);
+    expect(list.scrollTop).toBe(contentHeight() - VIEW);
+    expect(text()).toContain('ตามนั้น');
+    // The reader goes on writing.
+    expect(document.activeElement).toBe(composer());
+  });
+
+  it('Back and Escape close one layer at a time', async () => {
+    const picture = { type: 'attachment' as const, attachments: [{ ...file(null, 'image'), id: 'pic', mime: 'image/jpeg', hasThumb: true }], attachmentIds: ['pic'] };
+    special[1_201] = picture;
+    await searched([4_990, 1_200]);
+    await go(1);
+    const there = () => [count(), topOf(id(1_200))];
+    await click(document.querySelector('[data-attachment-id="pic"]')!);
+    await settle(50);
+    expect(viewer()).not.toBeNull();
+    await back();
+    expect([viewer(), ...there()]).toEqual([null, '2/2', MIDDLE]);
+
+    const dialog = () => document.querySelector('dialog[aria-label="ส่งต่อ"]');
+    await openMenu(id(1_200));
+    await choose('ส่งต่อ');
+    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await back();
+    expect([dialog(), ...there()]).toEqual([null, '2/2', MIDDLE]);
+
+    await back();
+    expect([field(), title()!.textContent, topOf(id(1_200))]).toEqual([null, 'Mint', MIDDLE]);
+    await back();
+    expect([scroller(), location.pathname]).toEqual([null, '/']);
+  });
+
+  it('Escape closes the menu, the picture or the reply before the search, and nothing while an IME composes', async () => {
+    const picture = { type: 'attachment' as const, attachments: [{ ...file(null, 'image'), id: 'pic', mime: 'image/jpeg', hasThumb: true }], attachmentIds: ['pic'] };
+    special[4_981] = picture;
+    await searched([4_990, 4_980]);
+    await go(1);
+    await openMenu(id(4_980));
+    await key('Escape');
+    await settle(700);
+    expect([byRole('menu'), count()]).toEqual([[], '2/2']);
+
+    await click(document.querySelector('[data-attachment-id="pic"]')!);
+    await settle(50);
+    await key('Escape');
+    await settle(700);
+    expect([viewer(), count()]).toEqual([null, '2/2']);
+
+    await openMenu(id(4_980));
+    await choose('ตอบกลับ');
+    composer().focus();
+    await key('Escape');
+    expect([document.querySelector('#composer-context'), count()]).toEqual([null, '2/2']);
+    await key('Escape', { isComposing: true });
+    await key('Escape', { keyCode: 229 });
+    expect(count()).toBe('2/2');
+    await key('Escape');
+    expect(field()).toBeNull();
+    // From the composer the focus stays where the reader writes.
+    expect(document.activeElement).toBe(composer());
+
+    // From the list too; a toast is no layer over it.
+    await openSearch();
+    await searchFor('ประชุม');
+    await act(async () => void toast('คัดลอกแล้ว'));
+    expect(toasts()).toHaveLength(1);
+    await key('Escape');
+    expect([field(), panel()]).toEqual([null, null]);
+
+    // A layer that is gone by the time the key has gone through the page.
+    await openSearch();
+    const layer = document.createElement('button');
+    layer.setAttribute('role', 'dialog');
+    layer.addEventListener('keydown', () => layer.remove());
+    document.body.append(layer);
+    layer.focus();
+    await key('Escape');
+    expect([layer.isConnected, field() !== null]).toEqual([false, true]);
+  });
+
+  it('keyboard: ↓ to the rows, ↑ ↓ along them, Enter goes and moves the focus to the bubble; closing returns it to the button', async () => {
+    await searched([4_990, 4_980, 1_200]);
+    const on = () => rowsShown().indexOf(document.activeElement as HTMLElement);
+    expect(document.activeElement).toBe(field());
+    // Not the ↓ that picks among an IME's words.
+    await key('ArrowDown', { isComposing: true });
+    expect(document.activeElement).toBe(field());
+    await key('ArrowDown');
+    expect(on()).toBe(0);
+    await key('ArrowDown');
+    await key('ArrowDown');
+    await key('ArrowDown');
+    expect(on()).toBe(2);
+    await key('ArrowUp');
+    expect(on()).toBe(1);
+    await key('ArrowDown');
+    await key('Enter');
+    expect([panel(), topOf(id(1_200)), document.activeElement === bubble(1_200)]).toEqual([null, MIDDLE, true]);
+    await key('Escape');
+    expect(field()).toBeNull();
+    expect(document.activeElement).toBe(openButton());
+
+    // The button that closes, by a key.
+    await key('Enter');
+    expect(document.activeElement).toBe(field());
+    cancel().focus();
+    await key('Enter');
+    expect([field(), document.activeElement === openButton()]).toEqual([null, true]);
+
+    // A finger: neither the bubble nor a field takes the focus, which would bring the keyboard up.
+    await openSearch();
+    await searchFor('ประชุม');
+    await go(1);
+    expect([panel(), document.activeElement]).toEqual([null, document.body]);
+    await tap(cancel());
+    expect(document.activeElement).toBe(title());
+    await openSearch();
+    await back();
+    expect([field(), document.activeElement === title()]).toEqual([null, true]);
+  });
+
+  it('another room, or leaving, takes the search and its trip along', async () => {
+    const summaries = [summary('r1', NEWEST), summary('r2', 5)];
+    const states = { r2: held(range(1, 5).map((s) => msg(s, {}, 'r2'))) };
+    const other = () => act(async () => nav.push({ name: 'room', roomId: 'r2' }));
+    const clean = () => [field(), panel(), toasts(), latest()];
+    await searched([4_990, 1_200], { width: 1_060, summaries, states });
+    expect(byRole('button', 'กลับ')).toEqual([]); // the desktop's room, beside the chats
+    apiMock.history.mockRejectedValueOnce(new ApiError(503, 'unavailable'));
+    await go(1);
+    expect(toasts()).toEqual([FAILED]);
+    const load = hold();
+    await go(1);
+    await other();
+    await settle(1_000);
+    expect(nav.route).toEqual({ name: 'room', roomId: 'r2' });
+    expect(clean()).toEqual([null, null, [], undefined]);
+    await load.release();
+    await settle(11_000);
+    expect(clean()).toEqual([null, null, [], undefined]);
+    // The way back out of the new room is not the search's any more.
+    await back();
+    expect(nav.route.name).toBe('tab');
+  });
+
+  it('a page of results the reader no longer waits for takes them nowhere and says nothing', async () => {
+    special[4_952] = { type: 'attachment' as const, attachments: [{ ...file(null, 'image'), id: 'pic', mime: 'image/jpeg', hasThumb: true }], attachmentIds: ['pic'] };
+    const summaries = [summary('r1', NEWEST), summary('r2', 5)];
+    const seqs = range(4_951, 4_990).filter((s) => s !== 4_952).reverse();
+    await searched(seqs, { more: true, summaries, states: { r2: held(range(1, 5).map((s) => msg(s, {}, 'r2'))) } });
+    await go(38);
+    const next = hang();
+    await tap(older());
+    await click(document.querySelector('[data-attachment-id="pic"]')!);
+    await next.answer(0, found([meeting(1_200)], true));
+    await back();
+    expect([viewer(), count(), topOf(id(4_951)), latest()]).toEqual([null, '39/40+', MIDDLE, undefined]);
+
+    await tap(older());
+    expect(count()).toBe('40/40+');
+    await tap(older());
+    expect(older().closest('[aria-busy="true"]')).not.toBeNull();
+    await act(async () => nav.push({ name: 'room', roomId: 'r2' }));
+    await settle(1_000);
+    expect([field(), toasts()]).toEqual([null, []]);
+  });
+
+  it('two taps in one moment are one trip, whose end is told', async () => {
+    await searched([4_990, 1_200, 900]);
+    const load = hold();
+    await act(async () => {
+      rowsShown()[1]!.click();
+      rowsShown()[2]!.click();
+    });
+    expect(apiMock.history.mock.calls.map(([, q]) => q.aroundId)).toEqual([id(1_200)]);
+    await load.refuse(new ApiError(503, 'unavailable'));
+    expect(toasts()).toEqual([FAILED]);
+  });
+
+  it('the room loaded again on the way says nothing of it', async () => {
+    await searched([4_990, 1_200]);
+    const load = hold();
+    await go(1);
+    await receive({ t: 'reset', roomId: 'r1' });
+    await load.release();
+    await load.release();
+    await settle();
+    expect([field(), toasts()]).toEqual([null, []]);
+    expect(title()!.textContent).toBe('Mint');
+  });
+
+  it('a picture opened on the way gives the trip up', async () => {
+    special[4_991] = { type: 'attachment' as const, attachments: [{ ...file(null, 'image'), id: 'pic', mime: 'image/jpeg', hasThumb: true }], attachmentIds: ['pic'] };
+    await searched([4_990, 1_200]);
+    await go(0);
+    const load = hold();
+    await tap(older());
+    await click(document.querySelector('[data-attachment-id="pic"]')!);
+    await load.release();
+    await back();
+    expect([viewer(), count(), latest()]).toEqual([null, '1/2', undefined]);
+  });
+
+  describe('held in the middle until all has settled', () => {
+    const vv = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 });
+    /** The keyboard covers `px`, and the list has as much more room under its last message. */
+    const keyboard = (px: number) =>
+      act(async () => {
+        vv.height = window.innerHeight - px;
+        vv.dispatchEvent(new Event('resize'));
+      });
+    /** How much the header has grown by. */
+    let grown = 0;
+    /** The list's own padding, which happy-dom does not work out. */
+    beforeEach(() => {
+      grown = 0;
+      vi.stubGlobal('visualViewport', vv);
+      const real = window.getComputedStyle.bind(window);
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+        const style = real(el, pseudo);
+        if (!el.hasAttribute('data-chat-scroller')) return style;
+        const padding: Record<PropertyKey, string> = { paddingTop: `${grown}px`, paddingBottom: `${window.innerHeight - vv.height}px` };
+        return new Proxy(style, { get: (t, p) => padding[p as string] ?? Reflect.get(t, p, t) });
+      });
+    });
+    afterEach(() => void (vv.height = window.innerHeight));
+
+    it("the keyboard goes after the list: the message is in the middle of what it leaves", async () => {
+      await searched([4_990, 1_200]);
+      await keyboard(300);
+      await go(1);
+      expect(topOf(id(1_200))).toBe((VIEW - 300 - ROW) / 2);
+      await keyboard(0);
+      expect(topOf(id(1_200))).toBe(MIDDLE);
+      // Not for ever: the reader answers, and what is on screen stays there.
+      await settle(2_000);
+      await keyboard(300);
+      expect(topOf(id(1_200))).toBe(MIDDLE);
+    });
+
+    it('a reader who has scrolled on is left alone', async () => {
+      await searched([4_990, 1_200]);
+      await keyboard(300);
+      await go(1);
+      await scrollRoom(list.scrollTop + 40);
+      const top = topOf(id(1_200));
+      await keyboard(0);
+      expect(topOf(id(1_200))).toBe(top);
+    });
+
+    it('the arrows need a second row: the header grows and the message stays in the middle', async () => {
+      await searched([4_990, 1_200]);
+      await go(1);
+      grown = 48;
+      await resizeHeader(grown);
+      expect(topOf(id(1_200))).toBe(grown + (VIEW - grown - ROW) / 2);
+    });
+
+    it('a reader at the very end still follows what comes', async () => {
+      await searched([NEWEST, 1_200]);
+      await go(0);
+      const end = () => contentHeight() - VIEW;
+      expect(list.scrollTop).toBe(end());
+      await event({ cursor: NEWEST + 1, kind: 'message.created', message: msg(NEWEST + 1) });
+      expect(list.scrollTop).toBe(end());
+      await keyboard(40);
+      expect(list.scrollTop).toBe(end());
+    });
+
+    it('a reader on the way to the end is not held back', async () => {
+      await searched([4_960]);
+      await go(0);
+      // The smooth scroll has begun, and has not moved the list yet.
+      const scrollTo = vi.spyOn(scroller()!, 'scrollTo').mockImplementation(() => {});
+      await click(byRole('button', /^เลื่อนลง|ล่าสุด/)[0]!);
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      const top = topOf(id(4_960));
+      grown = 48;
+      await resizeHeader(grown);
+      expect(topOf(id(4_960))).toBe(top);
+    });
+  });
+
+  // The field brings the list back all the same: with a click, or with other words.
+  it.each([
+    ['a click', () => click(field())],
+    ['a key', () => type('ประชุ')],
+  ])('the docked panel closed at a result hands the focus to the field, and leaves the result on screen until %s', async (_, act) => {
+    localStorage.setItem('nullchat:roomPanel', '1');
+    await searched([4_990, 1_200], { width: 1_440 });
+    await go(1);
+    const shut = byRole('button', 'ปิดข้อมูลแชท')[0]!;
+    shut.focus();
+    await click(shut);
+    localStorage.clear();
+    expect([document.activeElement === field(), panel(), count()]).toEqual([true, null, '2/2']);
+    await act();
+    expect(rowsShown()).toHaveLength(2);
   });
 });
 

@@ -27,7 +27,10 @@ export interface Nav {
   push(r: Route): void;
   /** Closes the top page, or goes from another tab's root to chats. Never leaves the app. */
   back(): void;
-  /** A transient layer can consume system Back without leaving the underlying page. */
+  /**
+   * A transient layer can consume system Back without leaving the underlying page. Layers stack: the last one
+   * registered goes first, and what this gives back takes that one away, whatever lies over it.
+   */
   interceptBack?(handler: () => void): () => void;
   /** Goes to a tab's root: only from a tab root on the phone, from anywhere (closing the page) when wide. */
   switchTab(t: Tab): void;
@@ -204,10 +207,11 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       const next = model.fromRoute(r).state;
       if (!model.sameScreens(next, cur.current)) startOver(next);
     };
-    let layer: (() => void) | undefined;
-    const interceptBack = (handler: () => void) => {
-      layer = handler;
-      return () => { if (layer === handler) layer = undefined; };
+    let layers: { close(): void }[] = [];
+    const interceptBack = (close: () => void) => {
+      const layer = { close };
+      layers.push(layer);
+      return () => void (layers = layers.filter((l) => l !== layer));
     };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);
@@ -218,10 +222,11 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
         rewrite(cur.current);
         return;
       }
+      const layer = layers.at(-1);
       if (layer) {
         const current = cur.current;
         history.pushState(entry(model.historyIndex(current)), '', toPath(model.top(current)));
-        layer();
+        layer.close();
         return;
       }
       // The browser already animated an edge swipe; a view transition on top would play twice.

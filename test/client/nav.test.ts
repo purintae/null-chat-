@@ -529,6 +529,37 @@ describe('NavProvider: replace on a deep-linked /add/ page', () => {
   });
 });
 
+describe('NavProvider: layers over a page', () => {
+  mountAt('/r/x');
+
+  it('nav: back layers stack; the top one goes first and leaves the rest', async () => {
+    const closed: string[] = [];
+    const over = (name: string) => nav.interceptBack!(() => void closed.push(name));
+    const back = async () => {
+      closed.length = 0;
+      await act(async () => history.back());
+      return [closed.join(), location.pathname];
+    };
+    const offA = over('a');
+    const offB = over('b');
+    expect(await back()).toEqual(['b', '/r/x']);
+    offB();
+    expect(await back()).toEqual(['a', '/r/x']);
+    // In any order, and once: what is taken away twice takes nothing else with it.
+    const offC = over('c');
+    const offD = over('d');
+    offC();
+    offC();
+    offB();
+    expect(await back()).toEqual(['d', '/r/x']);
+    offD();
+    expect(await back()).toEqual(['a', '/r/x']);
+    offA();
+    expect(await back()).toEqual(['', '/']);
+    expect([nav.tab, nav.depth]).toEqual(['chats', 0]);
+  });
+});
+
 describe('NavProvider view transitions', () => {
   /** Update callbacks the fake startViewTransition was given, run by the test when it chooses. */
   let updates: (() => void)[] = [];

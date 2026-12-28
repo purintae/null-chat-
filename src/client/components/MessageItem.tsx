@@ -3,7 +3,7 @@ import { canReact, useReactions } from './reactions/ReactionContext';
 import { ReactionPills } from './reactions/ReactionPills';
 import { isDoubleTap, type Tap, DOUBLE_TAP_MS } from '../lib/zoom';
 import { Forward, Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { canForward, createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import { splitLinks } from '../lib/linkify';
 import type { OutboxStatus } from '../files/outbox';
@@ -15,6 +15,7 @@ import { messageGap } from '../lib/room';
 import type { LocalMessage } from '../store';
 import { FOCUS_RING } from '../ui/Button';
 import { useLayout } from '../ui/layout';
+import { Marked } from '../ui/Marked';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { AttachmentBody, TimePill, UploadLine, type OpenMedia } from './AttachmentBubble';
 
@@ -39,6 +40,8 @@ interface Props {
   status: MsgStatus | null;
   reply: ReplyPreview | null;
   highlighted: boolean;
+  /** The words it was found by, while it is the search's current result: marked in its text. */
+  words?: string[];
   /** What its menu offers (`messageActions`); reply also allows the swipe. */
   actions: MessageActions;
   /** Its menu is open: the bubble is lifted over the haze. */
@@ -231,6 +234,8 @@ export function MessageItem(p: Props) {
     e.preventDefault();
   };
   const linked = useMemo(() => (caption === null ? null : splitLinks(caption)), [caption]);
+  const { words } = p;
+  const marked = (text: string) => (words ? <Marked text={text} words={words} on={mine ? 'mine' : 'peer'} /> : text);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.target !== e.currentTarget || !menuable) return;
@@ -319,10 +324,10 @@ export function MessageItem(p: Props) {
               <p data-reaction-text="" className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${wide ? `px-[14px] pt-[9px] ${card ? 'pb-[9px]' : ''}` : ''}`}>
                 {linked.map((part, i) =>
                   part.href === null ? (
-                    part.text
+                    <Fragment key={i}>{marked(part.text)}</Fragment>
                   ) : (
                     <a key={i} href={part.href} target="_blank" rel="noopener noreferrer" draggable={false} tabIndex={p.tabStop ? 0 : -1} onClick={onLinkClick} className="cursor-pointer underline">
-                      {part.text}
+                      {marked(part.text)}
                     </a>
                   ),
                 )}

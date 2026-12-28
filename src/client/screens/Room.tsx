@@ -16,6 +16,7 @@ import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '..
 import { SearchBar } from '../components/room/SearchBar';
 import { SearchResults } from '../components/room/SearchResults';
 import { Timeline } from '../components/room/Timeline';
+import { useCentred } from '../components/room/useCentred';
 import { tripText, useJump, type Trip } from '../components/room/useJump';
 import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
@@ -25,6 +26,7 @@ import { usePinnedBar } from '../components/room/usePinnedBar';
 import { usePanel } from '../components/room/usePanel';
 import { useQuotes } from '../components/room/useQuotes';
 import { resultPlace, useRoomSearch } from '../components/room/useRoomSearch';
+import { useSearchTrips } from '../components/room/useSearchTrips';
 import { peerDisplayName } from '../copy';
 import { deletedPeer } from '../lib/deletedFiles';
 import { useFileDrop } from '../lib/fileDrop';
@@ -106,6 +108,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   /** The room stands where it opens: its first scroll is made in the same step as the anchor. */
   const placed = settled && anchor !== undefined;
   const [highlight, setHighlight] = useState<string | null>(null);
+  /** The message that is being brought on screen, or was last. */
+  const showing = useRef<string | null>(null);
   const ringTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // The header's scroll edge starts shown: a room opens scrolled to its end, and an edge that faded
   // in after the first scroll left messages bare under the title while the page slid in.
@@ -126,6 +130,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const prevLast = useRef<string | undefined>(undefined);
   /** Set just before the rows change, for the layout effect right after. */
   const place = useRef<Place | null>(null);
+  const { centre, keep: keepCentred, release: releaseCentred } = useCentred(scroller, bottomBar);
 
   // The right panel (desktop spec 5.4): not on the phone, where the title opens the friend's page.
   const layout = useLayout();
@@ -173,9 +178,6 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const shownMessages = shown?.messages ?? NO_MESSAGES;
   const rows = useMemo(() => (old ? shown!.order.map((id) => shown!.messages.get(id)!) : live), [old, shown, live]);
   const stretch = state?.range?.target;
-  // Everything the list is made of, the line above what is new included. Not `state`, nor its map of messages: a
-  // read receipt makes those new too.
-  const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps, anchor], [live, state, anchor]);
 
   const connected = status === 'open';
   const online = useOnline();
@@ -201,9 +203,21 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     visit,
     focusTitle,
   });
-  const search = useRoomSearch({ roomId, state: ready ? state : undefined, online, gonePeer: deletedPeer(summary) });
   const searchField = useRef<HTMLInputElement>(null);
+  const results = useSearchTrips({
+    search: useRoomSearch({ roomId, state: ready ? state : undefined, online, gonePeer: deletedPeer(summary) }),
+    field: searchField,
+    visit: visitResult,
+    leave,
+    onClosed: focusAfterSearch,
+  });
+  const { search } = results;
+  /** The result the room was taken to last: its words are marked in the bubble, which can make it taller. */
+  const found = useMemo(() => (search.at === null ? null : { id: search.at, words: search.words }), [search.at, search.words]);
   const searching = search.mode !== 'off';
+  // Everything the list is made of, the line above what is new and the marks of the search included. Not `state`,
+  // nor its map of messages: a read receipt makes those new too.
+  const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps, anchor, found], [live, state, anchor, found]);
   /** The results are over the messages and the composer, which stay as they are under them. */
   const listOpen = search.mode === 'list';
   const covered = nav.route.name === 'viewer' || forward.active || pinned.covering || listOpen;
@@ -227,6 +241,12 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     const el = scroller.current;
     if (!covered && !old && el) el.scrollTop = el.scrollHeight;
   }, [covered, old]);
+
+  /** After a size change: a message just gone to stays in the middle, a reader at the bottom there, one higher up is left alone. */
+  function stayPut() {
+    if ((covered || !keepCentred()) && nearBottom.current) pinToBottom();
+    markSeen();
+  }
 
   const paused = useRef<{ top: number; atEnd: boolean; seq: number; lastId: string | null } | null>(null);
   useLayoutEffect(() => {
@@ -268,33 +288,24 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   useBarHeight(root, topBar, '--bar-top', (delta) => {
     const el = scroller.current;
     if (!el) return;
-    if (nearBottom.current) pinToBottom();
-    else if (delta !== 0) el.scrollTop += delta;
+    if (covered || !keepCentred()) {
+      if (nearBottom.current) pinToBottom();
+      else if (delta !== 0) el.scrollTop += delta;
+    }
     // Covered (a picture, forwarding, a pinned message's sheet): the place to come back to moves as well.
     if (paused.current) paused.current.top += delta;
     markSeen();
   });
-  useBarHeight(root, bottomBar, '--bar-bottom', () => {
-    if (nearBottom.current) pinToBottom();
-    markSeen();
-  });
-  useKeyboardInsets(root, () => {
-    if (nearBottom.current) pinToBottom();
-    markSeen();
-  });
-  useResize(scroller, () => {
-    if (nearBottom.current) pinToBottom();
-    markSeen();
-  });
+  useBarHeight(root, bottomBar, '--bar-bottom', stayPut);
+  useKeyboardInsets(root, stayPut);
+  useResize(scroller, stayPut);
   // The list's own content grows without the scroller's box changing: a link preview card lands after its
   // message, a picture or a longer edit settles. A reader at the bottom stays there; one scrolled up is left alone.
   const listShown = !loadFailed && ready && rows.length > 0;
   const onGrow = useRef(() => {});
   useLayoutEffect(() => {
     onGrow.current = () => {
-      if (!didInitialScroll.current) return;
-      if (nearBottom.current) pinToBottom();
-      markSeen();
+      if (didInitialScroll.current) stayPut();
     };
   });
   useLayoutEffect(() => {
@@ -366,8 +377,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       return;
     }
     if (to?.at === 'middle') {
-      const row = document.getElementById(`msg-${to.id}`);
-      if (row) scrollInList(el, row, 'center');
+      centre(to.id);
       paused.current = null;
       syncScroll(lastId);
       return;
@@ -389,7 +399,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       if (nearBottom.current || last.senderId === me.id) el.scrollTop = el.scrollHeight;
       syncScroll(before);
     } else if (left !== stretch) syncScroll(lastId);
-  }, [state, anchor, listShown, last, old, stretch, me.id, syncScroll, covered]);
+  }, [state, anchor, found, listShown, last, old, stretch, me.id, syncScroll, covered, centre]);
 
   function onScroll() {
     if (covered) return;
@@ -409,9 +419,17 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
   /** The reader does something else: a trip on its way is given up, and one that still waits for the room to catch up. */
   function forgetTrips() {
-    leave();
+    releaseCentred();
+    results.forget();
     pinned.forget();
     setAsked(null);
+  }
+
+  /** A message is on its way: its place is the end of the room, and the search is over. */
+  function sentOff() {
+    target.clear();
+    search.close();
+    backToLatest();
   }
 
   /** The latest messages, at their end, when an older stretch shows. */
@@ -448,8 +466,24 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     // As a link does: Enter on the message then opens its menu. A finger's focus stays where it is, unless what
     // had it went with the rows it was in.
     const lost = from !== null && !from.isConnected && document.activeElement === document.body;
-    if (viaKeyboard || lost) document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    if (viaKeyboard || lost) focusMessage(id);
     return trip;
+  }
+
+  /** Goes to a result of the search. Its list goes away in the same step as the message stands in the middle, its words marked. */
+  async function visitResult(id: string, viaKeyboard: boolean): Promise<Trip> {
+    const trip = await travel(id);
+    if (trip !== 'found') return trip;
+    // Not where the room stood under the list.
+    place.current = { at: 'middle', id };
+    search.arrived(id);
+    // A key's focus goes on to the message. A finger's went with the row it was on, and no ring comes up for it.
+    void showMessage(id).then(() => viaKeyboard && focusMessage(id));
+    return trip;
+  }
+
+  function focusMessage(id: string) {
+    document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   }
 
   /** A message to go to from the activity list, or from a quote tapped while the room was still catching up. */
@@ -484,16 +518,20 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
   /** Scrolls to a message on the list and rings it for a moment; resolves once it is on screen. */
   function showMessage(id: string): Promise<void> {
+    showing.current = id;
     return new Promise((done) =>
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          const el = scroller.current;
-          const target = document.getElementById(`msg-${id}`);
-          if (el && target) scrollInList(el, target, 'center');
+          // Another message was gone to since: the list is that one's.
+          if (showing.current !== id) return done();
+          centre(id);
           setHighlight(id);
           // One timer: that of an earlier visit to the same message must not cut this one short.
           clearTimeout(ringTimer.current);
-          ringTimer.current = setTimeout(() => setHighlight(null), 1500);
+          ringTimer.current = setTimeout(() => {
+            setHighlight(null);
+            releaseCentred();
+          }, 1500);
           done();
         }),
       ),
@@ -575,7 +613,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     panel.close();
     if (!restoreFocus) return;
     const back = panelOpener.current?.isConnected ? panelOpener.current : panelButton.current;
-    back?.focus({ preventScroll: true });
+    // While the room is searched the bar has neither.
+    if (back) back.focus({ preventScroll: true });
+    else results.focusField();
   }
 
   /** The bar's button and the title block, picture included (R3, F15): each opens the panel, or closes it. */
@@ -605,6 +645,14 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   /** Where focus lands when what had it is gone: the room's name, never the composer (it raises the keyboard). */
   function focusTitle() {
     focusAfterPasswordSet(false, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current })?.focus({ preventScroll: true });
+  }
+
+  /** A key gives the focus back to the button that opens the search, except from the composer, where the reader writes on. */
+  function focusAfterSearch(viaKeyboard: boolean) {
+    const at = document.activeElement;
+    const button = viaKeyboard && !bottomBar.current?.contains(at) && topBar.current?.querySelector<HTMLElement>(`button[aria-label="${SEARCH_LABEL}"]`);
+    if (button) button.focus({ preventScroll: true });
+    else if (at === document.body) focusTitle();
   }
 
   // While the room is searched only the connection notice stays under the bar.
@@ -647,6 +695,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
             cursors={cursors}
             statusId={lastStatusId(live, me.id)}
             highlight={highlight}
+            found={found}
             roomOpen={roomOpen}
             liftedId={menu.liftedId}
             editingId={editing?.id ?? null}
@@ -717,8 +766,16 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
           action={canSearch && <BarButton icon={Search} label={SEARCH_LABEL} onClick={openSearch} />}
           replace={
             searching && (
-              // Task 9 goes to the results: until then nothing here, nor a row below, takes the room to one.
-              <SearchBar search={search} field={searchField} count={resultPlace(search)} onOlder={() => {}} onNewer={() => {}} canOlder={false} canNewer={false} busy={false} />
+              <SearchBar
+                search={search}
+                field={searchField}
+                count={resultPlace(search)}
+                onOlder={results.older}
+                onNewer={results.newer}
+                canOlder={results.canOlder}
+                canNewer={results.canNewer}
+                busy={results.paging || going !== null}
+              />
             )
           }
           onTitleTap={
@@ -783,19 +840,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
               editing={editing}
               onSend={(text) => {
                 const ok = send(roomId, text, replyId ?? undefined);
-                if (ok) {
-                  target.clear();
-                  backToLatest();
-                }
+                if (ok) sentOff();
                 return ok;
               }}
               onSendFiles={(files, text) => {
                 const res = sendFiles(roomId, files, text, replyId ?? undefined);
                 // The reply stays when nothing was sent (every file refused, no text).
-                if (res.refused.length < files.length || text.trim() !== '') {
-                  target.clear();
-                  backToLatest();
-                }
+                if (res.refused.length < files.length || text.trim() !== '') sentOff();
                 return res;
               }}
               onEdit={(id, text) => {
@@ -820,7 +871,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
         4. the message menu overlay.
         The search's results lie over 1 to 3; only the header comes over them then.
       */}
-      {listOpen && <SearchResults search={search} field={searchField} meId={me.id} peerName={peerName} going={null} onGo={() => {}} onTop={setAtTop} />}
+      {listOpen && <SearchResults search={search} field={searchField} meId={me.id} peerName={peerName} going={going} onGo={results.go} onTop={setAtTop} />}
       {(old || showDown) && !listOpen && (
         <div className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
           <ScrollDownButton count={unseen} old={old} onClick={scrollToEnd} />

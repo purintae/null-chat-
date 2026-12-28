@@ -31,6 +31,8 @@ export function Timeline(p: {
   /** My latest message that is not unsent (`lastStatusId`): the only one with a status line. */
   statusId: string | null;
   highlight: string | null;
+  /** The search's result the room was taken to last, and the words it was found by. */
+  found?: { id: string; words: string[] } | null;
   /** The room takes messages (not blocked or unfriended): reply, edit and unsend need it. */
   roomOpen: boolean;
   /** The message whose menu is open, lifted over the haze. */
@@ -111,6 +113,7 @@ export function Timeline(p: {
                 status={mine ? messageStatus(m, p.cursors) : null}
                 reply={reply}
                 highlighted={p.highlight === m.id}
+                words={p.found?.id === m.id ? p.found.words : undefined}
                 actions={messageActions(m, { mine, roomOpen: p.roomOpen })}
                 lifted={p.liftedId === m.id}
                 editing={p.editingId === m.id}
