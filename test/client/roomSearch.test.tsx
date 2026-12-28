@@ -945,6 +945,20 @@ describe('going to a result', () => {
     expect(bubble(4_980).textContent).toContain(words);
   });
 
+  it("a result found by its file's name or its link's title is marked there", async () => {
+    const over = {
+      1_200: { type: 'attachment' as const, text: null, attachments: [{ ...file('รายงานประชุม.pdf'), id: 'pdf' }], attachmentIds: ['pdf'] },
+      900: { text: 'ดูนี่ https://example.com/a', linkPreview: { ...card('สรุปประชุมใหญ่'), description: 'ประชุมเมื่อวาน' } },
+    };
+    await searched([4_990, 1_200, 900], { over });
+    await go(1);
+    expect([count(), marks()]).toEqual(['2/3', [`${id(1_200)}: ประชุม`]]);
+    await tap(older());
+    expect([count(), marks()]).toEqual(['3/3', [`${id(900)}: ประชุม`]]);
+    await tap(cancel());
+    expect(marks()).toEqual([]);
+  });
+
   it('˄ goes older, ˅ newer, across the page of 50', async () => {
     const all = range(4_901, 4_970).reverse();
     for (const seq of all) special[seq] = { text: `ประชุม ${seq}` };
@@ -1143,6 +1157,11 @@ describe('going to a result', () => {
     // The last one: there is nothing older to go to.
     await event(deleted(5_003, 4_960));
     expect([count(), older().disabled, newer().disabled]).toEqual(['1/1', true, false]);
+    // And then none at all: there is no place among nothing.
+    await event(deleted(5_004, 4_990));
+    expect([count(), older().disabled, newer().disabled]).toEqual(['', true, true]);
+    await settle(1_000);
+    expect(said()).toBe('ไม่พบข้อความ');
   });
 
   it('a row that goes away while it is gone to is not gone to', async () => {
@@ -1331,6 +1350,45 @@ describe('going to a result', () => {
     expect([field(), toasts()]).toEqual([null, []]);
   });
 
+  it.each([
+    ['before they are asked for', 0],
+    ['while they are asked for', 300],
+  ])('a row of the words before is gone to with those words: the newer ones are dropped, %s', async (_, ms) => {
+    await searched([4_990, 4_980]);
+    const next = hang();
+    const asks = asked().length;
+    await type('ประชุมใหญ่');
+    await settle(ms);
+    expect(asked().length).toBe(asks + (ms ? 1 : 0));
+    await go(1);
+    expect([field().value, count(), marks()]).toEqual(['ประชุม', '2/2', [`${id(4_980)}: ประชุม`]]);
+    if (ms) await next.answer(0, found([at(4_970)]));
+    await settle(2_000);
+    expect([asked().length, count(), topOf(id(4_980))]).toEqual([asks + (ms ? 1 : 0), '2/2', MIDDLE]);
+    // The list is that of those words too, and typing goes on from them.
+    await act(async () => field().focus());
+    expect([field().value, rowsShown().length]).toEqual(['ประชุม', 2]);
+  });
+
+  it('a step has 10 s, the page of results it waits for included', async () => {
+    special[1_200] = { text: 'ประชุม 1200' };
+    await searched(range(4_951, 4_990).reverse(), { more: true });
+    await go(39);
+    const next = hang();
+    const load = hold();
+    await tap(older());
+    await settle(6_000);
+    await next.answer(0, found([at(1_200)]));
+    expect(apiMock.history).toHaveBeenCalledTimes(1);
+    await settle(3_900);
+    expect([toasts(), older().closest('[aria-busy="true"]') !== null]).toEqual([[], true]);
+    await settle(200);
+    expect([toasts(), count(), older().closest('[aria-busy="true"]')]).toEqual([[FAILED], '40/41', null]);
+    await load.release();
+    await frames();
+    expect([count(), topOf(id(4_951)), toasts()]).toEqual(['40/41', MIDDLE, [FAILED]]);
+  });
+
   it('two taps in one moment are one trip, whose end is told', async () => {
     await searched([4_990, 1_200, 900]);
     const load = hold();
@@ -1372,6 +1430,7 @@ describe('going to a result', () => {
     /** The keyboard covers `px`, and the list has as much more room under its last message. */
     const keyboard = (px: number) =>
       act(async () => {
+        list.under = px;
         vv.height = window.innerHeight - px;
         vv.dispatchEvent(new Event('resize'));
       });
@@ -1402,6 +1461,25 @@ describe('going to a result', () => {
       await settle(2_000);
       await keyboard(300);
       expect(topOf(id(1_200))).toBe(MIDDLE);
+    });
+
+    it('near the end too, where the list gets shorter with the keyboard and can not stay where it stood', async () => {
+      // Seven from the end: just far enough up to stand in the middle.
+      await searched([4_994, 4_960]);
+      await keyboard(300);
+      await go(0);
+      expect(topOf(id(4_994))).toBe((VIEW - 300 - ROW) / 2);
+      await keyboard(0);
+      expect(topOf(id(4_994))).toBe(MIDDLE);
+    });
+
+    it('a reader who scrolled near the end before the keyboard went is left at the end', async () => {
+      await searched([4_994, 4_960]);
+      await keyboard(300);
+      await go(0);
+      await scrollRoom(list.scrollTop - 20);
+      await keyboard(0);
+      expect(scroller()!.scrollTop).toBe(contentHeight() - VIEW);
     });
 
     it('a reader who has scrolled on is left alone', async () => {
@@ -1462,6 +1540,28 @@ describe('going to a result', () => {
     expect([document.activeElement === field(), panel(), count()]).toEqual([true, null, '2/2']);
     await act();
     expect(rowsShown()).toHaveLength(2);
+  });
+
+  it('by touch the docked panel hands the focus to the result, or to the list: a field would bring the keyboard up', async () => {
+    const shut = async () => {
+      const button = byRole('button', 'ปิดข้อมูลแชท')[0]!;
+      button.focus();
+      await click(button);
+    };
+    localStorage.setItem('nullchat:roomPanel', '1');
+    vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(5);
+    await searched([4_990, 1_200], { width: 1_440 });
+    await go(1);
+    await shut();
+    expect([document.activeElement === bubble(1_200), panel(), count()]).toEqual([true, null, '2/2']);
+
+    await tap(cancel());
+    await click(byRole('button', 'ข้อมูลแชท')[0]!);
+    await openSearch();
+    await searchFor('ประชุม');
+    await shut();
+    expect([document.activeElement === panel(), rowsShown().length]).toEqual([true, 2]);
+    localStorage.clear();
   });
 });
 

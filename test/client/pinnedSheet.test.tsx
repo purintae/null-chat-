@@ -175,7 +175,8 @@ it('messages arriving behind the sheet are not read', async () => {
   await settle(2_000);
   expect(reads()).toEqual([]);
   await close();
-  // Past the end of this fake list, which has no room under its last row: the row clears the composer.
+  // With room under the last row, as the composer has it: the row clears the composer.
+  list.under = 150;
   await act(async () => {
     list.scrollTop = 2_600;
     scroller()!.dispatchEvent(new Event('scroll'));

@@ -11,8 +11,17 @@ import { viewportInsets } from '../../lib/keyboard';
  * They are set straight on the element, so a keyboard or a growing composer re-renders nothing.
  */
 
-/** Keeps `name` on `root` equal to `bar`'s height (px) and reports how much it changed. */
-export function useBarHeight(root: RefObject<HTMLElement | null>, bar: RefObject<HTMLElement | null>, name: string, onChange: (delta: number) => void) {
+/**
+ * Keeps `name` on `root` equal to `bar`'s height (px) and reports how much it changed, and where `list` was
+ * scrolled just before: the browser itself moves a list that stood further down than its new end.
+ */
+export function useBarHeight(
+  root: RefObject<HTMLElement | null>,
+  bar: RefObject<HTMLElement | null>,
+  list: RefObject<HTMLElement | null>,
+  name: string,
+  onChange: (delta: number, top: number) => void,
+) {
   const latest = useRef(onChange);
   useLayoutEffect(() => {
     latest.current = onChange;
@@ -27,14 +36,15 @@ export function useBarHeight(root: RefObject<HTMLElement | null>, bar: RefObject
       if (h === prev) return;
       const delta = prev === null ? 0 : h - prev;
       prev = h;
+      const top = list.current?.scrollTop ?? 0;
       r.style.setProperty(name, `${h}px`);
-      latest.current(delta);
+      latest.current(delta, top);
     };
     apply();
     const ro = new ResizeObserver(apply);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [root, bar, name]);
+  }, [root, bar, list, name]);
 }
 
 /** Calls `onResize` whenever `target` changes size (a window resize, a rotation). */

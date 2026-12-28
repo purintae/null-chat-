@@ -1,15 +1,17 @@
 import { useCallback, useRef, type RefObject } from 'react';
+import { distanceFromBottom } from '../../lib/room';
 import { scrollInList } from './layout';
 
 /**
  * The message that was just gone to, in the middle of what shows between the room's bars, and kept there while the
  * room settles around it: the search's keyboard goes with its list, its arrows can take a row of their own, a card
- * lands. Only until `release`, or until the reader has scrolled.
+ * lands. Only until `release`, or until the reader scrolls (`scrolled`, on each scroll of the list).
  */
 export function useCentred(list: RefObject<HTMLElement | null>, bottomBar: RefObject<HTMLElement | null>): {
   centre(id: string): void;
   /** After a change of size: puts the message back in the middle. False when there is none to keep there. */
   keep(): boolean;
+  scrolled(): void;
   release(): void;
 } {
   /** The message, and where the list stood with it in the middle. */
@@ -29,12 +31,23 @@ export function useCentred(list: RefObject<HTMLElement | null>, bottomBar: RefOb
     },
     [list, bottomBar],
   );
-  const keep = useCallback(() => {
-    const at = landed.current;
-    if (!at || list.current?.scrollTop !== at.top) return false;
-    centre(at.id);
-    return true;
-  }, [list, centre]);
   const release = useCallback(() => void (landed.current = null), []);
-  return { centre, keep, release };
+  /**
+   * Whether nobody has scrolled since. When the list gets shorter (the keyboard goes) the browser itself moves one
+   * that stood further down than there is now, to its new end.
+   */
+  const untouched = useCallback(() => {
+    const at = landed.current;
+    const el = list.current;
+    return !!at && !!el && (el.scrollTop === at.top || (el.scrollTop < at.top && distanceFromBottom(el) <= 1));
+  }, [list]);
+  const keep = useCallback(() => {
+    if (!untouched()) return false;
+    centre(landed.current!.id);
+    return true;
+  }, [untouched, centre]);
+  const scrolled = useCallback(() => {
+    if (!untouched()) release();
+  }, [untouched, release]);
+  return { centre, keep, scrolled, release };
 }

@@ -3,6 +3,7 @@ import type { LinkPreview } from '@/shared/files';
 import { cardLabel, siteLine } from '../lib/linkify';
 import { fileUrl } from '../lib/media';
 import { useNetworkEpoch } from '../lib/networkEpoch';
+import { MarkedName } from '../ui/Marked';
 
 /**
  * The link preview inside a bubble (spec 7.2, Figma P8 / P8.2): the lower part of the same bubble, edge to
@@ -16,6 +17,8 @@ import { useNetworkEpoch } from '../lib/networkEpoch';
 export function LinkPreviewCard(p: {
   preview: LinkPreview;
   mine: boolean;
+  /** The words its message was found by: marked in the title, the only part of a card that is searched. */
+  words?: string[];
   /** The list's one tab stop: the link is in the tab order only with its bubble. */
   tabStop: boolean;
   /** The bubble's time (and "แก้ไขแล้ว"); null on a message that has none. */
@@ -69,9 +72,7 @@ export function LinkPreviewCard(p: {
             {siteLine(preview)}
           </span>
           {title !== '' && (
-            <span dir="auto" className="line-clamp-2 text-secondary/[20px] font-bold [overflow-wrap:anywhere]">
-              {title}
-            </span>
+            <MarkedName dir="auto" text={title} words={p.words} on={mine ? 'mine' : 'peer'} className="text-secondary/[20px] font-bold [overflow-wrap:anywhere]" />
           )}
           {description !== '' && (
             <span dir="auto" className={`line-clamp-2 text-caption [overflow-wrap:anywhere] ${meta}`}>

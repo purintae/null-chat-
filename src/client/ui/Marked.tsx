@@ -12,7 +12,21 @@ export function Marked({ text, words, on }: { text: string; words: string[]; on:
   return <Pieces pieces={pieces(text, words)} on={on} />;
 }
 
-/** The same for text that is cut at the found words already (a result row's). */
+/**
+ * A file's name or a link's title in a bubble: two lines at most, but all of it while it holds a found word, which
+ * may be further on than that.
+ */
+export function MarkedName({ text, words, on, dir, className }: { text: string; words: string[] | undefined; on: keyof typeof MARK_TONE; dir?: 'auto'; className: string }) {
+  const all = words && pieces(text, words);
+  const found = all?.some((p) => p.hit);
+  return (
+    <span dir={dir} className={`${found ? '' : 'line-clamp-2 '}${className}`}>
+      {found ? <Pieces pieces={all!} on={on} /> : text}
+    </span>
+  );
+}
+
+/** Text that is cut at the found words already (a result row's). */
 export function Pieces({ pieces: all, on }: { pieces: Piece[]; on: keyof typeof MARK_TONE }) {
   return all.map((p, i) =>
     p.hit ? (

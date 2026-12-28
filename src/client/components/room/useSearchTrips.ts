@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useNav } from '../../nav/NavProvider';
 import { toast } from '../../ui/toast';
-import { TRIP_FAILED, tripText, type Trip } from './useJump';
+import { JUMP_MS, TRIP_FAILED, tripText, type Trip } from './useJump';
 import { neighbours, type RoomSearch } from './useRoomSearch';
 
 const TOAST = 'search-trip';
@@ -59,20 +59,30 @@ export function useSearchTrips(o: {
     if (way.current) return;
     const mine: { to?: string } = {};
     way.current = mine;
-    // A phone's keyboard goes at the tap, and is out of the way once the message is there.
-    field.current?.blur();
-    const next = find();
-    if (typeof next !== 'string') setPaging(true);
-    const to = await next;
-    if (way.current !== mine) return;
-    setPaging(false);
-    mine.to = to;
-    const trip = to === undefined ? 'failed' : await visit(to, viaKeyboard);
-    if (way.current !== mine) return;
-    way.current = null;
-    if (trip === 'found') toast.dismiss(TOAST);
-    // The message was a result a moment ago: that it is missing now is no other news than that it did not come.
-    else if (tripText(trip) !== null) toast(TRIP_FAILED, { id: TOAST });
+    // One limit for the whole of it: the page of results and the way to the message have one of their own each.
+    const limit = setTimeout(() => {
+      if (way.current !== mine) return;
+      forget();
+      toast(TRIP_FAILED, { id: TOAST });
+    }, JUMP_MS);
+    try {
+      // A phone's keyboard goes at the tap, and is out of the way once the message is there.
+      field.current?.blur();
+      const next = find();
+      if (typeof next !== 'string') setPaging(true);
+      const to = await next;
+      if (way.current !== mine) return;
+      setPaging(false);
+      mine.to = to;
+      const trip = to === undefined ? 'failed' : await visit(to, viaKeyboard);
+      if (way.current !== mine) return;
+      way.current = null;
+      if (trip === 'found') toast.dismiss(TOAST);
+      // The message was a result a moment ago: that it is missing now is no other news than that it did not come.
+      else if (tripText(trip) !== null) toast(TRIP_FAILED, { id: TOAST });
+    } finally {
+      clearTimeout(limit);
+    }
   }
 
   const near = atSeq === null ? null : neighbours(rows, atSeq);

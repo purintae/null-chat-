@@ -40,7 +40,7 @@ interface Props {
   status: MsgStatus | null;
   reply: ReplyPreview | null;
   highlighted: boolean;
-  /** The words it was found by, while it is the search's current result: marked in its text. */
+  /** The words it was found by, while it is the search's current result: marked wherever the search looks. */
   words?: string[];
   /** What its menu offers (`messageActions`); reply also allows the swipe. */
   actions: MessageActions;
@@ -310,6 +310,7 @@ export function MessageItem(p: Props) {
               messageId={message.id}
               mine={mine}
               files={files}
+              words={words}
               tabStop={p.tabStop}
               overlayTime={timeOnMedia ? <TimePill>{timeContent}</TimePill> : null}
               upload={p.upload}
@@ -334,7 +335,7 @@ export function MessageItem(p: Props) {
               </p>
             )
           )}
-          {card && <LinkPreviewCard preview={card} mine={mine} tabStop={p.tabStop} time={failed ? null : timeContent} onLinkClick={onLinkClick} />}
+          {card && <LinkPreviewCard preview={card} mine={mine} words={words} tabStop={p.tabStop} time={failed ? null : timeContent} onLinkClick={onLinkClick} />}
           {/* A failed send has no time: it never reached the server (Figma D11). */}
           {/* While its files go there is no time yet (Figma P6): the row keeps its space (invisible) so nothing
               moves at the ack, except under a picture alone, where the time later lands on the picture. */}

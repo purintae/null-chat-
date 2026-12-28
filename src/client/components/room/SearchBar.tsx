@@ -15,13 +15,16 @@ const ROUND = `flex size-[44px] shrink-0 cursor-pointer items-center justify-cen
 /** What a screen reader hears of the results, or of the place among them; '' while there is nothing to say. */
 function newsOf(search: RoomSearch): string {
   const { mode, phase, rows, more } = search;
-  const place = placeOf(search);
-  if (place !== null) return `ผลที่ ${place} จาก${more ? 'มากกว่า ' : ' '}${rows.length}`;
-  if (mode !== 'list') return '';
+  const none = rows.length === 0 && !more ? 'ไม่พบข้อความ' : '';
+  if (mode === 'at') {
+    const place = placeOf(search);
+    return place === null ? none : `ผลที่ ${place} จาก${more ? 'มากกว่า ' : ' '}${rows.length}`;
+  }
+  if (mode === 'off') return '';
   if (phase === 'offline') return SEARCH_OFFLINE;
   if (phase === 'failed') return SEARCH_FAILED;
   if (phase !== 'ready') return '';
-  if (rows.length === 0) return more ? '' : 'ไม่พบข้อความ';
+  if (rows.length === 0) return none;
   return more ? `พบมากกว่า ${rows.length} ข้อความ` : `พบ ${rows.length} ข้อความ`;
 }
 

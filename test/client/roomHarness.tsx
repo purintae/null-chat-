@@ -116,8 +116,10 @@ export const BAR_TOP = 550;
  * `anchoring`: as Chrome does by itself (scroll anchoring), rows added above what is on screen move the list
  * with them the next time its layout is read. Safari leaves the list where it was.
  * `heightOf`: a row's height, asked each time the layout is read, so it can go by what the row shows.
+ * `under`: the room under the last row, which a keyboard makes. When it goes, a list that stood further down than it
+ * now reaches stands at its end, as in every browser.
  */
-export const list = { scrollTop: 0, anchoring: false, heightOf: (_row: HTMLElement): number => ROW };
+export const list = { scrollTop: 0, anchoring: false, heightOf: (_row: HTMLElement): number => ROW, under: 0 };
 /** Where row `i` starts, from the top of the first one. */
 const startOf = (i: number) => rows().slice(0, i).reduce((sum, row) => sum + list.heightOf(row), 0);
 let anchor: { row: HTMLElement; offset: number } | null = null;
@@ -134,8 +136,10 @@ const settleAnchor = () => {
 export const scroller = () => document.querySelector<HTMLElement>('[data-chat-scroller]');
 const isScroller = (el: Element) => el.hasAttribute('data-chat-scroller');
 const rows = () => [...(scroller()?.querySelectorAll<HTMLElement>('[id^="msg-"], #unread-divider') ?? [])];
-/** The header's height, and the list's room for it above its first row. `resizeHeader` changes both, as a bar that comes or goes does. */
-const header = { height: 100, grown: 0 };
+/** The header's height, which `resizeHeader` changes, as a bar that comes or goes does. */
+const header = { height: 100 };
+/** The list's room for the header above its first row, over the 100 px it starts with: it follows once the room has measured it. */
+const headerGrown = () => (parseFloat(scroller()?.parentElement?.style.getPropertyValue('--bar-top') ?? '') || 100) - 100;
 const observers = new Set<{ cb: () => void; els: Set<Element> }>();
 class FakeResizeObserver {
   private readonly me: { cb: () => void; els: Set<Element> };
@@ -157,10 +161,11 @@ const isHeader = (el: Element) => el instanceof HTMLElement && el.style.top === 
 export const resizeHeader = (by: number) =>
   act(async () => {
     header.height += by;
-    header.grown += by;
     for (const o of [...observers]) if ([...o.els].some(isHeader)) o.cb();
   });
-export const contentHeight = () => Math.max(VIEW, header.grown + startOf(rows().length));
+export const contentHeight = () => Math.max(VIEW, headerGrown() + startOf(rows().length) + list.under);
+/** Before anything of the layout is read. */
+const clamp = () => void (list.scrollTop = Math.min(list.scrollTop, contentHeight() - VIEW));
 const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
 /** Where a message's row starts, from the top of the list as it is scrolled now. */
 export const topOf = (id: string) => document.getElementById(`msg-${id}`)!.getBoundingClientRect().top;
@@ -188,8 +193,9 @@ beforeEach(() => {
   list.scrollTop = 0;
   list.anchoring = false;
   list.heightOf = () => ROW;
+  list.under = 0;
   anchor = null;
-  Object.assign(header, { height: 100, grown: 0 });
+  header.height = 100;
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   apiMock.rooms.mockReset();
   apiMock.history.mockReset().mockResolvedValue([]);
@@ -203,6 +209,7 @@ beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       if (!isScroller(this)) return 0;
       settleAnchor();
+      clamp();
       return list.scrollTop;
     }),
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, v: number) {
@@ -223,7 +230,8 @@ beforeEach(() => {
       if (this.style.bottom === 'var(--kb, 0px)') return rect(BAR_TOP, VIEW);
       const i = rows().indexOf(this);
       if (i < 0) return rect(0, 0);
-      const top = header.grown + startOf(i) - list.scrollTop;
+      clamp();
+      const top = headerGrown() + startOf(i) - list.scrollTop;
       return rect(top, top + list.heightOf(this));
     }),
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {

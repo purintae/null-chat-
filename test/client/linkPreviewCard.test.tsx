@@ -31,8 +31,8 @@ const base: LinkPreview = {
   siteName: null,
   image: { id: 'img1', width: 100, height: 50 },
 };
-async function show(p: LinkPreview) {
-  await act(async () => root.render(<LinkPreviewCard preview={p} mine={false} tabStop time={<time>14:02</time>} onLinkClick={() => {}} />));
+async function show(p: LinkPreview, words?: string[]) {
+  await act(async () => root.render(<LinkPreviewCard preview={p} mine={false} words={words} tabStop time={<time>14:02</time>} onLinkClick={() => {}} />));
 }
 const link = () => host.querySelector('a')!;
 
@@ -78,4 +78,18 @@ it('a picture that failed (offline) tries again once the network is back', async
   });
   expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/files/img1');
   expect(host.querySelector('.h-px')).toBeNull();
+});
+
+it('a found word is marked in the title, all of which then shows, and in neither the site nor the description', async () => {
+  const p = { ...base, title: 'สรุป Domain ใหม่', description: 'domain เก่า', siteName: 'Domain' };
+  const title = () => [...host.querySelectorAll('span')].find((el) => el.textContent === 'สรุป Domain ใหม่')!;
+  await show(p);
+  expect([host.querySelector('mark'), title().className.includes('line-clamp-2')]).toEqual([null, true]);
+  await show(p, ['domain']);
+  expect([...host.querySelectorAll('mark')].map((el) => el.textContent)).toEqual(['Domain']);
+  expect(title().querySelector('mark')).not.toBeNull();
+  expect(title().className).not.toContain('line-clamp');
+  expect(link().getAttribute('aria-label')).toBe('สรุป Domain ใหม่');
+  await show(p, ['สวัสดี']);
+  expect([host.querySelector('mark'), title().className.includes('line-clamp-2')]).toEqual([null, true]);
 });

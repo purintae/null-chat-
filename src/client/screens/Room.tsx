@@ -30,6 +30,7 @@ import { useSearchTrips } from '../components/room/useSearchTrips';
 import { peerDisplayName } from '../copy';
 import { deletedPeer } from '../lib/deletedFiles';
 import { useFileDrop } from '../lib/fileDrop';
+import { finePointer } from '../lib/keyboard';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
 import { composerSlot, distanceFromBottom, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
@@ -130,7 +131,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const prevLast = useRef<string | undefined>(undefined);
   /** Set just before the rows change, for the layout effect right after. */
   const place = useRef<Place | null>(null);
-  const { centre, keep: keepCentred, release: releaseCentred } = useCentred(scroller, bottomBar);
+  const { centre, keep: keepCentred, scrolled: centredScrolled, release: releaseCentred } = useCentred(scroller, bottomBar);
 
   // The right panel (desktop spec 5.4): not on the phone, where the title opens the friend's page.
   const layout = useLayout();
@@ -285,18 +286,18 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
   // The bars and the keyboard resize the list's padding: a reader at the bottom stays there (the
   // latest message never hides under the composer or the keyboard); one higher up stays put.
-  useBarHeight(root, topBar, '--bar-top', (delta) => {
+  useBarHeight(root, topBar, scroller, '--bar-top', (delta, top) => {
     const el = scroller.current;
     if (!el) return;
     if (covered || !keepCentred()) {
       if (nearBottom.current) pinToBottom();
-      else if (delta !== 0) el.scrollTop += delta;
+      else if (delta !== 0) el.scrollTop = top + delta;
     }
     // Covered (a picture, forwarding, a pinned message's sheet): the place to come back to moves as well.
     if (paused.current) paused.current.top += delta;
     markSeen();
   });
-  useBarHeight(root, bottomBar, '--bar-bottom', stayPut);
+  useBarHeight(root, bottomBar, scroller, '--bar-bottom', stayPut);
   useKeyboardInsets(root, stayPut);
   useResize(scroller, stayPut);
   // The list's own content grows without the scroller's box changing: a link preview card lands after its
@@ -405,6 +406,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     if (covered) return;
     const el = scroller.current;
     if (!el) return;
+    centredScrolled();
     // A resize (window, rotation) fires a scroll event that moved nothing, often before the list's
     // ResizeObserver: it must not unpin a reader at the bottom when the list got shorter.
     if (el.scrollTop === lastScrollTop.current) {
@@ -482,8 +484,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     return trip;
   }
 
+  const messageAt = (id: string | null) => `[data-msg-id="${CSS.escape(id ?? '')}"]`;
   function focusMessage(id: string) {
-    document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    document.querySelector<HTMLElement>(messageAt(id))?.focus({ preventScroll: true });
   }
 
   /** A message to go to from the activity list, or from a quote tapped while the room was still catching up. */
@@ -613,9 +616,10 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     panel.close();
     if (!restoreFocus) return;
     const back = panelOpener.current?.isConnected ? panelOpener.current : panelButton.current;
-    // While the room is searched the bar has neither.
     if (back) back.focus({ preventScroll: true });
-    else results.focusField();
+    // While the room is searched the bar has neither. By touch not the field, which would bring the keyboard up.
+    else if (finePointer()) results.focusField();
+    else (document.querySelector<HTMLElement>(listOpen ? '[data-search-results]' : messageAt(search.at)) ?? scroller.current)?.focus({ preventScroll: true });
   }
 
   /** The bar's button and the title block, picture included (R3, F15): each opens the panel, or closes it. */

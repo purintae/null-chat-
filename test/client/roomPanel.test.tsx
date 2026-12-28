@@ -584,3 +584,19 @@ it('1024 px: ค้นหาในแชท is before the panel\'s button and lo
   expect(document.activeElement).toBe(host.querySelector('[role="search"] input'));
   expect(listRow('Mint')).toBeDefined();
 });
+
+it('Esc during a search closes the floating panel first, then the search', async () => {
+  fake.messages = [msg('r1', 5, 'u2')];
+  await openRoom(1440);
+  await click(panelButton());
+  await vi.waitFor(() => expect(panel()?.getAttribute('data-room-panel')).toBe('dock'));
+  await click(host.querySelector<HTMLButtonElement>('header [aria-label="ค้นหาในแชท"]'));
+  await resize(1024);
+  await vi.waitFor(() => expect(panel()?.getAttribute('data-room-panel')).toBe('float'));
+  const field = () => host.querySelector<HTMLInputElement>('[role="search"] input');
+  field()!.focus();
+  await esc(field()!);
+  expect([panel(), field() !== null]).toEqual([null, true]);
+  await esc(document.activeElement ?? document.body);
+  expect([field(), titleButton() !== null]).toEqual([null, true]);
+});

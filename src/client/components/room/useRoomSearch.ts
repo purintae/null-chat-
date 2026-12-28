@@ -48,6 +48,8 @@ export interface RoomSearch {
 interface Found {
   /** Its words, as one string. */
   key: string;
+  /** What was typed for it. */
+  query: string;
   words: string[];
   messages: Message[];
   /** The last message the server sent, whether or not it is still here: the next page starts below it. */
@@ -78,11 +80,11 @@ export function neighbours(rows: LocalMessage[], atSeq: number): { older: LocalM
 }
 
 /**
- * Which of the results the room shows, counted from the newest; null while it shows none. One that was unsent
- * leaves its number to the next older one, if there is any.
+ * Which of the results the room shows, counted from the newest; null while it shows none, or there are none left.
+ * One that was unsent leaves its number to the next older one, if there is any.
  */
 export function placeOf({ mode, rows, atSeq }: RoomSearch): number | null {
-  if (mode !== 'at' || atSeq === null) return null;
+  if (mode !== 'at' || atSeq === null || rows.length === 0) return null;
   return Math.min(rows.filter((m) => m.seq > atSeq).length + 1, rows.length);
 }
 
@@ -153,6 +155,7 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
       const had = after && latest.current.found;
       const next: Found = {
         key,
+        query: after?.query ?? query,
         words: had?.words ?? words!,
         messages: had ? [...had.messages, ...messages] : messages,
         before: messages.at(-1)?.seq ?? after?.before,
@@ -229,6 +232,11 @@ export function useRoomSearch(o: { roomId: string; state: RoomState | undefined;
       if (!message) return;
       setAt({ id, seq: message.seq });
       setMode('at');
+      // Newer words were typed, and not answered yet: the reader took a result of the ones before, so those it is.
+      if (found && found.key !== key) {
+        giveUp();
+        setQueryNow(found.query);
+      }
     },
     setQuery: (q) => {
       const line = oneLine(q);
