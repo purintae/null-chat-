@@ -165,20 +165,53 @@ export function heldRow(list: HTMLElement): HeldRow | null {
 }
 
 /**
- * Puts a held row back where it stood, and gives how much came in above it. Measured, never added blindly:
- * Chrome may have moved the list by itself already (scroll anchoring), Safari never does. When nothing came
- * in above it the list is left alone: the reader may be scrolling it at this moment.
+ * Puts a held row back where it stood, and gives how much came in above it. Measured, never added blindly: the
+ * browser may have moved the list by itself already (scroll anchoring: Chrome, and Safari on iOS 27, but not at
+ * the very top). Then, and when nothing came in above it, the list is left alone: the reader may be scrolling it
+ * at this moment.
  */
 export function putBack(list: HTMLElement, held: HeldRow): number {
   const row = document.getElementById(held.id);
   if (!row) return 0;
-  // Read first: that is when Chrome's own move shows.
+  // Read first: that is when the browser's own move shows.
   const { scrollTop } = list;
   const top = topIn(list, row);
   const added = top + scrollTop - held.offset;
   if (Math.abs(added) < 1) return 0;
-  list.scrollTop = scrollTop + top - held.top;
+  if (Math.abs(top - held.top) >= 1) list.scrollTop = scrollTop + top - held.top;
   return added;
+}
+
+/** A list that is in one place for so many frames stands still. */
+const STILL_FRAMES = 3;
+/** How long a page may wait for that: a finger can hold the list down, or flick it again and again. */
+const REST_MS = 1_500;
+
+/**
+ * Resolves once a list that was pulled past its top is back and stands still. While Safari springs it back it takes
+ * no other place for it: the list goes on to the top of whatever has come in above, asks for the next page there,
+ * and so on; given two places within one spring, it flies thousands of px past the top and is blank until it is back.
+ */
+export function atRest(list: HTMLElement): Promise<void> {
+  return new Promise((resolve) => {
+    let top = NaN;
+    let still = 0;
+    let frame = 0;
+    const done = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(limit);
+      resolve();
+    };
+    const limit = setTimeout(done, REST_MS);
+    const look = () => {
+      const now = list.scrollTop;
+      still = now >= 0 && now === top ? still + 1 : 0;
+      top = now;
+      if (still >= STILL_FRAMES) done();
+      else frame = requestAnimationFrame(look);
+    };
+    look();
+  });
 }
 
 /**
@@ -190,9 +223,11 @@ export function scrollInList(list: HTMLElement, target: HTMLElement, align: 'sta
   const style = getComputedStyle(list);
   const padTop = parseFloat(style.paddingTop) || 0;
   const padBottom = parseFloat(style.paddingBottom) || 0;
+  // Read first, as in `putBack`.
+  const { scrollTop } = list;
   const box = target.getBoundingClientRect();
   const offset = box.top - list.getBoundingClientRect().top;
   const last = list.clientHeight - padBottom - box.height;
   const want = { start: padTop, center: Math.max(padTop, (padTop + last) / 2), nearest: Math.max(padTop + FADE, Math.min(offset, last)) }[align];
-  if (offset !== want) list.scrollTop += offset - want;
+  if (offset !== want) list.scrollTop = scrollTop + offset - want;
 }

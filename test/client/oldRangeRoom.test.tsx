@@ -171,6 +171,61 @@ it.each(platforms)('a stretch newer than what this device has joins it upwards, 
   expect(latest()).toBeUndefined();
 });
 
+it('Safari: an older page waits while the list comes back from past its top, and then joins without moving the row', async () => {
+  await openRoom(room(1_200));
+  const load = hang();
+  /** Safari itself moves the list, and tells so. */
+  const bounce = (top: number) =>
+    act(async () => {
+      list.scrollTop = top;
+      scroller()!.dispatchEvent(new Event('scroll'));
+      for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+  await bounce(-120);
+  expect(apiMock.history).toHaveBeenCalledTimes(1);
+  await load.release();
+  for (const top of [-60, -20, -4, -1, 0]) {
+    await bounce(top);
+    expect(shows(4_891)).toBe(false);
+  }
+  const top = topOf(id(FROM));
+  await frames();
+  await frames();
+  expect(shows(4_891)).toBe(true);
+  expect(topOf(id(FROM))).toBe(top);
+
+  // Pulled past it only while the page's originals were on their way, and no scroll has told of it yet.
+  server.special[4_850] = { replyToId: id(300) };
+  let originals!: (m: Message[]) => void;
+  apiMock.lookup.mockImplementation(() => new Promise((ok) => (originals = ok)));
+  await bounce(20);
+  await load.release();
+  list.scrollTop = -90;
+  await act(async () => originals([at(300)]));
+  expect(shows(4_841)).toBe(false);
+  await bounce(0);
+  await frames();
+  await frames();
+  expect(shows(4_841)).toBe(true);
+
+  // Back at 0 already, it can still move by less than a pixel.
+  await bounce(-5);
+  await bounce(0);
+  await load.release();
+  expect(shows(4_791)).toBe(false);
+  await frames();
+  await frames();
+  expect(shows(4_791)).toBe(true);
+
+  // A finger that keeps it down there holds the page up only for a while.
+  await bounce(-80);
+  await load.release();
+  await settle(1_000);
+  expect(shows(4_741)).toBe(false);
+  await settle(1_000);
+  expect(shows(4_741)).toBe(true);
+});
+
 it('a target just above what is loaded joins at once', async () => {
   await openRoom(room(4_930));
   await click(quoteOf(TO));

@@ -272,6 +272,97 @@ it.each(platforms)('the row being read does not move when quotes above it grow (
   expect(topOf(id(1_195))).toBe(top);
 });
 
+/** How often the room itself has given the list a place, from now on. */
+function moves() {
+  const set = vi.mocked(Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop')!.set!);
+  const from = set.mock.calls.length;
+  return () => set.mock.calls.length - from;
+}
+
+it('a page and the originals its quotes lack join in one step: the list moves once', async () => {
+  const load = hang();
+  // The last of these is of a message that comes with it.
+  await openRoom(growing({ 4_910: to(700), 4_911: to(1_200), 4_912: to(4_905) }));
+  await load.release();
+  await scrollTo(20);
+  const top = topOf(id(4_945));
+  const moved = moves();
+  // The page is here, and what it quotes is not.
+  expect([shows(4_910), asked().at(-1)]).toEqual([false, [700, 1_200]]);
+  await load.release();
+  expect([quote(4_910), quote(4_911)]).toEqual([['Mint', 'ข้อความ 700'], ['Mint', 'ข้อความ 1200']]);
+  expect(topOf(id(4_945))).toBe(top);
+  expect(moved()).toBe(1);
+  // None of them is asked for again.
+  await settle();
+  expect(asked()).toHaveLength(2);
+});
+
+it('so do a page after an older stretch and its originals, and nothing moves at all', async () => {
+  const load = hang();
+  await openRoom(growing({ [TO - 1]: to(1_200), 1_230: to(300) }));
+  await load.release();
+  await tapQuote(TO - 1);
+  await scrollTo(end() - 100);
+  const moved = moves();
+  expect([shows(1_230), asked().at(-1)]).toEqual([false, [300]]);
+  await load.release();
+  expect(quote(1_230)).toEqual(['Mint', 'ข้อความ 300']);
+  expect(moved()).toBe(0);
+});
+
+it('a page does not wait long for its originals, nor for ones that do not come', async () => {
+  const load = hang();
+  await openRoom(growing({ 4_910: to(700), 4_860: to(800) }));
+  await load.release();
+  await scrollTo(20);
+  await settle(300);
+  expect(shows(4_910)).toBe(false);
+  await settle(200);
+  expect(quote(4_910)).toEqual(UNKNOWN);
+  // They come by themselves then, over the row that is being read.
+  const top = topOf(id(4_945));
+  await load.release();
+  expect(quote(4_910)).toEqual(['Mint', 'ข้อความ 700']);
+  expect(topOf(id(4_945))).toBe(top);
+  expect(asked()).toHaveLength(2);
+
+  await scrollTo(30);
+  expect(shows(4_860)).toBe(false);
+  await load.refuse();
+  expect(quote(4_860)).toEqual(UNKNOWN);
+  expect(toasts()).toEqual([]);
+});
+
+it('originals that a page asked for are asked for once more when the connection came back before they failed', async () => {
+  const load = hang();
+  await openRoom(room({ 4_910: to(700) }));
+  await scrollTo(20);
+  await settle(500);
+  expect([quote(4_910), asked()]).toEqual([UNKNOWN, [[700]]]);
+  await drop();
+  await settle();
+  await reconnect();
+  expect(asked()).toHaveLength(1);
+  await load.refuse();
+  expect(asked()).toEqual([[700], [700]]);
+  await load.release();
+  expect(quote(4_910)).toEqual(['Mint', 'ข้อความ 700']);
+});
+
+it('a list the browser has kept in place itself is left alone', async () => {
+  list.anchoring = true;
+  const load = hang();
+  await openRoom(growing());
+  // The browser goes by the row that the edge cuts off: here one that does not grow.
+  await scrollTo(30 * ROW + 20);
+  const top = topOf(id(4_972));
+  const moved = moves();
+  await load.release();
+  expect(quote(4_970)).toEqual(['Mint', 'ข้อความ 970']);
+  expect([topOf(id(4_972)), moved()]).toEqual([top, 0]);
+});
+
 it.each(platforms)('a reader at the end of the room stays at it when quotes grow (%s)', async (_, anchoring) => {
   list.anchoring = anchoring;
   const load = hang();

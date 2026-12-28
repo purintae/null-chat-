@@ -1,12 +1,16 @@
 import { useMemo, type RefObject } from 'react';
 import { LOOKUP_MAX } from '@/shared/limits';
+import type { Message } from '@/shared/protocol';
 import { api, ApiError } from './api';
-import { closeRange, growRange, keepQuote, openRange, takeQuotes } from './oldRange';
+import { closeRange, growRange, keepQuote, openRange, pageQuotes, takeQuotes } from './oldRange';
 import type { RoomActions, RoomMeta } from './rooms';
 import { mergeMessages, type RoomState } from './store';
 
 /** Messages asked for at a time. */
 export const PAGE = 50;
+
+/** How long a page that is here waits for the originals its quotes lack. */
+const ORIGINALS_MS = 400;
 
 type Change = (s: RoomState) => RoomState;
 type Travel = Pick<RoomActions, 'goTo' | 'loadOlder' | 'loadNewer' | 'toLatest' | 'loadQuotes' | 'keepQuote'>;
@@ -32,8 +36,47 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
       if (!open) setMeta(roomId, { hasMore: hasOlder });
       return open;
     };
-    /** The originals being asked for. A room loaded again asks anew: the answer to the old request is dropped. */
-    const asking = new Set<string>();
+    /** The originals being asked for, each with the end of its request. A room loaded again asks anew: the answer to the old request is dropped. */
+    const asking = new Map<string, Promise<void>>();
+
+    const loadQuotes: Travel['loadQuotes'] = async (roomId, ids, beforeMerge) => {
+      const loaded = token(roomId);
+      const key = (id: string) => `${roomId}/${loaded}/${id}`;
+      const all = [...new Set(ids)];
+      const wanted = all.filter((id) => !asking.has(key(id)));
+      const ends = all.map((id) => asking.get(key(id)));
+      const ask = async (batch: string[]) => {
+        try {
+          // Spread: an answer that was cut short throws here, before anything is told of it.
+          const found = [...(await api.lookup(roomId, batch))];
+          if (token(roomId) !== loaded) return;
+          beforeMerge?.();
+          change(roomId, (s) => takeQuotes(s, batch, found));
+        } catch {
+          // The quote goes on saying only that there is a message; it can be asked for again.
+        }
+      };
+      for (let i = 0; i < wanted.length; i += LOOKUP_MAX) {
+        const batch = wanted.slice(i, i + LOOKUP_MAX);
+        const end = ask(batch).finally(() => batch.forEach((id) => asking.delete(key(id))));
+        for (const id of batch) asking.set(key(id), end);
+        ends.push(end);
+      }
+      await Promise.all(ends);
+    };
+
+    /**
+     * Before a page joins: the originals its quotes lack, which show nothing until it does. So the list grows once
+     * for a page, not once more for its quotes. A slow answer holds nothing up, and goes in by itself later.
+     */
+    const originalsOf = async (roomId: string, page: Message[], beforeMerge?: () => void) => {
+      const state = current(roomId);
+      const ids = state ? pageQuotes(state, page) : [];
+      if (ids.length === 0) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([loadQuotes(roomId, ids, beforeMerge), new Promise((late) => (timer = setTimeout(late, ORIGINALS_MS)))]);
+      clearTimeout(timer);
+    };
 
     return {
       async goTo(roomId, id, { signal, beforeMerge } = {}) {
@@ -68,7 +111,7 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
         }
       },
 
-      async loadOlder(roomId, beforeMerge) {
+      async loadOlder(roomId, beforeMerge, rest) {
         const state = current(roomId);
         if (!state) return false;
         const { messages, order } = state.range ?? state;
@@ -79,8 +122,12 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
           return false;
         }
         const loaded = token(roomId);
+        const left = () => token(roomId) !== loaded || current(roomId)?.range?.order[0] !== state.range?.order[0];
         const page = await api.history(roomId, { before: first.seq, limit: PAGE });
-        if (token(roomId) !== loaded || current(roomId)?.range?.order[0] !== state.range?.order[0]) return false;
+        if (left()) return false;
+        await originalsOf(roomId, page, beforeMerge);
+        await rest?.();
+        if (left()) return false;
         const more = page.length >= PAGE;
         beforeMerge?.();
         put(roomId, more, (s) => (s.range ? growRange(s, page, more) : mergeMessages(s, page)));
@@ -92,40 +139,25 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
         const last = range?.messages.get(range.order.at(-1)!);
         if (!last) return false;
         const loaded = token(roomId);
+        /** The stretch, while it still ends where the page goes on. */
+        const here = () => {
+          const now = current(roomId)?.range;
+          return token(roomId) === loaded && now?.order.at(-1) === last.id ? now : undefined;
+        };
         const page = await api.history(roomId, { from: last.seq, limit: PAGE });
-        const now = current(roomId)?.range;
-        if (!now || token(roomId) !== loaded || now.order.at(-1) !== last.id) return !!now;
+        if (!here()) return !!current(roomId)?.range;
         // A server that does not know `from` sends the latest page: there would be a hole before it.
         if (!page.some((m) => m.id === last.id)) throw new Error('page_apart');
+        await originalsOf(roomId, page, beforeMerge);
+        const now = here();
+        if (!now) return !!current(roomId)?.range;
         beforeMerge?.();
         return put(roomId, now.hasOlder, (s) => growRange(s, page));
       },
 
       toLatest: (roomId) => change(roomId, closeRange),
 
-      async loadQuotes(roomId, ids, beforeMerge) {
-        const loaded = token(roomId);
-        const key = (id: string) => `${roomId}/${loaded}/${id}`;
-        const wanted = [...new Set(ids)].filter((id) => !asking.has(key(id)));
-        const batches: string[][] = [];
-        for (let i = 0; i < wanted.length; i += LOOKUP_MAX) batches.push(wanted.slice(i, i + LOOKUP_MAX));
-        await Promise.all(
-          batches.map(async (batch) => {
-            for (const id of batch) asking.add(key(id));
-            try {
-              // Spread: an answer that was cut short throws here, before anything is told of it.
-              const found = [...(await api.lookup(roomId, batch))];
-              if (token(roomId) !== loaded) return;
-              beforeMerge?.();
-              change(roomId, (s) => takeQuotes(s, batch, found));
-            } catch {
-              // The quote goes on saying only that there is a message; it can be asked for again.
-            } finally {
-              for (const id of batch) asking.delete(key(id));
-            }
-          }),
-        );
-      },
+      loadQuotes,
 
       keepQuote: (roomId, id) => change(roomId, (s) => keepQuote(s, id)),
     };

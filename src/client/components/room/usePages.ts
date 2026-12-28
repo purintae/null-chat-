@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { distanceFromBottom } from '../../lib/room';
 import { useRoomActions } from '../../rooms';
 import { toast } from '../../ui/toast';
+import { atRest } from './layout';
 
 /** This close to the top the messages before are asked for. */
 const LOAD_OLDER_PX = 60;
@@ -15,7 +16,8 @@ type Pages = { older?: 'loading' | 'failed'; newer?: 'loading' | 'failed' };
  * Loading on from both ends of what the room shows, one request at a time at each. `stretch` tells one
  * stretch of the room from another (the message the older one was opened at, undefined for the latest
  * messages): what was asked for in one that the reader has left neither holds up the next one nor says
- * anything when it fails. `holdPlace` runs just before a page joins the list.
+ * anything when it fails. `holdPlace` runs just before a page joins the list. One above the reader waits until
+ * the list has come back from past its top (only Safari pulls it there).
  *
  * After a failure (spec 12: a toast, the page stays as it is) a scroll does not ask again until the reader
  * retries or the connection (`connected`) has come back. Below there is no button to retry with once the toast
@@ -40,6 +42,9 @@ export function usePages(o: {
   const { roomId, connected, placed, stretch, hasOlder, holdPlace } = o;
   const { loadOlder, loadNewer } = useRoomActions();
   const pages = useRef<Pages>({});
+  const list = useRef<HTMLElement | null>(null);
+  /** The list was pulled past its top since the last page: it may still be on its way back, though it reads 0 by now. */
+  const pulled = useRef(false);
   // Left, for another stretch or for another screen.
   useLayoutEffect(
     () => () => {
@@ -70,11 +75,17 @@ export function usePages(o: {
     );
   }, []);
 
+  const rest = useCallback(() => {
+    const el = list.current;
+    // Asked too: Safari may have pulled it there and not told of it yet.
+    if (!el || !(pulled.current || el.scrollTop < 0)) return undefined;
+    return atRest(el).then(() => void (pulled.current = false));
+  }, []);
   const older = useCallback(
     (byHand: boolean) => {
-      if (placed && hasOlder) load('older', byHand, () => loadOlder(roomId, holdPlace), 'โหลดข้อความเก่าไม่สำเร็จ', () => older(true));
+      if (placed && hasOlder) load('older', byHand, () => loadOlder(roomId, holdPlace, rest), 'โหลดข้อความเก่าไม่สำเร็จ', () => older(true));
     },
-    [load, loadOlder, roomId, placed, hasOlder, holdPlace],
+    [load, loadOlder, roomId, placed, hasOlder, holdPlace, rest],
   );
   // One page a scroll: with the latest messages not caught up yet a page can add nothing.
   const newer = useCallback(
@@ -84,9 +95,11 @@ export function usePages(o: {
     [load, loadNewer, roomId, stretch, holdPlace],
   );
 
-  function scrolled(list: HTMLElement) {
-    if (list.scrollTop < LOAD_OLDER_PX) older(false);
-    if (distanceFromBottom(list) < LOAD_NEWER_PX) newer(false);
+  function scrolled(el: HTMLElement) {
+    list.current = el;
+    if (el.scrollTop < 0) pulled.current = true;
+    if (el.scrollTop < LOAD_OLDER_PX) older(false);
+    if (distanceFromBottom(el) < LOAD_NEWER_PX) newer(false);
     else if (pages.current.newer === 'failed') delete pages.current.newer;
   }
   return { older: () => older(true), scrolled };

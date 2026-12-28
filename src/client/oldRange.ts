@@ -108,8 +108,14 @@ export function keepQuote(s: RoomState, id: string): RoomState {
 }
 
 /** The originals to ask for: those of the shown replies (an unsent one shows no quote), and `also` (the one being replied to). */
-export function missingQuotes(s: RoomState, shown: ShownList, also: string | null): string[] {
+export function missingQuotes(s: RoomState, shown: { messages: ReadonlyMap<string, Message> }, also: string | null): string[] {
   const ids = [also];
   for (const m of shown.messages.values()) if (m.deletedAt === null) ids.push(m.replyToId);
   return [...new Set(ids)].filter((id): id is string => !!id && findMessage(s, id) === undefined);
+}
+
+/** The originals to ask for before a page joins the room, for the quotes that come with it. */
+export function pageQuotes(s: RoomState, page: Message[]): string[] {
+  const messages = new Map(page.map((m) => [m.id, m]));
+  return missingQuotes(s, { messages }, null).filter((id) => !messages.has(id));
 }

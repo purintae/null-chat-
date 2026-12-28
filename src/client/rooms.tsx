@@ -91,19 +91,21 @@ export interface RoomActions {
   /**
    * The page before the older stretch that is open, else before the latest messages; resolves true when there
    * may be more. False can also mean that the page was dropped, as the reader had left that stretch when it
-   * came. `beforeMerge` runs just before the page joins the list.
+   * came. The page waits a moment for the originals its quotes lack, so that they join with it, and for `rest`
+   * (the list stands still). `beforeMerge` runs just before the page joins the list.
    */
-  loadOlder(roomId: string, beforeMerge?: () => void): Promise<boolean>;
+  loadOlder(roomId: string, beforeMerge?: () => void, rest?: () => Promise<void> | undefined): Promise<boolean>;
   /**
    * The page after the older stretch; resolves false once that has joined the latest messages, or none is open.
-   * `beforeMerge` as for `loadOlder`: what joins can be above the reader too.
+   * The originals and `beforeMerge` as for `loadOlder`: what joins can be above the reader too.
    */
   loadNewer(roomId: string, beforeMerge?: () => void): Promise<boolean>;
   /** Closes the older stretch: the latest messages show again. */
   toLatest(roomId: string): void;
   /**
-   * Asks for the originals of quotes (`missingQuotes`) that are not being asked for already; silent when it
-   * fails. `beforeMerge` runs just before each answer goes in: the quotes above the reader may grow.
+   * Asks for the originals of quotes (`missingQuotes`) that are not being asked for already, and waits for those
+   * that are; silent when it fails. `beforeMerge` runs just before each answer goes in: the quotes above the
+   * reader may grow.
    */
   loadQuotes(roomId: string, ids: string[], beforeMerge?: () => void): Promise<void>;
   /** Keeps a message of the older stretch for a reply to it, which outlives the stretch. */

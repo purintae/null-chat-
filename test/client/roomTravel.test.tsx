@@ -385,6 +385,43 @@ it('loadQuotes: 50 at a time, never twice at once, silent on failure', async () 
   expect(apiMock.lookup).toHaveBeenCalledTimes(4);
 });
 
+it('loadQuotes waits for originals that are on their way already, and asks for the rest', async () => {
+  await start();
+  const answers: ((m: Message[]) => void)[] = [];
+  apiMock.lookup.mockImplementation(() => new Promise((ok) => answers.push(ok)));
+  void actions.loadQuotes('r1', [id(2)]);
+  const here = vi.fn();
+  void actions.loadQuotes('r1', [id(2), id(4)]).then(here);
+  expect(apiMock.lookup.mock.calls.map(([, list]) => list)).toEqual([[id(2)], [id(4)]]);
+  await act(async () => answers[1]!([msg(4)]));
+  expect(here).not.toHaveBeenCalled();
+  await act(async () => answers[0]!([msg(2)]));
+  expect(here).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['before', () => actions.loadOlder('r1'), page(50, 148), false],
+  ['after', () => actions.loadNewer('r1'), page(248, 346), true],
+])('a page %s a stretch that is left while the page waits for its originals does not go into the next one', async (_, load, messages, open) => {
+  await start();
+  await goTo(200);
+  let answer!: (m: Message[]) => void;
+  apiMock.lookup.mockImplementation(() => new Promise((ok) => (answer = ok)));
+  apiMock.history.mockResolvedValueOnce(messages.map((m, i) => (i === 5 ? { ...m, replyToId: id(10) } : m)));
+  let done!: Promise<boolean>;
+  await act(async () => void (done = load()));
+  await goTo(1_000);
+  const { range: next, messages: live } = room();
+  await act(async () => {
+    answer([msg(10)]);
+    expect(await done).toBe(open);
+  });
+  expect(room().range).toBe(next);
+  expect(room().messages).toBe(live);
+  // What it asked for is known all the same.
+  expect(findMessage(room(), id(10))).toMatchObject({ text: 'ข้อความ 10' });
+});
+
 it('loadQuotes: an answer from before the room was loaded again is dropped, and does not hold up a new one', async () => {
   await start();
   const answers: ((m: Message[]) => void)[] = [];
