@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { RECOVERY_BATCH } from '@/shared/limits';
-import type { RoomSummary } from '@/shared/protocol';
+import type { Message, RoomSummary } from '@/shared/protocol';
 import { api } from '../api';
-import { addPending, emptyRoom, markMissing, mergeMessages, type RoomState } from '../store';
+import { addPending, emptyRoom, markMissing, mergeMessages, removePending, type RoomState } from '../store';
 import type { PendingText } from './db';
 
 /** Restored texts are never socket queue entries. Without a snapshot the room must
@@ -15,6 +15,19 @@ export function withPendingTexts(states: Record<string, RoomState>, pending: Pen
   return initial;
 }
 
+/**
+ * The server has these texts. One older than everything loaded stays off the list, as does any while the room's
+ * history is not in: paging back starts from the oldest message there, so what lies between would never load
+ * (and nothing would show it: seqs have gaps anyway). Its "checking" row goes, and it comes with its own page.
+ */
+function takeConfirmed(state: RoomState, copies: Message[], loaded: boolean): RoomState {
+  // Server messages come first in `order`, by seq. A loaded room without any has nothing older to miss.
+  const first = state.messages.get(state.order[0] ?? '');
+  const from = !loaded ? Infinity : first?.status === 'sent' ? first.seq : 0;
+  const next = mergeMessages(state, copies.filter((m) => m.seq >= from));
+  return copies.reduce((s, m) => removePending(s, m.id), next);
+}
+
 type Update = (roomId: string, change: (room: RoomState) => RoomState) => RoomState;
 
 /** A lookup failure means unknown, not "send again". Reconnect or a delayed
@@ -25,6 +38,8 @@ export function useTextRecovery(
   connected: boolean,
   update: Update,
   confirm: (id: string) => void,
+  /** The rooms whose history is in, as they are when an answer comes. */
+  loaded: { readonly current: ReadonlySet<string> },
 ) {
   const checked = useRef(new Set<string>());
   useEffect(() => {
@@ -48,7 +63,7 @@ export function useTextRecovery(
             if (!active) return;
             if (!Array.isArray(copies)) throw new Error('missing_send_status');
             update(roomId, state => {
-              let next = mergeMessages(state, copies);
+              let next = takeConfirmed(state, copies, loaded.current.has(roomId));
               for (const id of batch) next = markMissing(next, id);
               return next;
             });
@@ -65,5 +80,5 @@ export function useTextRecovery(
     }
     void reconcile();
     return () => { active = false; clearTimeout(timer); };
-  }, [pending, rooms, connected, update, confirm]);
+  }, [pending, rooms, connected, update, confirm, loaded]);
 }

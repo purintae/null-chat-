@@ -815,6 +815,75 @@ describe('text recovery', () => {
     expect(await reopened.db!.run('verify', d => d.getAll('outbox'))).toEqual([]);
     expect(await storedDrafts(reopened)).toEqual({ r1: 'a newer draft' });
   });
+
+  /** The room on the server: 120 messages, their seqs with gaps (other events take seqs too), `mine` far above the latest page. */
+  const history = Array.from({ length: 120 }, (_, i) => msg(3 * i + 3, i === 40 ? { id: 'mine', senderId: 'A' } : {}));
+  const ids = history.map((m) => m.id);
+  const mine = history[40]!;
+  /** A promise the test answers. */
+  const held = <T>() => {
+    let answer!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => (answer = resolve));
+    return { promise, answer };
+  };
+  /** A start with `mine` still in the outbox, the room cached as `snapshot` (or not at all); its lookup is the test's to answer. */
+  async function startWithPending(snapshot?: RoomState) {
+    const seed = await enterAccount(me('A'));
+    await saveRoomList(seed.db!, [summary('r1')]);
+    if (snapshot) await saveRoomSnapshot(seed.db!, 'r1', snapshot);
+    await seed.drafts.stage({ id: 'mine', roomId: 'r1', text: mine.text!, createdAt: 100 });
+    seed.close();
+    const local = await openLocalAccount('A');
+    apiMock.rooms.mockResolvedValue([summary('r1', { lastCursor: history.at(-1)!.seq })]);
+    const lookup = held<Message[]>();
+    apiMock.sentTexts.mockReturnValue(lookup.promise);
+    const ws = await mount(local, me('A'));
+    await act(async () => ws.open());
+    expect(rooms.states.r1!.messages.get('mine')?.status).toBe('checking');
+    return { local, ws, answer: () => act(async () => { lookup.answer([mine]); await ticks(); }) };
+  }
+
+  it.each([
+    { when: 'after the latest page', cached: false, pageFirst: true },
+    { when: 'before the latest page', cached: false, pageFirst: false },
+    { when: 'before the latest page that a reset asked for', cached: true, pageFirst: false },
+  ])('a text confirmed $when, and older than it, leaves no gap that paging back skips', async ({ cached, pageFirst }) => {
+    const { local, ws, answer } = await startWithPending(cached ? roomWith(history.slice(0, 3), 9) : undefined);
+    const page = held<void>();
+    apiMock.history.mockImplementation(async (_roomId, q) => {
+      const { before = Infinity, limit } = q as { before?: number; limit: number };
+      await page.promise;
+      return history.filter((m) => m.seq < before).slice(-limit);
+    });
+    await act(async () => {
+      if (cached) ws.receive({ t: 'reset', roomId: 'r1' });
+      else void rooms.openRoom('r1');
+      await ticks();
+    });
+    const load = () => act(async () => { page.answer(); await ticks(); });
+    if (pageFirst) await load();
+    await answer();
+    if (!pageFirst) await load();
+
+    // Not on the list, and not left as unsent either: it is confirmed, so nothing offers to send it again.
+    expect(rooms.states.r1!.order).toEqual(ids.slice(-50));
+    expect(await local.db!.run('check', (d) => d.getAll('outbox'))).toEqual([]);
+    expect(ws.frames().some((f) => f.t === 'send')).toBe(false);
+
+    // It comes with its own page, and so does everything between.
+    await act(async () => rooms.loadOlder('r1'));
+    await act(async () => rooms.loadOlder('r1'));
+    expect(rooms.states.r1!.order).toEqual(ids);
+    expect(rooms.states.r1!.messages.get('mine')?.status).toBe('sent');
+  });
+
+  it('a confirmed text the loaded list already reaches back to shows as sent at once', async () => {
+    const { local, answer } = await startWithPending(roomWith(history.slice(30, 40), 120));
+    await answer();
+    expect(rooms.states.r1!.order).toEqual(ids.slice(30, 41));
+    expect(rooms.states.r1!.messages.get('mine')?.status).toBe('sent');
+    expect(await local.db!.run('check', (d) => d.getAll('outbox'))).toEqual([]);
+  });
 });
 
 it('does not offer retry on an unknown send result, reconciles on reconnect, and does not check again on every list refresh', async () => {
