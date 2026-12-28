@@ -3,10 +3,12 @@ import { pieces, type Piece } from '../lib/search';
 /**
  * A found word: bold, on a thin fill of the text's own colour. The text keeps the colour of the words around it,
  * whatever they lie on. Thai tone marks and vowels stick out of the letters' box, which the fill covers, by about
- * 0.35 em above and 0.16 em below: the padding takes them in (it moves no line), and where lines stand too close for
- * that, what is left outside is still in a colour that shows there.
+ * 0.35 em above and 0.16 em below. The padding takes in most of that (it moves no line), but no more than the
+ * closest lines leave free, those of a card's title: 5 px of 20 at 15 px in Safari. Two fills that overlap are one
+ * twice as strong, on which the text is hard to read; the tip of a tone mark over the fill is in a colour that
+ * shows there. Not by `lh`: Safari gives one place the padding that it worked out for another.
  */
-export const MARK = 'rounded-[3px] bg-current/20 pt-[0.34em] pb-[0.16em] font-bold text-inherit';
+export const MARK = 'rounded-[3px] bg-current/20 pt-[0.22em] pb-[0.11em] font-bold text-inherit';
 
 /** `text` with the found words marked. */
 export function Marked({ text, words }: { text: string; words: string[] }) {
