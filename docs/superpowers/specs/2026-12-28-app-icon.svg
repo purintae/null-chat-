@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Null[Chat] app icon. Two brackets make one speech bubble; what is between them is empty (null). -->
+  <rect width="1024" height="1024" fill="#2b2723"/>
+  <path fill="#faf8f5" d="M428 236H342A126 126 0 0 0 216 362V772Q216 800 237 781L326 700H428V616H342A42 42 0 0 1 300 574V362A42 42 0 0 1 342 320H428ZM596 236H682A126 126 0 0 1 808 362V574A126 126 0 0 1 682 700H596V616H682A42 42 0 0 0 724 574V362A42 42 0 0 0 682 320H596Z"/>
+</svg>
