@@ -212,6 +212,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     field: searchField,
     visit: visitResult,
     leave,
+    onClose: letGo,
     onClosed: focusAfterSearch,
   });
   const { search } = results;
@@ -431,6 +432,15 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     setAsked(null);
   }
 
+  /**
+   * The message just gone to is no longer kept in the middle. Without its marks, which go with the search, one taller
+   * than the screen would be put there by its top, not by its word.
+   */
+  function letGo() {
+    showing.current = null;
+    releaseCentred();
+  }
+
   /** A message is on its way: its place is the end of the room, and the search is over. */
   function sentOff() {
     target.clear();
@@ -445,6 +455,24 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     place.current = { at: 'end' };
     toLatest(roomId);
   }
+
+  /**
+   * A notification of this room was tapped while the room shows its search or an older stretch: the new message is
+   * at the end of the latest ones. A reader of those is left where they are.
+   */
+  function showLatest() {
+    if (!searching && !currentRoom(roomId)?.range) return;
+    search.close();
+    backToLatest();
+    // From a result among the latest messages too, and from where the list of results lay over them.
+    place.current = { at: 'end' };
+  }
+  const reopened = useRef(showLatest);
+  useLayoutEffect(() => {
+    reopened.current = showLatest;
+  });
+  const { onRoomReopened } = nav;
+  useEffect(() => onRoomReopened?.(() => reopened.current()), [onRoomReopened]);
 
   function scrollToEnd(event: MouseEvent<HTMLElement>) {
     const el = scroller.current;

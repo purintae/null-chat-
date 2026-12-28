@@ -350,6 +350,42 @@ it('originals that a page asked for are asked for once more when the connection 
   expect(quote(4_910)).toEqual(['Mint', 'ข้อความ 700']);
 });
 
+it('originals that a page asked for in vain are not asked for again as it joins, but on the next connection', async () => {
+  const load = hang();
+  await openRoom(room({ 4_910: to(700) }));
+  await scrollTo(20);
+  await load.refuse();
+  expect([shows(4_910), quote(4_910)]).toEqual([true, UNKNOWN]);
+  await settle(5_000);
+  expect(asked()).toEqual([[700]]);
+  await drop();
+  await settle();
+  await reconnect();
+  expect(asked()).toEqual([[700], [700]]);
+  await load.release();
+  expect(quote(4_910)).toEqual(['Mint', 'ข้อความ 700']);
+  expect(asked()).toHaveLength(2);
+});
+
+it('so too when the connection was gone by then, and when a new reply lacks its original as well', async () => {
+  const load = hang();
+  await openRoom(room({ 4_910: to(700), 4_860: to(800) }));
+  await scrollTo(20);
+  await drop();
+  await load.refuse();
+  expect([shows(4_910), asked()]).toEqual([true, [[700]]]);
+  await settle();
+  await reconnect();
+  expect(asked().slice(1)).toEqual([[700]]);
+  await load.release();
+
+  await scrollTo(30);
+  await load.refuse();
+  expect([shows(4_860), asked().slice(2)]).toEqual([true, [[800]]]);
+  await event(created(5_001, to(900)));
+  expect(asked().slice(3)).toEqual([[800, 900]]);
+});
+
 it('a list the browser has kept in place itself is left alone', async () => {
   list.anchoring = true;
   const load = hang();

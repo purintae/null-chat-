@@ -1189,6 +1189,32 @@ describe('going to a result', () => {
     expect([marks(), topOf(id(1_204))]).toEqual([[], top]);
   });
 
+  it.each([
+    ['once the message is ringed', true],
+    ['before it is', false],
+  ])('closing the search right after landing leaves a tall message where its word was found (%s)', async (_, ringed) => {
+    list.heightOf = (row) => (row.id === `msg-${id(1_200)}` ? 1_400 : ROW);
+    const layout = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+    const boxOf = layout.getMockImplementation()!;
+    layout.mockImplementation(function (this: HTMLElement) {
+      const row = this.tagName === 'MARK' && this.closest('[id^="msg-"]');
+      if (!row) return boxOf.call(this);
+      const top = row.getBoundingClientRect().top + 1_000;
+      return { top, bottom: top + 20, height: 20 } as DOMRect;
+    });
+    await searched([4_990, 1_200]);
+    await click(rowsShown()[1]!);
+    if (ringed) await frames();
+    const top = (VIEW - 20) / 2 - 1_000;
+    expect(topOf(id(1_200))).toBe(top);
+    // The marks go, by which it was found, and then the row of the arrows.
+    await click(cancel());
+    expect([marks(), topOf(id(1_200))]).toEqual([[], top]);
+    await frames();
+    await resizeHeader(-48);
+    expect(topOf(id(1_200))).toBe(top);
+  });
+
   it('failed, 10 s, or offline: stays put with one toast; a loaded message is still reached offline', async () => {
     await searched([4_990, 1_200]);
     const stays = async () => {
@@ -1274,6 +1300,111 @@ describe('going to a result', () => {
     expect(text()).toContain('ตามนั้น');
     // The reader goes on writing.
     expect(document.activeElement).toBe(composer());
+  });
+
+  describe.each([
+    ['phone', undefined],
+    ['desktop', 1_440],
+  ])('a notification of this room, tapped while the room is on screen (%s)', (_, width) => {
+    // happy-dom has no service worker: a stub that its `open` message is dispatched on.
+    const sw = new EventTarget();
+    beforeEach(() => void Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: sw }));
+    afterEach(() => void delete (navigator as { serviceWorker?: unknown }).serviceWorker);
+    const notified = async (url = '/r/r1') => {
+      await act(async () => void sw.dispatchEvent(new MessageEvent('message', { data: { t: 'open', url } })));
+      await frames();
+    };
+    const arrives = (seq = NEWEST + 1) => event({ cursor: seq, kind: 'message.created', message: msg(seq) });
+    const end = () => contentHeight() - VIEW;
+    /** The latest messages show at their end, the new one among them, with nothing of the search left. */
+    const showsLatest = () => {
+      expect([field(), panel(), marks(), latest()]).toEqual([null, null, [], undefined]);
+      expect(document.getElementById(`msg-${id(NEWEST + 1)}`)).not.toBeNull();
+      expect(list.scrollTop).toBe(end());
+    };
+
+    it.each([
+      ['with the list of results open', undefined],
+      ['at a result among the latest messages', 1],
+      ['at a result in an older stretch', 2],
+    ])('%s: the search closes and the room shows its latest messages', async (__, row) => {
+      await searched([4_990, 4_960, 1_200], { width });
+      if (row !== undefined) await go(row);
+      await arrives();
+      const entries = history.length;
+      await notified();
+      showsLatest();
+      expect([history.length, location.pathname, title()!.textContent]).toEqual([entries, '/r/r1', 'Mint']);
+      // And goes on following the room, whose messages are read as they come up above the composer.
+      await arrives(NEWEST + 2);
+      expect(list.scrollTop).toBe(end());
+      await settle();
+      expect(reads().at(-1)).toBe(NEWEST + 1);
+    });
+
+    it('with the list open over an older stretch, before the new message is here', async () => {
+      await searched([4_990, 1_200], { width });
+      await go(1);
+      await act(async () => field().focus());
+      expect(panel()).not.toBeNull();
+      await notified();
+      expect(list.scrollTop).toBe(end());
+      await arrives();
+      showsLatest();
+    });
+
+    it('in an older stretch without a search: its latest messages show', async () => {
+      await openRoom(held(range(4_941, NEWEST).map(at)), { width });
+      await act(async () => nav.replace({ name: 'room', roomId: 'r1', messageId: id(1_200) }));
+      await frames();
+      expect([latest() !== undefined, topOf(id(1_200))]).toEqual([true, MIDDLE]);
+      await arrives();
+      await notified();
+      showsLatest();
+    });
+
+    it('with other pages under the room, which go: the room stays on screen all the while', async () => {
+      await openRoom(held(range(4_941, NEWEST).map(at)), { width });
+      await act(async () => nav.push({ name: 'friend', userId: 'u2' }));
+      await act(async () => nav.push({ name: 'room', roomId: 'r1' }));
+      await settle();
+      await openSearch();
+      await arrives();
+      await notified();
+      await settle(50);
+      showsLatest();
+      expect([location.pathname, nav.depth]).toEqual(['/r/r1', 1]);
+    });
+
+    it('scrolled up in the latest messages: the reader stays there', async () => {
+      await openRoom(held(range(4_941, NEWEST).map(at)), { width });
+      await scrollRoom(100);
+      await arrives();
+      await notified();
+      expect(list.scrollTop).toBe(100);
+      // Nor does the next change of the list take them away.
+      await arrives(NEWEST + 2);
+      expect(list.scrollTop).toBe(100);
+    });
+
+    it('under a picture: only the picture closes', async () => {
+      special[1_201] = { type: 'attachment', attachments: [{ ...file(null, 'image'), id: 'pic', mime: 'image/jpeg', hasThumb: true }], attachmentIds: ['pic'] };
+      await searched([4_990, 1_200], { width });
+      await go(1);
+      await click(document.querySelector('[data-attachment-id="pic"]')!);
+      await settle(50);
+      await arrives();
+      await notified();
+      await settle(700);
+      expect([viewer(), count(), topOf(id(1_200))]).toEqual([null, '2/2', MIDDLE]);
+    });
+
+    it('one of another room opens that room', async () => {
+      await searched([4_990, 1_200], { width, summaries: [summary('r1', NEWEST), summary('r2', 3)], states: { r2: held(range(1, 3).map((s) => msg(s, {}, 'r2'))) } });
+      await go(1);
+      await notified('/r/r2');
+      expect([location.pathname, field(), document.getElementById('msg-r2-m3') !== null]).toEqual(['/r/r2', null, true]);
+    });
   });
 
   it('Back and Escape close one layer at a time', async () => {

@@ -22,6 +22,8 @@ export function useSearchTrips(o: {
   field: RefObject<HTMLInputElement | null>;
   visit(id: string, viaKeyboard: boolean): Promise<Trip>;
   leave(): void;
+  /** The search is about to close: its marks are still in the room. */
+  onClose(): void;
   /** The search is closed; `viaKeyboard`: by a key. The focus may have gone with it. */
   onClosed(viaKeyboard: boolean): void;
 }): {
@@ -97,6 +99,7 @@ export function useSearchTrips(o: {
   const byKey = useRef(false);
   function close(viaKeyboard = false) {
     forget();
+    o.onClose();
     byKey.current = viaKeyboard;
     search.close();
   }

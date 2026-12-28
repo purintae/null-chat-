@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { LOOKUP_MAX } from '@/shared/limits';
 import type { Message } from '@/shared/protocol';
 import { api, ApiError } from './api';
@@ -20,12 +20,19 @@ type Travel = Pick<RoomActions, 'goTo' | 'loadOlder' | 'loadNewer' | 'toLatest' 
  * for: nowhere once the room was loaded again (`loadToken`) or the reader is in another one, and that is no
  * failure. An answer that was cut short comes as null (api.ts): it throws here, as any that did not come.
  */
-export function useRoomTravel({ current, update, setMeta, loadToken }: {
+export function useRoomTravel({ current, update, setMeta, loadToken, connected }: {
   current(roomId: string): RoomState | undefined;
   update(roomId: string, fn: Change): RoomState;
   setMeta(roomId: string, patch: Partial<RoomMeta>): void;
   loadToken: RefObject<Record<string, number>>;
+  connected: boolean;
 }): Travel {
+  /** Which connection this is: counted before the room's own effects, which ask for quotes on a new one. */
+  const connection = useRef(0);
+  useLayoutEffect(() => {
+    if (connected) connection.current += 1;
+  }, [connected]);
+
   return useMemo(() => {
     const token = (roomId: string) => loadToken.current[roomId];
     /** Only a room that is here: `update` would make one. */
@@ -38,10 +45,19 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
     };
     /** The originals being asked for, each with the end of its request. A room loaded again asks anew: the answer to the old request is dropped. */
     const asking = new Map<string, Promise<void>>();
-
-    const loadQuotes: Travel['loadQuotes'] = async (roomId, ids, beforeMerge) => {
+    const keysOf = (roomId: string) => {
       const loaded = token(roomId);
-      const key = (id: string) => `${roomId}/${loaded}/${id}`;
+      return (id: string) => `${roomId}/${loaded}/${id}`;
+    };
+    /**
+     * The originals that did not come for a page about to join, and the connection that was on when they were asked
+     * for. The room finds them missing as the page joins, and would ask for them at once: that one time it does not.
+     */
+    const refused = new Map<string, number>();
+
+    const lookUp: Travel['loadQuotes'] = async (roomId, ids, beforeMerge) => {
+      const loaded = token(roomId);
+      const key = keysOf(roomId);
       const all = [...new Set(ids)];
       const wanted = all.filter((id) => !asking.has(key(id)));
       const ends = all.map((id) => asking.get(key(id)));
@@ -70,12 +86,20 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
      * for a page, not once more for its quotes. A slow answer holds nothing up, and goes in by itself later.
      */
     const originalsOf = async (roomId: string, page: Message[], beforeMerge?: () => void) => {
-      const state = current(roomId);
-      const ids = state ? pageQuotes(state, page) : [];
+      const lacked = () => {
+        const state = current(roomId);
+        return state ? pageQuotes(state, page) : [];
+      };
+      const ids = lacked();
       if (ids.length === 0) return;
+      const key = keysOf(roomId);
+      const on = connection.current;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([loadQuotes(roomId, ids, beforeMerge), new Promise((late) => (timer = setTimeout(late, ORIGINALS_MS)))]);
+      const late = new Promise<true>((over) => (timer = setTimeout(over, ORIGINALS_MS, true)));
+      const slow = await Promise.race([lookUp(roomId, ids, beforeMerge), late]);
       clearTimeout(timer);
+      // The slow ones are still being asked for, which keeps them from being asked for twice.
+      if (!slow) for (const id of lacked()) refused.set(key(id), on);
     };
 
     return {
@@ -127,7 +151,11 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
         if (left()) return false;
         await originalsOf(roomId, page, beforeMerge);
         await rest?.();
-        if (left()) return false;
+        if (left()) {
+          // It joins nothing: should its quotes show later, their originals are asked for then.
+          refused.clear();
+          return false;
+        }
         const more = page.length >= PAGE;
         beforeMerge?.();
         put(roomId, more, (s) => (s.range ? growRange(s, page, more) : mergeMessages(s, page)));
@@ -150,14 +178,25 @@ export function useRoomTravel({ current, update, setMeta, loadToken }: {
         if (!page.some((m) => m.id === last.id)) throw new Error('page_apart');
         await originalsOf(roomId, page, beforeMerge);
         const now = here();
-        if (!now) return !!current(roomId)?.range;
+        if (!now) {
+          refused.clear();
+          return !!current(roomId)?.range;
+        }
         beforeMerge?.();
         return put(roomId, now.hasOlder, (s) => growRange(s, page));
       },
 
       toLatest: (roomId) => change(roomId, closeRange),
 
-      loadQuotes,
+      loadQuotes(roomId, ids, beforeMerge) {
+        const key = keysOf(roomId);
+        const wanted = ids.filter((id) => {
+          const on = refused.get(key(id));
+          refused.delete(key(id));
+          return on !== connection.current;
+        });
+        return lookUp(roomId, wanted, beforeMerge);
+      },
 
       keepQuote: (roomId, id) => change(roomId, (s) => keepQuote(s, id)),
     };

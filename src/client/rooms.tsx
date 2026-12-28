@@ -104,8 +104,8 @@ export interface RoomActions {
   toLatest(roomId: string): void;
   /**
    * Asks for the originals of quotes (`missingQuotes`) that are not being asked for already, and waits for those
-   * that are; silent when it fails. `beforeMerge` runs just before each answer goes in: the quotes above the
-   * reader may grow.
+   * that are; silent when it fails. Not once more for those that a page has just joined without, as they did not
+   * come. `beforeMerge` runs just before each answer goes in: the quotes above the reader may grow.
    */
   loadQuotes(roomId: string, ids: string[], beforeMerge?: () => void): Promise<void>;
   /** Keeps a message of the older stretch for a reply to it, which outlives the stretch. */
@@ -498,7 +498,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     [load],
   );
 
-  const travel = useRoomTravel({ current: currentRoom, update, setMeta, loadToken });
+  const travel = useRoomTravel({ current: currentRoom, update, setMeta, loadToken, connected: status === 'open' });
 
   // ---- sending --------------------------------------------------------------
 

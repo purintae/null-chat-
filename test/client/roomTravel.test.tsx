@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Message } from '@/shared/protocol';
-import { apiMock, connect, held, ME, msg, range, receive, settle, summary, toasts } from './roomHarness';
+import { apiMock, connect, drop, held, ME, msg, range, receive, settle, summary, toasts } from './roomHarness';
 import { ApiError, type HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
 import { LocalContext } from '@/client/local/context';
@@ -420,6 +420,49 @@ it.each([
   expect(room().messages).toBe(live);
   // What it asked for is known all the same.
   expect(findMessage(room(), id(10))).toMatchObject({ text: 'ข้อความ 10' });
+});
+
+it('originals a page did not get are left to the next connection by its quotes, unless that one is here already or the page went nowhere', async () => {
+  await start();
+  const asked = () => apiMock.lookup.mock.calls.length;
+  apiMock.lookup.mockRejectedValue(new ApiError(503, 'unavailable'));
+  /** A page with a quote of message `seq`; `meanwhile`: once that was asked for, and before the page joins. */
+  const load = async (seq: number, meanwhile?: () => Promise<unknown>) => {
+    const { range: old, order } = room();
+    const first = Number((old?.order ?? order)[0]!.slice('r1-m'.length));
+    apiMock.history.mockResolvedValueOnce(page(first - 100, first - 2).map((m, i) => (i === 5 ? { ...m, replyToId: id(seq) } : m)));
+    let rested!: () => void;
+    const rest = new Promise<void>((ok) => (rested = ok));
+    let joined!: Promise<boolean>;
+    await act(async () => void (joined = actions.loadOlder('r1', undefined, () => rest)));
+    await meanwhile?.();
+    await run(() => (rested(), joined));
+  };
+  const quotesAsk = (seq: number) => run(() => actions.loadQuotes('r1', [id(seq)]));
+
+  await load(10);
+  await quotesAsk(10);
+  expect(asked()).toBe(1);
+  // What is missing has changed.
+  await quotesAsk(10);
+  expect(asked()).toBe(2);
+
+  // The next connection opened while the page waited.
+  await load(12, async () => {
+    await drop();
+    await settle();
+    await connect();
+  });
+  expect(asked()).toBe(3);
+  await quotesAsk(12);
+  expect(asked()).toBe(4);
+
+  // The reader had left the stretch when it came.
+  await goTo(2_000);
+  await load(14, () => goTo(4_990));
+  expect(asked()).toBe(5);
+  await quotesAsk(14);
+  expect(asked()).toBe(6);
 });
 
 it('loadQuotes: an answer from before the room was loaded again is dropped, and does not hold up a new one', async () => {

@@ -784,6 +784,28 @@ describe('NavProvider: a notification click while the app is open', () => {
     await act(async () => nav.back());
   });
 
+  it('only the room that is on screen hears of its own notification, and nothing is drawn again for it', async () => {
+    const heard = vi.fn();
+    const off = nav.onRoomReopened!(heard);
+    await act(async () => nav.push(room('a')));
+    const before = nav;
+    await open('/r/a');
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(nav).toBe(before);
+    // Another room, a tab, and a room under a picture.
+    await open('/r/b');
+    await open('/activity');
+    await open('/r/b');
+    await act(async () => nav.push(viewer('b', 'x')));
+    await open('/r/b');
+    expect(nav.route).toEqual(room('b'));
+    expect(heard).toHaveBeenCalledTimes(1);
+    off();
+    await open('/r/b');
+    expect(heard).toHaveBeenCalledTimes(1);
+    await act(async () => nav.back());
+  });
+
   it('a message that is not an open, or points off the origin, changes nothing', async () => {
     const before = [location.pathname, nav.tab, nav.depth, history.length];
     await click({ t: 'other', url: '/activity' });

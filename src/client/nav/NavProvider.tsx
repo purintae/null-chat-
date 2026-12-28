@@ -32,6 +32,11 @@ export interface Nav {
    * registered goes first, and what this gives back takes that one away, whatever lies over it.
    */
   interceptBack?(handler: () => void): () => void;
+  /**
+   * `handler` hears of a notification that opened the room on screen: no screen changes then, which would tell the
+   * room of it. What this gives back ends that.
+   */
+  onRoomReopened?(handler: () => void): () => void;
   /** Goes to a tab's root: only from a tab root on the phone, from anywhere (closing the page) when wide. */
   switchTab(t: Tab): void;
   /**
@@ -213,6 +218,19 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       layers.push(layer);
       return () => void (layers = layers.filter((l) => l !== layer));
     };
+    // Told, not kept in the state: only the room hears of it, and nothing is drawn again for it.
+    const reopened = new Set<() => void>();
+    const onRoomReopened = (handler: () => void) => {
+      reopened.add(handler);
+      return () => void reopened.delete(handler);
+    };
+    const openFromNotification = (r: Route) => {
+      const shown = model.top(cur.current);
+      // Start over at the target (a tab, or a page over the chats root), whatever is open now.
+      reset(r);
+      // The same room stays mounted, even when the pages under it go. Under a picture only the picture closes.
+      if (shown.name === 'room' && r.name === 'room' && shown.roomId === r.roomId) reopened.forEach((handler) => handler());
+    };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);
       pending = undefined;
@@ -232,7 +250,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       // The browser already animated an edge swipe; a view transition on top would play twice.
       commit(model.afterPop(cur.current, entryIndex(e.state), location.pathname), !e.hasUAVisualTransition);
     };
-    return { push, pushFromPage, replace, switchTab, back, reset, onPop, interceptBack };
+    return { push, pushFromPage, replace, switchTab, back, reset, onPop, interceptBack, onRoomReopened, openFromNotification };
   }, []);
 
   // A layout effect: it runs before any child's useEffect, so a child that navigates as it mounts
@@ -265,8 +283,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
     if (!sw) return;
     const onMessage = (e: MessageEvent) => {
       const path = openMessageTarget(e.data);
-      // Start over at the target (a tab, or a page over the chats root), whatever is open now.
-      if (path !== null) api.reset(parsePath(new URL(path, location.origin).pathname));
+      if (path !== null) api.openFromNotification(parsePath(new URL(path, location.origin).pathname));
     };
     sw.addEventListener('message', onMessage);
     return () => sw.removeEventListener('message', onMessage);
@@ -283,6 +300,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       push: api.push,
       back: api.back,
       interceptBack: api.interceptBack,
+      onRoomReopened: api.onRoomReopened,
       switchTab: api.switchTab,
       replace: api.replace,
       reset: api.reset,
