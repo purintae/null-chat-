@@ -324,6 +324,43 @@ it('a page goes only into the stretch it was asked for', async () => {
   expect(beforeMerge).not.toHaveBeenCalled();
 });
 
+it('a room that this account is no longer in does not come back with a trip or a page that was on its way', async () => {
+  const beforeMerge = vi.fn();
+  /** What of the room is here after it was lost while `ask` waited for `late`, its answer. */
+  const lostDuring = async <T,>(ask: () => Promise<T>, late: () => void): Promise<T> => {
+    let end!: Promise<T>;
+    await act(async () => void (end = ask()));
+    apiMock.rooms.mockResolvedValue([]);
+    await run(() => actions.refreshRooms());
+    expect(data.states).toEqual({});
+    const out = await run(() => (late(), end));
+    expect(data.states).toEqual({});
+    expect(data.meta.r1).toMatchObject({ status: 'error' });
+    return out;
+  };
+  const far = () => goTo(200);
+  for (const [before, ask, stale, out] of [
+    [null, () => actions.goTo('r1', id(200), { beforeMerge }), page(150, 248), 'failed'],
+    [null, () => actions.loadOlder('r1', beforeMerge), page(4_782, 4_880), false],
+    [far, () => actions.loadOlder('r1', beforeMerge), page(50, 148), false],
+    [far, () => actions.loadNewer('r1', beforeMerge), page(248, 346), false],
+  ] as const) {
+    await start();
+    await before?.();
+    let answer!: (messages: Message[]) => void;
+    apiMock.history.mockImplementation(() => new Promise((ok) => (answer = ok)));
+    expect(await lostDuring<unknown>(ask, () => answer(stale))).toBe(out);
+  }
+  // The page is here, and the originals of its quotes are what it waits for.
+  await start();
+  await far();
+  apiMock.history.mockResolvedValue(page(50, 148).map((m, i) => (i === 5 ? { ...m, replyToId: id(10) } : m)));
+  let answer!: (messages: Message[]) => void;
+  apiMock.lookup.mockImplementation(() => new Promise((ok) => (answer = ok)));
+  expect(await lostDuring(() => actions.loadOlder('r1', beforeMerge), () => answer([msg(10)]))).toBe(false);
+  expect(beforeMerge).not.toHaveBeenCalled();
+});
+
 it('a page from before the room was loaded again goes nowhere, even beside the same messages', async () => {
   await start();
   const beforeMerge = vi.fn();

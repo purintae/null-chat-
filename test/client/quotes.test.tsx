@@ -522,6 +522,8 @@ it.each(platforms)('a reader a little above the end is not moved when nothing ch
   expect(list.scrollTop).toBe(end());
 });
 
+// The layout effect alone: in a browser the list's own ResizeObserver, which the harness does not run by itself, then
+// takes a reader this near the end to it, as with anything that grows there.
 it.each(platforms)('a reader a little above the end keeps the row being read when an answer grows the quotes above it (%s)', async (_, anchoring) => {
   list.anchoring = anchoring;
   const load = hang();

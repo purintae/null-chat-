@@ -239,13 +239,19 @@ it('a closed room is searched as before', async () => {
   expect(await found()).toBe(1);
 });
 
+/** What was logged, with all that is in it: as text an object is only "[object Object]", and an error its message. */
+const written = (value: unknown): string =>
+  typeof value === 'string'
+    ? value
+    : (JSON.stringify(value, (_, v: unknown) => (v instanceof Error ? { ...v, name: v.name, message: v.message, stack: v.stack, cause: v.cause } : v)) ?? String(value));
+
 it('the query is never logged', async () => {
   const { ann, path } = await friends();
   const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k));
   try {
     expect((await post(path, { q: 'ประชุม' }, ann.cookie)).status).toBe(200);
     expect((await post(await brokenRoom(ann.user.id), { q: 'ประชุม' }, ann.cookie)).status).toBe(503);
-    const logged = spies.flatMap((s) => s.mock.calls).map((args) => args.map(String).join(' '));
+    const logged = spies.flatMap((s) => s.mock.calls).map((args) => args.map(written).join(' '));
     expect(logged.filter((line) => line.includes('ประชุม'))).toEqual([]);
   } finally {
     spies.forEach((s) => s.mockRestore());
