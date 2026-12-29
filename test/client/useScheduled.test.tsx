@@ -339,6 +339,30 @@ describe('a scheduled message its sender has seen waiting', () => {
     expect(idOf(1)).toBe(id);
   });
 
+  it.each(['reschedule here', 'an edit from another device'])('is let go once it shows other words: %s', async (by) => {
+    const id = await seen();
+    const edited = row({ id, text: 'แก้แล้ว' });
+    if (by === 'reschedule here') {
+      apiMock.reschedule.mockResolvedValueOnce({ items: [edited] });
+      expect(await run(() => actions().reschedule('r1', id, { text: 'แก้แล้ว' }))).toBe('done');
+    } else await reload(edited);
+    // The field still has the old words.
+    await sendText('ถึงบ้านแล้ว');
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.id).not.toBe(id);
+    expect(cancelled()).toEqual([]);
+    expect(waiting()).toEqual([edited]);
+  });
+
+  it('a change of time alone keeps the id, so the same words still make one message', async () => {
+    const id = await seen();
+    apiMock.reschedule.mockResolvedValueOnce({ items: [row({ id, sendAt: LATER + 60_000 })] });
+    await run(() => actions().reschedule('r1', id, { sendAt: LATER + 60_000 }));
+    await sendText('ถึงบ้านแล้ว');
+    expect(sends().map((f) => f.id)).toEqual([id]);
+    expect(cancelled()).toEqual([id]);
+  });
+
   it('stays seen when the same words are tried again at another time', async () => {
     const id = await seen();
     apiMock.schedule.mockRejectedValueOnce(offline());

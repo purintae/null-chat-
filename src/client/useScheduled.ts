@@ -66,8 +66,11 @@ export function useScheduled(o: {
   const take = useCallback((roomId: string, items: Items): void => {
     if (!alive.current) return;
     const h = held.current.get(roomId);
-    if (h && items.some((m) => m.id === h.id && m.text === h.text && m.sendAt === h.sendAt)) {
-      held.current.set(roomId, { ...h, mixed: false, seen: true });
+    const row = h && items.find((m) => m.id === h.id);
+    if (h && row) {
+      // Seen, and now with other words: edited on purpose, here or elsewhere. It is not ours to take back any more.
+      if (h.seen && row.text !== h.text) held.current.delete(roomId);
+      else if (row.text === h.text && row.sendAt === h.sendAt) held.current.set(roomId, { ...h, mixed: false, seen: true });
     }
     taken.current.set(roomId, (taken.current.get(roomId) ?? 0) + 1);
     setLists((all) => (sameList(all[roomId] ?? NONE, items) ? all : { ...all, [roomId]: items }));
