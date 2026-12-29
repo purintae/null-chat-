@@ -47,15 +47,17 @@ export function useScheduleSheet({ roomId }: { roomId: string }): { sheet: React
   const settled = useRoomsData().settledSchedule(roomId);
   const [shown, setShown] = useState<Shown | null>(null);
   const keys = useRef(0);
-  /** The sheet whose choice is on its way: known before the next render, for a second press. */
-  const waiting = useRef<number | null>(null);
+  /**
+   * The sheet that takes no other choice: from a press until its answer is on screen, and for good once it is over.
+   * Not state: what is on screen can be a render behind, and a press on it must not schedule a second message.
+   */
+  const taken = useRef<number | null>(null);
 
   async function choose(request: Shown, at: number) {
-    if (!request.open || waiting.current === request.key) return;
-    waiting.current = request.key;
+    if (!request.open || taken.current === request.key) return;
+    taken.current = request.key;
     setShown({ ...request, busy: true });
     const outcome = await request.choose(at);
-    if (waiting.current === request.key) waiting.current = null;
     // At once: the room can have been left, and then nothing below runs any more.
     if (outcome === 'done' || outcome === 'sent') request.done();
     setShown((s) => (s?.key === request.key ? { ...s, outcome } : s));
@@ -68,6 +70,7 @@ export function useScheduleSheet({ roomId }: { roomId: string }): { sheet: React
     const outcome = known ? 'done' : shown.outcome;
     if (!outcome) return;
     const over = outcome === 'done' || outcome === 'sent' || outcome === 'gone';
+    taken.current = over ? shown.key : null;
     setShown({ ...shown, open: !over, busy: false, outcome: undefined });
     if (known) shown.done();
     if (outcome === 'done') toast.dismiss(TOAST_ID);

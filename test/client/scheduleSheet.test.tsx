@@ -233,6 +233,47 @@ it('busy: a second press does nothing, and neither ✕ nor back closes the sheet
   expect(field().value).toBe('');
 });
 
+const again = {
+  'a quick row': () => row('คืนนี้'),
+  'the form': () => [...sheet()!.querySelectorAll('button')].find((b) => b.textContent!.trim() === 'ตั้งเวลาส่ง')!,
+};
+it.each([
+  ['a quick row', 'taken'],
+  ['a quick row', 'refused'],
+  ['the form', 'taken'],
+  ['the form', 'refused'],
+] as const)('%s pressed again when the answer (%s) is in but not on screen yet: nothing more is scheduled', async (what, how) => {
+  await sheetFor('ไว้ก่อน');
+  let answer!: { ok(v: Items): void; no(e: unknown): void };
+  apiMock.schedule.mockReturnValueOnce(new Promise<Items>((ok, no) => (answer = { ok, no })));
+  const target = again[what]();
+  const pressOnce = () => void target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  await act(async () => pressOnce());
+  await act(async () => {
+    if (how === 'taken') answer.ok({ items: [] });
+    else answer.no(new ApiError(400, 'invalid'));
+    // At every step on the way to the screen: nothing is drawn before this ends.
+    for (let i = 0; i < 30; i++) {
+      pressOnce();
+      await Promise.resolve();
+    }
+    expect(apiMock.schedule).toHaveBeenCalledTimes(1);
+  });
+  await settle(700);
+  expect(apiMock.schedule).toHaveBeenCalledTimes(1);
+  if (how === 'taken') {
+    expect(sheet()).toBeUndefined();
+    expect(field().value).toBe('');
+    return;
+  }
+  expect(toasts()).toEqual(['ตั้งเวลาไม่ได้ ลองอีกครั้ง']);
+  await click(again[what]());
+  await settle(700);
+  expect(apiMock.schedule).toHaveBeenCalledTimes(2);
+  expect(sheet()).toBeUndefined();
+  expect(field().value).toBe('');
+});
+
 it.each([
   ['✕', () => click(close())],
   ['back', () => act(async () => nav.back())],
