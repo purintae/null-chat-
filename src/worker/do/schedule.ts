@@ -67,8 +67,12 @@ export class Schedule {
   private readonly sql: SqlStorage;
   /** The tries that have not ended, by message id. They never reject. */
   private readonly running = new Map<string, Promise<Outcome>>();
-  /** How many times an id was tried or cancelled by this hub: if it moved, what a room said before is out of date. */
-  private readonly moves = new Map<string, number>();
+  /** How many times this hub has tried an id: if it moved, what a room said before is out of date. */
+  private readonly tries = new Map<string, number>();
+  /** Every command gets the next number as it comes in. */
+  private commands = 0;
+  /** The newest command answered about an id. An older one, only now ready to act, would undo what was reported. */
+  private readonly answered = new Map<string, number>();
   private round?: Promise<void>;
 
   constructor(
@@ -110,12 +114,19 @@ export class Schedule {
   /** Schedules a message. The id of one that still waits replaces it, text and time, so a retry is safe. */
   async put(i: ScheduleInput): Promise<ScheduleResult> {
     if (!UUID_RE.test(i.id) || !validText(i.text) || !validTime(i.sendAt, Date.now())) return refused('invalid');
-    const since = this.movesOf(i.id);
+    const command = ++this.commands;
     let healed = false;
     for (;;) {
-      const replaced = await this.known(i.id, (row) => {
+      const replaced = await this.known(i.id, (row): ScheduleResult | Promise<ScheduleResult> | undefined => {
         if (!row) return undefined;
         if (row.room_id !== i.roomId) return refused('invalid');
+        if (this.outdated(i.id, command)) {
+          // The same request, sent again while this one waited: what it asks for is there.
+          const same =
+            row.state === 'waiting' && row.text === i.text && row.send_at === i.sendAt && row.reply_to_id === i.replyToId;
+          return same ? { ok: true, items: this.list(i.roomId) } : refused('unavailable');
+        }
+        this.answered.set(i.id, command);
         this.sql.exec(
           "UPDATE scheduled SET peer_id = ?, text = ?, reply_to_id = ?, send_at = ?, next_at = ?, state = 'waiting' WHERE id = ?",
           i.peerId,
@@ -129,6 +140,7 @@ export class Schedule {
       });
       if (replaced) return replaced;
 
+      const since = this.triesOf(i.id);
       let room: { canSend: boolean; sent: boolean };
       try {
         room = await this.ask(i.roomId, i.id);
@@ -142,9 +154,10 @@ export class Schedule {
         return refused('unavailable');
       }
       if (room.sent) return refused('sent');
-      // Another call put this id, and it was tried or cancelled, while the room was asked: this call is the older one.
-      if (this.movesOf(i.id) !== since) return refused('unavailable');
-      if (this.row(i.id)) continue; // another call put it just now: replace it
+      // Put by another command meanwhile (replace it), or even tried (ask again).
+      if (this.row(i.id) || this.triesOf(i.id) !== since) continue;
+      if (this.outdated(i.id, command)) return refused('unavailable');
+      this.answered.set(i.id, command);
       if (!room.canSend) return refused('not_allowed');
       const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM scheduled WHERE room_id = ?', i.roomId).one();
       if (n >= SCHEDULED_MAX) return refused('full');
@@ -170,8 +183,7 @@ export class Schedule {
     if (text === undefined && sendAt === undefined) return refused('invalid');
     if (text !== undefined && !validText(text)) return refused('invalid');
     if (sendAt !== undefined && !validTime(sendAt, Date.now())) return refused('invalid');
-    return this.known(id, (row) => {
-      if (row?.room_id !== roomId) return refused('not_found');
+    return this.change(roomId, id, () => {
       if (text !== undefined) this.sql.exec('UPDATE scheduled SET text = ? WHERE id = ?', text, id);
       if (sendAt !== undefined) {
         this.sql.exec("UPDATE scheduled SET send_at = ?, next_at = ?, state = 'waiting' WHERE id = ?", sendAt, sendAt, id);
@@ -181,9 +193,7 @@ export class Schedule {
   }
 
   async cancel(roomId: string, id: string): Promise<ScheduleResult> {
-    return this.known(id, (row) => {
-      if (row?.room_id !== roomId) return refused('not_found');
-      this.moved(id);
+    return this.change(roomId, id, () => {
       this.sql.exec('DELETE FROM scheduled WHERE id = ?', id);
       return this.done(roomId);
     });
@@ -191,8 +201,7 @@ export class Schedule {
 
   /** Sends it now. When the room can not be reached, now is its time: it is tried again like any other. */
   async sendNow(roomId: string, id: string): Promise<ScheduleResult> {
-    return this.known(id, async (row) => {
-      if (row?.room_id !== roomId) return refused('not_found');
+    return this.change(roomId, id, async (row) => {
       const now = Date.now();
       this.sql.exec('UPDATE scheduled SET send_at = ?, next_at = ? WHERE id = ?', now, now, id);
       // Not told of a failure in the activity list: whoever asked for this gets the answer here.
@@ -244,7 +253,7 @@ export class Schedule {
 
   /** One try, registered so that every change to the row waits for its end. `tell`: a failure is reported to `on.failed`. */
   private attempt(row: Row, tell: boolean): Promise<Outcome> {
-    this.moved(row.id);
+    this.tries.set(row.id, this.triesOf(row.id) + 1);
     const attempt = this.tryOnce(row, tell)
       .catch((): Outcome => {
         logFailure('schedule-try-not-recorded');
@@ -306,6 +315,21 @@ export class Schedule {
   }
 
   /**
+   * A command on a message that waits in this room; `act` as in `known`. It does nothing (`unavailable`) when a
+   * newer command on the same message was answered while it waited.
+   */
+  private change(roomId: string, id: string, act: (row: Row) => Promise<ScheduleResult>): Promise<ScheduleResult> {
+    const command = ++this.commands;
+    return this.known(id, (row) => {
+      const outdated = this.outdated(id, command);
+      // "Not found" is an answer too: an older `put` must not schedule it after that.
+      if (!outdated) this.answered.set(id, command);
+      if (row?.room_id !== roomId) return refused('not_found');
+      return outdated ? refused('unavailable') : act(row);
+    });
+  }
+
+  /**
    * Calls `act` with the row once it is certain that the room does not have its message; without one when there
    * is none (sent, cancelled, or never there). `act` is called here, in the same step as the last check, and must
    * change the table before its first `await`: a caller that got the row back would go on a step later, when
@@ -321,7 +345,7 @@ export class Schedule {
       const row = this.row(id);
       // `sending` with no try running: the hub died during it, so it is as unsure as `unsure`.
       if (!row || row.state === 'waiting' || row.state === 'failed') return act(row);
-      const since = this.movesOf(id);
+      const since = this.triesOf(id);
       let sent: boolean;
       try {
         ({ sent } = await this.ask(row.room_id, id));
@@ -330,7 +354,7 @@ export class Schedule {
       }
       if (sent) await this.drop(row);
       // A try may have begun, and even ended, after the room answered.
-      else if (this.movesOf(id) === since) return act(this.row(id));
+      else if (this.triesOf(id) === since) return act(this.row(id));
     }
   }
 
@@ -376,11 +400,11 @@ export class Schedule {
     return this.sql.exec<{ at: number | null }>("SELECT MIN(next_at) AS at FROM scheduled WHERE state != 'failed'").one().at;
   }
 
-  private movesOf(id: string): number {
-    return this.moves.get(id) ?? 0;
+  private triesOf(id: string): number {
+    return this.tries.get(id) ?? 0;
   }
 
-  private moved(id: string): void {
-    this.moves.set(id, this.movesOf(id) + 1);
+  private outdated(id: string, command: number): boolean {
+    return (this.answered.get(id) ?? 0) > command;
   }
 }

@@ -506,10 +506,158 @@ it('a slow put does not bring back what was cancelled after it', async () => {
   expect(await t.rows()).toEqual([]);
 });
 
-it('two puts of one id at once leave one row', async () => {
+/** Holds the hub's first question to the room: it was answered then, and the hub hears it when the test opens. */
+async function slowFirstAnswer(t: Awaited<ReturnType<typeof setup>>, said?: State) {
+  const g = gate();
+  let first = true;
+  const calls = await t.reach({
+    state: async (real) => {
+      if (!first) return real();
+      first = false;
+      const answer = said ?? (await real());
+      await g.opened;
+      return answer;
+    },
+  });
+  const asked = () => vi.waitFor(() => expect(calls.state).toHaveLength(1));
+  return { calls, asked, open: g.open };
+}
+
+it.each([
+  ['the room says yes', undefined],
+  ['the room has to be healed', { canSend: false, sent: false }],
+])('a slow put does not undo an edit made after it: %s', async (_name, said) => {
+  const t = await setup();
+  const i = t.input({ text: 'old' });
+  const slow = await slowFirstAnswer(t, said);
+  const older = t.hub.schedulePut(t.me, i);
+  await slow.asked();
+  // The device gave up waiting and asked again; then its person changed the message.
+  expect((await t.hub.schedulePut(t.me, i)).ok).toBe(true);
+  const sendAt = Date.now() + 3 * HOUR;
+  expect((await t.patch(i.id, { text: 'edited', sendAt })).ok).toBe(true);
+  slow.open();
+  expect(await older).toEqual({ ok: false, reason: 'unavailable' });
+  expect(await t.rows()).toMatchObject([{ id: i.id, text: 'edited', send_at: sendAt, next_at: sendAt }]);
+  expect(await t.alarm()).toBe(sendAt);
+});
+
+it('a slow put does not replace a newer one with other words', async () => {
   const t = await setup();
   const id = uuid();
-  const both = await Promise.all([t.put({ id }), t.put({ id })]);
+  const slow = await slowFirstAnswer(t);
+  const older = t.put({ id, text: 'old' });
+  await slow.asked();
+  expect((await t.put({ id, text: 'new' })).ok).toBe(true);
+  slow.open();
+  expect(await older).toEqual({ ok: false, reason: 'unavailable' });
+  expect(await t.rows()).toMatchObject([{ id, text: 'new' }]);
+});
+
+it('a slow put that asks for what is there already is told ok', async () => {
+  const t = await setup();
+  const i = t.input();
+  const slow = await slowFirstAnswer(t);
+  const older = t.hub.schedulePut(t.me, i);
+  await slow.asked();
+  expect((await t.hub.schedulePut(t.me, i)).ok).toBe(true);
+  slow.open();
+  expect(await older).toMatchObject({ ok: true, items: [{ id: i.id }] });
+  expect(await t.rows()).toHaveLength(1);
+});
+
+it('a slow put finds out that the message was sent while it waited', async () => {
+  const t = await setup();
+  const id = uuid();
+  const gates = [gate(), gate()];
+  const calls = await t.reach({
+    state: async (real) => {
+      const mine = gates[calls.state.length - 1];
+      const answer = await real();
+      await mine?.opened;
+      return answer;
+    },
+  });
+  const first = t.put({ id });
+  await vi.waitFor(() => expect(calls.state).toHaveLength(1));
+  const second = t.put({ id, text: 'other words' });
+  await vi.waitFor(() => expect(calls.state).toHaveLength(2));
+  gates[0]!.open();
+  expect((await first).ok).toBe(true);
+  await t.overdue(id);
+  await t.ring();
+  expect(await t.messages()).toHaveLength(1);
+  // The room told the second put "not here" before that.
+  gates[1]!.open();
+  expect(await second).toEqual({ ok: false, reason: 'sent' });
+  expect(await t.rows()).toEqual([]);
+});
+
+it('a slow put does not schedule what a cancel found gone', async () => {
+  const t = await setup();
+  const id = uuid();
+  const slow = await slowFirstAnswer(t);
+  const older = t.put({ id });
+  await slow.asked();
+  expect(await t.cancel(id)).toEqual({ ok: false, reason: 'not_found' });
+  slow.open();
+  expect(await older).toEqual({ ok: false, reason: 'unavailable' });
+  expect(await t.rows()).toEqual([]);
+  expect(await t.alarm()).toBeNull();
+});
+
+it.each([
+  ['cancel', 'patch'],
+  ['patch', 'patch'],
+  ['sendNow', 'patch'],
+  ['put', 'patch'],
+  ['cancel', 'put'],
+] as const)('after a lost try, a slow %s does not undo a newer %s', async (command, newer) => {
+  const t = await setup();
+  const id = await t.add();
+  await t.overdue(id);
+  await t.reach({ send: lost });
+  await t.ring();
+  const slow = await slowFirstAnswer(t);
+  const older = {
+    cancel: () => t.cancel(id),
+    patch: () => t.patch(id, { text: 'old' }),
+    sendNow: () => t.sendNow(id),
+    put: () => t.put({ id, text: 'old' }),
+  }[command]();
+  await slow.asked();
+  const edit = { text: 'edited', sendAt: Date.now() + 3 * HOUR };
+  expect((await (newer === 'patch' ? t.patch(id, edit) : t.put({ id, ...edit }))).ok).toBe(true);
+  slow.open();
+  expect(await older).toEqual({ ok: false, reason: 'unavailable' });
+  expect(await t.rows()).toMatchObject([{ id, text: 'edited', send_at: edit.sendAt, state: 'waiting' }]);
+  expect(slow.calls.send).toEqual([]);
+});
+
+it('a newer cancel is not refused because an older edit was answered while it waited', async () => {
+  const t = await setup();
+  const id = await t.add();
+  await t.overdue(id);
+  const g = gate();
+  const calls = await t.reach({ send: async () => (await g.opened, lost()) });
+  const round = t.ring();
+  await vi.waitFor(() => expect(calls.send).toHaveLength(1));
+  const both = runInDurableObject(t.hub, (inst: UserHub) =>
+    Promise.all([inst.schedulePatch(t.me, t.roomId, id, { text: 'edited' }), inst.scheduleCancel(t.me, t.roomId, id)]),
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  g.open();
+  const [edited, cancelled] = await both;
+  expect(edited.ok).toBe(true);
+  expect(cancelled).toEqual({ ok: true, items: [] });
+  await round;
+  expect(await t.rows()).toEqual([]);
+});
+
+it('two puts of one id at once leave one row', async () => {
+  const t = await setup();
+  const i = t.input();
+  const both = await Promise.all([t.hub.schedulePut(t.me, i), t.hub.schedulePut(t.me, i)]);
   expect(both.map((r) => r.ok)).toEqual([true, true]);
   expect(await t.rows()).toHaveLength(1);
 });
