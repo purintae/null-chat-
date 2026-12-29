@@ -506,7 +506,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const confirmText = useCallback((id: string) => {
     if (unconfirmed.delete(id)) void db?.run('outbox.confirm', d => d.delete('outbox', id));
   }, [db, unconfirmed]);
-  useTextRecovery(pendingTexts, rooms, status === 'open', update, confirmText);
+  useTextRecovery(pendingTexts, rooms, status === 'open', update, confirmText, loadedRef);
 
   const send = useCallback(
     (roomId: string, text: string, replyToId?: string): boolean => {
