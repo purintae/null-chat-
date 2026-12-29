@@ -1,5 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { SCHEDULED_MAX } from '@/shared/limits';
+import { serverNow } from '../../clock';
+import { scheduledText } from '../../lib/schedule';
 import { useRoomsData, type ScheduleOutcome } from '../../rooms';
 import { toast } from '../../ui/toast';
 
@@ -34,6 +36,8 @@ interface Shown extends TimeRequest {
   key: number;
   open: boolean;
   busy: boolean;
+  /** The time that was chosen. */
+  at?: number;
   /** Just in, and not dealt with yet. */
   outcome?: ScheduleOutcome;
   /** Something had the focus when it was asked for. */
@@ -50,6 +54,8 @@ export function useScheduleSheet({ roomId }: { roomId: string }): {
   /** The sheet is over the room. */
   covering: boolean;
   pick(o: TimeRequest): void;
+  /** Something was sent as usual: a word that nobody knows how the schedule went is out of date. */
+  sent(): void;
 } {
   const settled = useRoomsData().settledSchedule(roomId);
   const [shown, setShown] = useState<Shown | null>(null);
@@ -59,11 +65,13 @@ export function useScheduleSheet({ roomId }: { roomId: string }): {
    * Not state: what is on screen can be a render behind, and a press on it must not schedule a second message.
    */
   const taken = useRef<number | null>(null);
+  /** The last word was that nobody knows. */
+  const doubt = useRef(false);
 
   async function choose(request: Shown, at: number) {
     if (!request.open || taken.current === request.key) return;
     taken.current = request.key;
-    setShown({ ...request, busy: true });
+    setShown({ ...request, busy: true, at });
     const outcome = await request.choose(at);
     // At once: the room can have been left, and then nothing below runs any more.
     if (outcome === 'done' || outcome === 'sent') request.done();
@@ -80,12 +88,20 @@ export function useScheduleSheet({ roomId }: { roomId: string }): {
     taken.current = over ? shown.key : null;
     setShown({ ...shown, open: !over, busy: false, outcome: undefined });
     if (known) shown.done();
-    if (outcome === 'done') toast.dismiss(SCHEDULE_TOAST);
-    else toast(TOLD[outcome], { id: SCHEDULE_TOAST });
+    doubt.current = outcome === 'unknown';
+    // Of the composer's words it is always said: on a phone the keyboard comes back, and the bar that shows them stays
+    // hidden. The list shows a new time by itself, and nobody waits for an answer that was settled later.
+    if (outcome !== 'done') toast(TOLD[outcome], { id: SCHEDULE_TOAST });
+    else if (!known && shown.text !== undefined && shown.at !== undefined) toast(scheduledText(shown.at, serverNow()), { id: SCHEDULE_TOAST });
+    else toast.dismiss(SCHEDULE_TOAST);
   }, [shown, settled]);
 
   return {
     covering: shown?.open === true,
+    sent: () => {
+      if (doubt.current) toast.dismiss(SCHEDULE_TOAST);
+      doubt.current = false;
+    },
     pick: (request) =>
       setShown({ ...request, key: ++keys.current, open: true, busy: false, hadFocus: document.activeElement !== document.body }),
     sheet: shown && (

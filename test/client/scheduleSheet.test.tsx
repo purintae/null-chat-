@@ -103,9 +103,22 @@ it('a quick time schedules at once with its reply, then empties the field', asyn
   expect(field().value).toBe('');
   expect(sheet()).toBeUndefined();
   expect(document.querySelector('#composer-context')).toBeNull();
-  expect(toasts()).toEqual([]);
+  expect(toasts()).toEqual(['ตั้งเวลาส่งวันนี้ 20:00 แล้ว']);
   expect(sends()).toEqual([]);
   expect(document.activeElement).toBe(field());
+});
+
+it('the day in the toast when it is not today', async () => {
+  await sheetFor('ไว้ก่อน');
+  await press('พรุ่งนี้เช้า');
+  expect(toasts()).toEqual(['ตั้งเวลาส่ง พ. 30 ธ.ค. 08:00 แล้ว']);
+});
+
+it('the sheet itself has the focus when it opens, and says its title', async () => {
+  await sheetFor('ไว้ก่อน');
+  // Not something as tall as what it holds: UI SDK scrolls to the end of what has the focus.
+  expect(document.activeElement).toBe(sheet());
+  expect(document.getElementById(sheet()!.getAttribute('aria-labelledby')!)!.textContent).toBe('ตั้งเวลาส่ง');
 });
 
 it('an empty item at the end of a list is not scheduled, as it is not sent', async () => {
@@ -191,7 +204,8 @@ it.each([
   expect(apiMock.schedule).toHaveBeenCalledTimes(2);
   expect(field().value).toBe('');
   expect(sheet()).toBeUndefined();
-  expect(toasts()).toEqual([]);
+  // In the place of what went wrong before.
+  expect(toasts()).toEqual(['ตั้งเวลาส่งวันนี้ 20:00 แล้ว']);
 });
 
 it('unknown: says so', async () => {
@@ -201,6 +215,29 @@ it('unknown: says so', async () => {
   expect(toasts()).toEqual(['ยังไม่รู้ว่าตั้งเวลาสำเร็จไหม ลองอีกครั้งได้']);
   expect(field().value).toBe('ไว้ก่อน');
   expect(sheet()).toBeDefined();
+});
+
+it('unknown, and then sent as usual: the question is over', async () => {
+  await sheetFor('ไว้ก่อน');
+  loseBoth();
+  await press('คืนนี้');
+  await click(close());
+  await settle(700);
+  expect(toasts()).toHaveLength(1);
+  await click(byRole('button', 'ส่ง')[0]!);
+  await settle(700);
+  expect(sends()).toHaveLength(1);
+  expect(toasts()).toEqual([]);
+});
+
+it('a send leaves the word that another message was scheduled', async () => {
+  await sheetFor('ไว้ก่อน');
+  await press('คืนนี้');
+  await type('อีกข้อความ');
+  await click(byRole('button', 'ส่ง')[0]!);
+  await settle(700);
+  expect(sends()).toHaveLength(1);
+  expect(toasts()).toEqual(['ตั้งเวลาส่งวันนี้ 20:00 แล้ว']);
 });
 
 it('sent already: says so, and the words are gone from the field', async () => {
@@ -298,6 +335,8 @@ it('a lost answer settled later empties the field and closes the sheet', async (
   await settle(700);
   expect(field().value).toBe('');
   expect(sheet()).toBeUndefined();
+  // The bar and the room tell it: nobody is waiting for an answer by now.
+  expect(toasts()).toEqual([]);
   // Dealt with once: the same words typed again are new ones.
   await type('ไว้ก่อน');
   await settle(100);
@@ -431,7 +470,8 @@ it('left in the very moment the answer comes: the draft is gone all the same', a
     nav.push({ name: 'room', roomId: 'r2' });
   });
   await settle(700);
-  expect(toasts()).toEqual([]);
+  // The answer was drawn in the first room before the second one was.
+  expect(toasts()).toEqual(['ตั้งเวลาส่งวันนี้ 20:00 แล้ว']);
   await goTo('r1');
   expect(field().value).toBe('');
 });

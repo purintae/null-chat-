@@ -43,6 +43,13 @@ export function timeLabel(at: number, now: number): string {
   return `${WEEKDAYS[d.getDay()]} ${date}${year} ${clockTime(at)}`;
 }
 
+/** What the sender is told once their words are scheduled. */
+export function scheduledText(at: number, now: number): string {
+  const label = timeLabel(at, now);
+  // "วันนี้" goes on from the word before it; the short name of a day would not read as one.
+  return `ตั้งเวลาส่ง${label.startsWith('วันนี้') ? '' : ' '}${label} แล้ว`;
+}
+
 export function timeAllowed(at: number, now: number): boolean {
   return at - now >= SCHEDULE_MIN_MS && at - now <= SCHEDULE_MAX_MS;
 }

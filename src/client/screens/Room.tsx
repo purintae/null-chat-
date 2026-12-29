@@ -474,6 +474,7 @@ export function Room({ roomId, messageId, arrival }: {
   /** A message is on its way: its place is the end of the room, and the search is over. */
   function sentOff() {
     target.clear();
+    time.sent();
     search.close();
     backToLatest();
   }
