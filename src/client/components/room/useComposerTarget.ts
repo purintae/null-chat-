@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { LocalMessage } from '../../store';
 
 export interface ComposerTarget {
   /** The message being replied to. */
@@ -14,9 +13,10 @@ export interface ComposerTarget {
 
 /**
  * What the composer is pointed at (spec 7.2, D9, D11): a reply or an edit, never both. Either ends
- * by itself when its message is unsent (here or on another device) or the room closes under it.
+ * by itself when its message is unsent (here or on another device; `unsent`, for one that is not loaded
+ * too) or the room closes under it.
  */
-export function useComposerTarget(messages: ReadonlyMap<string, LocalMessage> | undefined, roomOpen: boolean): ComposerTarget {
+export function useComposerTarget(unsent: (id: string) => boolean, roomOpen: boolean): ComposerTarget {
   const [replyId, setReplyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
 
@@ -33,7 +33,6 @@ export function useComposerTarget(messages: ReadonlyMap<string, LocalMessage> | 
     setEditing(null);
   }, []);
 
-  const unsent = (id: string) => (messages?.get(id)?.deletedAt ?? null) !== null;
   const gone = (replyId !== null || editing !== null) && (!roomOpen || (replyId !== null && unsent(replyId)) || (editing !== null && unsent(editing.id)));
   useEffect(() => {
     if (gone) clear();

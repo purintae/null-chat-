@@ -1,11 +1,12 @@
 import { FORWARDED, FORWARD_NOTE, WITH_NOTE, type Snapshot } from '../../shared/forward';
 import { applyReaction, singleReactions, type ReactionState } from '../../shared/reactions';
 import { PinStore, type PinResult } from './pins';
+import { searchQuery } from './search';
 import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
-import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SYNC_GAP_MAX } from '../../shared/limits';
-import type { Message, RoomEvent, RoomPins } from '../../shared/protocol';
+import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SEARCH_PAGE, SYNC_GAP_MAX } from '../../shared/limits';
+import type { Message, RoomEvent, RoomPins, SearchResult } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments, deletePreviewImages, storageLimits, storePreviewImage, storageUsed } from '../files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
@@ -588,24 +589,36 @@ export class ChatRoom extends DurableObject<Env> {
   }
 
   /**
-   * A page of messages, ascending by seq. `before` pages backwards, `around`
-   * returns half the page before that seq and half from it onwards, and with
-   * neither the latest messages are returned.
+   * A page of messages, ascending by seq. `before` pages backwards, `from` pages
+   * onwards starting with that seq, `around` returns half the page before that seq
+   * and half from it onwards, `aroundId` does the same for that message (null if
+   * the room has no such message), and with none the latest messages are returned.
    */
-  async history(userId: string, q: { before?: number; around?: number; limit?: number }): Promise<Message[]> {
+  async history(
+    userId: string,
+    q: { before?: number; around?: number; from?: number; aroundId?: string; limit?: number },
+  ): Promise<Message[] | null> {
     const sql = this.ctx.storage.sql;
     this.requireMember(userId);
     const limit = Math.min(Math.max(Math.floor(q.limit ?? HISTORY_DEFAULT), 1), HISTORY_MAX);
+    let around = q.around;
+    if (q.aroundId !== undefined) {
+      const target = sql.exec<{ seq: number }>('SELECT seq FROM messages WHERE id = ?', q.aroundId).toArray()[0];
+      if (!target) return null;
+      around = target.seq;
+    }
     let rows: FullMessageRow[];
-    if (q.around !== undefined) {
+    if (around !== undefined) {
       const half = Math.floor(limit / 2);
       const older = sql
-        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', q.around, half)
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', around, half)
         .toArray();
       const newer = sql
-        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', q.around, limit - half)
+        .exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', around, limit - half)
         .toArray();
       rows = [...older.reverse(), ...newer];
+    } else if (q.from !== undefined) {
+      rows = sql.exec<FullMessageRow>('SELECT * FROM messages WHERE seq >= ? ORDER BY seq LIMIT ?', q.from, limit).toArray();
     } else if (q.before !== undefined) {
       rows = sql
         .exec<FullMessageRow>('SELECT * FROM messages WHERE seq < ? ORDER BY seq DESC LIMIT ?', q.before, limit)
@@ -625,6 +638,33 @@ export class ChatRoom extends DurableObject<Env> {
     if (start && (start.flags ?? 0) & FORWARD_NOTE) rows.unshift(...adjacent(start.seq - 1));
     if (end && (end.flags ?? 0) & WITH_NOTE) rows.push(...adjacent(end.seq + 1));
     return rows.map((r) => this.toMessage(roomId, r));
+  }
+
+  /** The messages with these ids, ascending by seq; unknown ids are skipped and unsent ones have no words. */
+  async lookup(userId: string, ids: string[]): Promise<Message[]> {
+    const { roomId } = this.requireMember(userId);
+    const slots = ids.map(() => '?').join(',');
+    return this.ctx.storage.sql
+      .exec<FullMessageRow>(`SELECT * FROM messages WHERE id IN (${slots}) ORDER BY seq`, ...ids)
+      .toArray()
+      .map((r) => this.toMessage(roomId, r));
+  }
+
+  /**
+   * A page of the messages holding every word, newest first; `before` is the seq of the last one already had.
+   * `present` are the members D1 still lists: anyone else here is a deleted account. Read-only.
+   */
+  async search(userId: string, words: string[], o: { before?: number; present: string[] }): Promise<SearchResult> {
+    const sql = this.ctx.storage.sql;
+    const { roomId } = this.requireMember(userId);
+    const gone = sql
+      .exec('SELECT user_id FROM members')
+      .toArray()
+      .map((r) => r.user_id as string)
+      .filter((id) => !o.present.includes(id));
+    const query = searchQuery(words, { before: o.before, gone });
+    const rows = sql.exec<FullMessageRow>(query.sql, ...query.params).toArray();
+    return { messages: rows.slice(0, SEARCH_PAGE).map((r) => this.toMessage(roomId, r)), more: rows.length > SEARCH_PAGE };
   }
 
   /**

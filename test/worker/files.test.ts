@@ -117,7 +117,7 @@ describe('upload and send', () => {
     const { reply } = await sendMsg(sa, roomId, { attachmentIds: [asFile, vid] });
     expect(reply.t).toBe('ack');
     const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
-    const last = (await room.history(a.user.id, {})).at(-1)!;
+    const last = (await room.history(a.user.id, {}))!.at(-1)!;
     expect(last.attachments.map((x) => x.kind)).toEqual(['file', 'video']);
   });
 
@@ -290,7 +290,7 @@ describe('one message per file', () => {
     const winner = replies[0]!.t === 'ack' ? m1 : m2;
     expect(await attRow(id)).toMatchObject({ status: 'attached', message_id: winner });
     const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
-    expect((await room.history(a.user.id, {})).filter((m) => m.attachmentIds.includes(id))).toHaveLength(1);
+    expect((await room.history(a.user.id, {}))!.filter((m) => m.attachmentIds.includes(id))).toHaveLength(1);
   });
 
   /** Makes every `send` this user's hub forwards to a room throw, as a lost RPC response would. */
@@ -476,7 +476,7 @@ describe('deleting files', () => {
     const room = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(roomId));
     const ev = await room.eventsSince(a.user.id, 0);
     expect(JSON.stringify(ev)).not.toContain(id);
-    const hist = await room.history(a.user.id, {});
+    const hist = (await room.history(a.user.id, {}))!;
     expect(hist.find((m) => m.id === msgId)).toMatchObject({ attachments: [], attachmentIds: [] });
   });
 

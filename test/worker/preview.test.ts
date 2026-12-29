@@ -395,7 +395,7 @@ describe('link preview in the room', () => {
     let seen: RoomEvent | undefined;
     for (let i = 0; i < 5 && !seen; i++) seen = (await nextEvents(sb)).events.find((e) => e.kind === 'message.preview');
     expect(seen).toMatchObject({ kind: 'message.preview', id, preview });
-    expect((await room.history(b.user.id, {})).at(-1)!.linkPreview).toEqual(preview);
+    expect((await room.history(b.user.id, {}))!.at(-1)!.linkPreview).toEqual(preview);
     expect(JSON.parse((await linkPreviewColumn(roomId, id)) as string)).toEqual(preview);
 
     // The picture is served like any image, to members only.
@@ -471,7 +471,7 @@ describe('link preview in the room', () => {
     const two = await imageOf(1);
     await gone(one);
     expect(await attRow(two)).toMatchObject({ mime: 'image/jpeg', deleted_at: null });
-    expect((await room.history(a.user.id, {})).at(-1)!.linkPreview).toMatchObject({ title: 'Two' });
+    expect((await room.history(a.user.id, {}))!.at(-1)!.linkPreview).toMatchObject({ title: 'Two' });
 
     // A different link that has no preview: the old one is replaced with null.
     await room.edit(a.user.id, id, 'https://gone.example.com/');
@@ -489,7 +489,7 @@ describe('link preview in the room', () => {
     expect((await previews(roomId))[4]).toBeNull();
     await gone(three);
     expect(await linkPreviewColumn(roomId, id)).toBeNull();
-    expect((await room.history(a.user.id, {})).at(-1)!.linkPreview).toBeNull();
+    expect((await room.history(a.user.id, {}))!.at(-1)!.linkPreview).toBeNull();
     expect(await storageUsed(env)).toBe(0);
 
     // Nothing left to clear: an edit without a link adds no preview event.
@@ -515,7 +515,7 @@ describe('link preview in the room', () => {
     for (const e of events) expect(e.payload).not.toMatch(/SECRET|site\.example\.com/);
     expect(JSON.parse(events[1]!.payload)).toMatchObject({ kind: 'message.preview', id, preview: null });
     expect(JSON.parse(events[0]!.payload)).toMatchObject({ message: { id, linkPreview: null } });
-    expect((await room.history(a.user.id, {})).at(-1)).toMatchObject({ id, linkPreview: null });
+    expect((await room.history(a.user.id, {}))!.at(-1)).toMatchObject({ id, linkPreview: null });
 
     await vi.waitFor(async () => expect(await r2Keys()).toEqual([]), { timeout: 3000 });
     expect(await attRow(imageId)).toMatchObject({ deleted_at: expect.any(Number) });

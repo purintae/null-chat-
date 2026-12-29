@@ -15,7 +15,7 @@ import { LinkPreviewCard } from '../LinkPreviewCard';
 import { Viewer } from '../Viewer';
 
 /**
- * A pinned message the list can not be scrolled to (too old, offline, too slow): the whole of it, to read,
+ * A pinned message the list can not be scrolled to (offline, not loaded, too slow): the whole of it, to read,
  * copy, open and unpin. It closes by itself when the message is no longer pinned.
  *
  * Its files are shown from the server only (no `roomId`, so no thumb is kept on this device): the room keeps

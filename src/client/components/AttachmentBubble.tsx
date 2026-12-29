@@ -7,6 +7,7 @@ import { useThumbSrc } from '../local/thumbs';
 import { isInlineMime } from '@/shared/files';
 import { fetchAsFile } from '../lib/saveMedia';
 import { FOCUS_RING } from '../ui/Button';
+import { MarkedName } from '../ui/Marked';
 import { toast } from '../ui/toast';
 
 /** Opens a picture or video full screen (the viewer route, over the room). */
@@ -303,7 +304,7 @@ function useGone(url: string | null): boolean {
   return gone;
 }
 
-function FileRow({ a, mine, tabStop, upload, onCancel, onOpen }: { a: ViewAttachment; mine: boolean; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void; onOpen(): void }) {
+function FileRow({ a, mine, words, tabStop, upload, onCancel, onOpen }: { a: ViewAttachment; mine: boolean; words: string[] | undefined; tabStop: boolean; upload: OutboxStatus | undefined; onCancel(): void; onOpen(): void }) {
   const asked = useGone(a.fullUrl);
   const gone = a.gone === true || asked;
   const [busy, setBusy] = useState(false);
@@ -326,7 +327,8 @@ function FileRow({ a, mine, tabStop, upload, onCancel, onOpen }: { a: ViewAttach
   const asFile = a.mime.startsWith('image/') || a.mime.startsWith('video/');
   const circle = `grid size-[40px] shrink-0 place-items-center rounded-full ${mine ? 'bg-on-mine/15' : 'bg-bg'}`;
   const row = 'flex w-[262px] max-w-full items-center gap-[12px] px-[12px] py-[10px]';
-  const name = <span className="line-clamp-2 text-secondary font-bold [overflow-wrap:anywhere]">{a.name ?? 'ไฟล์'}</span>;
+  // A file without a name was not found by the word that stands in for it.
+  const name = <MarkedName text={a.name ?? 'ไฟล์'} words={a.name === null ? undefined : words} className="text-secondary font-bold [overflow-wrap:anywhere]" />;
 
   const body = uploading ? (
     <>
@@ -447,6 +449,8 @@ export function AttachmentBody(p: {
   messageId: string;
   mine: boolean;
   files: ViewAttachment[];
+  /** The words the message was found by: marked in the names of its files, not of its pictures, which show none. */
+  words?: string[];
   tabStop: boolean;
   overlayTime: ReactNode;
   upload: OutboxStatus | undefined;
@@ -461,7 +465,7 @@ export function AttachmentBody(p: {
         <MediaBlock roomId={p.roomId} messageId={p.messageId} media={media} tabStop={p.tabStop} overlayTime={p.overlayTime} upload={p.upload} onOpenMedia={p.onOpenMedia} onCancel={p.onCancel} />
       )}
       {rest.map((f) => (
-        <FileRow key={f.key} a={f} mine={p.mine} tabStop={p.tabStop} upload={p.upload} onCancel={p.onCancel} onOpen={() => f.id && p.onOpenMedia(p.messageId, f.id)} />
+        <FileRow key={f.key} a={f} mine={p.mine} words={p.words} tabStop={p.tabStop} upload={p.upload} onCancel={p.onCancel} onOpen={() => f.id && p.onOpenMedia(p.messageId, f.id)} />
       ))}
     </>
   );

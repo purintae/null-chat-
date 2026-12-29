@@ -32,10 +32,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function show(files: ViewAttachment[], upload?: OutboxStatus, extra: { onOpenMedia?: (m: string, a: string) => void; onCancel?: () => void } = {}) {
+async function show(files: ViewAttachment[], upload?: OutboxStatus, extra: { onOpenMedia?: (m: string, a: string) => void; onCancel?: () => void; words?: string[] } = {}) {
   await act(async () =>
     root.render(
-      <AttachmentBody roomId="r1" messageId="m1" mine files={files} tabStop overlayTime={null} upload={upload} onOpenMedia={extra.onOpenMedia ?? (() => undefined)} onCancel={extra.onCancel ?? (() => undefined)} />,
+      <AttachmentBody roomId="r1" messageId="m1" mine files={files} tabStop overlayTime={null} upload={upload} words={extra.words} onOpenMedia={extra.onOpenMedia ?? (() => undefined)} onCancel={extra.onCancel ?? (() => undefined)} />,
     ),
   );
 }
@@ -71,6 +71,28 @@ it('a file is a download link with its size, type and "sent as file"', async () 
   expect(a.hasAttribute('download')).toBe(true);
   expect(host.textContent).toContain('IMG_2041.HEIC');
   expect(host.textContent).toContain('3.1 MB · HEIC · ส่งเป็นไฟล์');
+});
+
+it("a found word is marked in a file's name, all of which then shows; nowhere else, and not once the file is gone", async () => {
+  const pdf = view({ kind: 'file', mime: 'application/pdf', name: 'รายงานประชุม.PDF', thumbUrl: null });
+  const marks = () => [...host.querySelectorAll('mark')].map((el) => el.textContent);
+  const name = () => [...host.querySelectorAll('span')].find((el) => el.textContent === 'รายงานประชุม.PDF')!;
+  await show([pdf]);
+  expect(marks()).toEqual([]);
+  expect(name().className).toContain('line-clamp-2');
+  await show([pdf], undefined, { words: ['ประชุม', 'pdf'] });
+  // The type beside the size says PDF too: that is no name.
+  expect(marks()).toEqual(['ประชุม', 'PDF']);
+  expect(name().className).not.toContain('line-clamp');
+  expect(host.querySelector('a')!.getAttribute('aria-label')).toBe('ดาวน์โหลด รายงานประชุม.PDF');
+  // Words that were found in the message's text leave the name as it is.
+  await show([pdf], undefined, { words: ['สวัสดี'] });
+  expect([marks().length, name().className.includes('line-clamp-2')]).toEqual([0, true]);
+
+  await show([view({ kind: 'file', mime: 'application/pdf', name: null, thumbUrl: null })], undefined, { words: ['ไฟล์'] });
+  expect([host.textContent!.includes('ไฟล์'), marks()]).toEqual([true, []]);
+  await show([{ ...pdf, gone: true }], undefined, { words: ['ประชุม', 'ไฟล์'] });
+  expect([host.textContent, marks()]).toEqual(['ไฟล์นี้ถูกลบแล้ว', []]);
 });
 
 it('a picture sent as a file opens in the viewer on a tap: no link, no fetch, the row keeps its look (R61)', async () => {

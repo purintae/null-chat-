@@ -2,9 +2,11 @@ import { ArrowUp, Check } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
 import type { PreparedFile } from '../files/resize';
+import { finePointer } from '../lib/keyboard';
 import { dropEmptyItem, listBreak, type ListBreak } from '../lib/listLines';
 import { refusalToasts, type Refused } from '../lib/media';
 import { canSubmit, composerMaxLines, counterVisible, enterSends, fitTextarea } from '../lib/room';
+import { typeOver } from '../lib/typeOver';
 import { useDraft } from '../local/drafts';
 import { Button, FOCUS_RING } from '../ui/Button';
 import { toast } from '../ui/toast';
@@ -19,8 +21,8 @@ interface Props {
   disabledReason: 'offline' | null;
   /** The room's summary is not known yet (so neither is canSend): the field and send wait. */
   waiting: boolean;
-  /** Set while replying: name and short text of the original. */
-  replyTo: { name: string; text: string } | null;
+  /** Set while replying: the original's id, and its name and short text (which can come later, or change). */
+  replyTo: { id: string; name: string; text: string } | null;
   /** Set while editing one of my messages. */
   editing: { id: string; text: string } | null;
   onSend(text: string): boolean;
@@ -36,19 +38,6 @@ interface Props {
 
 /** A touch that moves farther than this (px) between down and up is a drag, not a tap. */
 const TAP_SLOP = 10;
-
-/** Enter sends only where there is a mouse or trackpad (spec 7.2); asked at each key, as a laptop can gain a touch screen. */
-function finePointer(): boolean {
-  return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
-}
-
-/** Puts `text` over `[start, end)` as if it were typed, so the browser's undo still works; by hand where it has no such command. */
-function typeOver(el: HTMLTextAreaElement, text: string, start: number, end: number): void {
-  el.setSelectionRange(start, end);
-  if (text === '' ? document.execCommand?.('delete') : document.execCommand?.('insertText', false, text)) return;
-  el.setRangeText(text, start, end, 'end');
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-}
 
 const isNewLine = (e: InputEvent) => !e.isComposing && (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph');
 
@@ -90,10 +79,11 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     setError(null);
     area.current?.focus({ preventScroll: true });
   }, [editingId, editingText]);
-  const replyKey = replyTo?.text;
+  // A new reply takes the focus; new words in the same one do not.
+  const replyId = replyTo?.id;
   useEffect(() => {
-    if (replyKey !== undefined) area.current?.focus({ preventScroll: true });
-  }, [replyKey]);
+    if (replyId !== undefined) area.current?.focus({ preventScroll: true });
+  }, [replyId]);
 
   // iPhone: a tap that focuses the field makes iOS scroll the whole page to reveal it, and useKeyboardInsets
   // then fights that scroll (the room "bounces"). So the first tap focuses the field itself, with

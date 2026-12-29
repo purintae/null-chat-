@@ -33,6 +33,12 @@ export interface Message {
   deletedAt: number | null;
 }
 
+/** One page of a room search, newest first. */
+export interface SearchResult {
+  messages: Message[];
+  more: boolean;
+}
+
 /** One pinned message: which, who pinned it and when. */
 export interface PinRef {
   messageId: string;

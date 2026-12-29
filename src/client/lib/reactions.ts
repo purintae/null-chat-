@@ -1,4 +1,5 @@
 import { setReaction, type Reaction, type ReactionChange } from '@/shared/reactions';
+import { currentCopy } from '../oldRange';
 import type { LocalMessage, RoomState } from '../store';
 import { safeStorage } from './storage';
 import { accountKeyPrefix } from '../local/db';
@@ -55,12 +56,17 @@ export function projectReactions(states: Record<string, RoomState>, pending: Int
   for (const intent of pending) {
     const { room, id } = intent;
     const current = out[room];
-    const message = current?.messages.get(id);
-    if (!current || !message || message.deletedAt !== null) continue;
+    if (!current) continue;
+    const { range } = current;
+    const old = range?.messages.get(id);
+    // Over the events that wait for it in an older stretch: it keeps their version, so they are not put on again.
+    const message = old ? currentCopy(current, old) : current.messages.get(id);
+    if (!message || message.deletedAt !== null) continue;
     const items = setReaction(message.reactions?.items ?? [], intent, Number.MAX_SAFE_INTEGER);
     const next: LocalMessage = {...message, reactions: { version: message.reactions?.version ?? 0, items }};
-    if (current === states[room]) out[room] = { ...current, messages: new Map(current.messages) };
-    out[room]!.messages.set(id, next);
+    out[room] = old
+      ? { ...current, range: { ...range!, messages: new Map(range!.messages).set(id, next) } }
+      : { ...current, messages: new Map(current.messages).set(id, next) };
   }
   return out;
 }

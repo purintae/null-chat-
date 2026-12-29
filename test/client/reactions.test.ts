@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { applyReaction, type ReactionChange } from '@/shared/reactions';
 import { fitPills, projectReactions, QUICK_REACTIONS, recentEmoji } from '@/client/lib/reactions';
+import { openRange, shownList } from '@/client/oldRange';
 import { applyEvents, emptyRoom, loadInitial, mergeMessages, reconcileReactions } from '@/client/store';
 import type { Message, RoomEvent } from '@/shared/protocol';
 
@@ -66,4 +67,34 @@ it('ignores a stale removal and preserves the previous reaction when a replaceme
   const states = { r: loadInitial(emptyRoom(), {cursor:1, messages:[{...message,reactions:old}]}) };
   expect(projectReactions(states, [intent(add('🔥'))]).r!.messages.get('m')!.reactions!.items).toMatchObject([{emoji:'🔥'}]);
   expect(projectReactions(states, []).r.messages.get('m')!.reactions).toEqual(old);
+});
+
+it('my reaction shows in the range before the server says so, over older events', () => {
+  // `m` is only in the older stretch, and my own ❤️ on it waits as an event.
+  const live = loadInitial(emptyRoom(), { cursor: 1, messages: [{ ...message, id: 'latest', seq: 90 }] });
+  const open = applyEvents(openRange(live, 'm', [message, { ...message, id: 'n', seq: 2 }], false), [event(2, add('❤️'))]);
+  const shown = (s: typeof open) => shownList(s, false).messages.get('m')!.reactions;
+  expect(shown(open)).toMatchObject({ version: 2, items: [{ emoji: '❤️' }] });
+  const projected = projectReactions({ r: open }, [intent(add('😂')), intent(add('👍'))]).r!;
+  expect(shown(projected)).toMatchObject({ version: 2, items: [{ userId: 'me', emoji: '👍' }] });
+  expect(projected.messages).toBe(open.messages);
+  expect(shown(open)!.items.map(r => r.emoji)).toEqual(['❤️']);
+  // One in the range and one in the live list at once: the confirmed state of neither is touched.
+  const both = projectReactions({ r: open }, [intent(add('👍')), { ...intent(add('🔥')), id: 'latest' }]).r!;
+  expect(shown(both)!.items.map(r => r.emoji)).toEqual(['👍']);
+  expect(both.messages.get('latest')!.reactions!.items.map(r => r.emoji)).toEqual(['🔥']);
+  expect(open.messages.get('latest')!.reactions).toBeUndefined();
+
+  // The answer over HTTP comes before its event, which then changes nothing.
+  const answer = applyReaction(applyReaction(undefined, add('❤️'), 2), add('👍'), 3);
+  const confirmed = reconcileReactions(open, 'm', answer);
+  expect(shown(confirmed)).toEqual(answer);
+  expect(confirmed.messages).toBe(open.messages);
+  expect(shown(applyEvents(confirmed, [event(3, add('👍'))]))).toEqual(answer);
+  expect(shown(applyEvents(confirmed, [event(3, add('👍')), event(4, add('🔥', 'peer'))]))!.items.map(r => r.emoji)).toEqual(['👍','🔥']);
+  // One that is older than the events, or about an unsent message, is ignored.
+  expect(reconcileReactions(open, 'm', applyReaction(undefined, add('🙏'), 1))).toBe(open);
+  const deleted = applyEvents(open, [{ kind: 'message.deleted', id: 'm', cursor: 3, deletedAt: 3 }]);
+  expect(reconcileReactions(deleted, 'm', answer)).toBe(deleted);
+  expect(shown(projectReactions({ r: deleted }, [intent(add('👍'))]).r!)).toBeUndefined();
 });

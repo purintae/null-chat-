@@ -1,49 +1,63 @@
 import { useForward } from '../components/useForward';
 import { ReactionProvider } from '../components/reactions/ReactionContext';
-import { PanelRight } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { PanelRight, Search } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { ClosedRoomBar } from '../components/ClosedRoomBar';
 import { Composer } from '../components/Composer';
+import { BeforeChange } from '../components/room/BeforeChange';
 import { DropOverlay } from '../components/room/DropOverlay';
-import { PinnedBar } from '../components/room/PinnedBar';
 import { RefreshNotice, useConnectionNotice } from '../components/ConnectionNotice';
-import { scrollInList, useBarHeight, useKeyboardInsets, useResize } from '../components/room/layout';
+import { heldRow, putBack, scrollInList, useBarHeight, useKeyboardInsets, useResize, type HeldRow } from '../components/room/layout';
 import { focusAfterPasswordSet, usePasswordNudge } from '../components/room/PasswordNudge';
 import { useComposerTarget } from '../components/room/useComposerTarget';
 import { PANEL_BUTTON, PANEL_HEADING, RoomPanel } from '../components/room/RoomPanel';
 import { RoomInfoError, RoomLoadError, RoomSkeleton, ScrollDownButton } from '../components/room/RoomStates';
+import { SearchBar } from '../components/room/SearchBar';
+import { SearchResults } from '../components/room/SearchResults';
 import { Timeline } from '../components/room/Timeline';
+import { useCentred } from '../components/room/useCentred';
+import { tripText, useJump, type Trip } from '../components/room/useJump';
 import { useMarkSeen } from '../components/room/useMarkSeen';
 import { useMessageMenu } from '../components/room/useMessageMenu';
+import { usePages } from '../components/room/usePages';
 import { usePinActions } from '../components/room/usePinActions';
+import { usePinnedBar } from '../components/room/usePinnedBar';
 import { usePanel } from '../components/room/usePanel';
+import { useQuotes } from '../components/room/useQuotes';
+import { resultPlace, useRoomSearch } from '../components/room/useRoomSearch';
+import { useSearchTrips } from '../components/room/useSearchTrips';
 import { peerDisplayName } from '../copy';
-import { cycleNext, cycleOn, PIN_JUMP_MS, pinChangeText, pinnedByText, pinText, type Cycle, type Miss } from '../lib/pins';
+import { deletedPeer } from '../lib/deletedFiles';
 import { useFileDrop } from '../lib/fileDrop';
+import { finePointer } from '../lib/keyboard';
 import { messageSnippet } from '../lib/media';
 import { lastStatusId, peerCursors } from '../lib/messageStatus';
-import { composerSlot, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
+import { composerSlot, distanceFromBottom, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
-import type { PinRef } from '@/shared/protocol';
 import { useNav } from '../nav/NavProvider';
+import { findMessage, shownList } from '../oldRange';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
-import { isUnsent, pinnedMessage, pinsNeedLoad, type LocalMessage } from '../store';
+import { isUnsent, pinsNeedLoad, type LocalMessage } from '../store';
 import { useSession } from '../session';
+import { useOnline } from '../useConnBanner';
 import { Button } from '../ui/Button';
 import { toast } from '../ui/toast';
 import { Avatar } from '../ui/Avatar';
 import { useLayout } from '../ui/layout';
-import { FADE, NavBar, useBarChrome } from '../ui/TopBar';
-
-const PinnedSheet = lazy(() => import('../components/room/PinnedSheet'));
+import { BarButton, FADE, NavBar, useBarChrome } from '../ui/TopBar';
 
 const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อความเดิมได้ ส่งได้เมื่อกลับมาออนไลน์';
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
+const SEARCH_LABEL = 'ค้นหาในแชท';
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
-const NO_PINS: readonly PinRef[] = [];
-/** Why looking for a pinned message stopped: the room is not on screen any more. */
-const LEFT = 'left';
+/**
+ * Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its
+ * end. `endAt`: the list's height, for a reader who was at the very end of the room and stays there instead;
+ * `centred`: the message just gone to, which goes back to the middle.
+ */
+type Place = { at: 'row'; row: HeldRow; endAt?: number; centred: string | null } | { at: 'middle'; id: string } | { at: 'end' };
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -68,13 +82,10 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // Keep presence in this room (no extra push) and continue sending delivery receipts.
   // Only the visible timeline may advance read receipts or follow new messages.
   const forward = useForward();
-  /** A pinned message shown in a sheet, as the list can not be scrolled to it. `closing`: on its way out. */
-  const [sheet, setSheet] = useState<{ id: string; miss: Miss; closing?: true } | null>(null);
-  const covered = nav.route.name === 'viewer' || forward.active || (sheet !== null && !sheet.closing);
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { react, refreshRooms, currentRoom, loadPins, unpin, openRoom, loadOlder, ensureMessage, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, currentRoom, loadPins, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -96,7 +107,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const roomOpen = summary?.canSend === true;
 
   const [anchor, setAnchor] = useState<number | null | undefined>(undefined);
+  /** The room stands where it opens: its first scroll is made in the same step as the anchor. */
+  const placed = settled && anchor !== undefined;
   const [highlight, setHighlight] = useState<string | null>(null);
+  /** The message that is being brought on screen, or was last. */
+  const showing = useRef<string | null>(null);
   const ringTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // The header's scroll edge starts shown: a room opens scrolled to its end, and an edge that faded
   // in after the first scroll left messages bare under the title while the page slid in.
@@ -111,14 +126,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const bottomBar = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const downButton = useRef<HTMLDivElement>(null);
   const didInitialScroll = useRef(false);
   const nearBottom = useRef(true);
   const lastScrollTop = useRef(-1);
   const prevLast = useRef<string | undefined>(undefined);
-  const prependSnap = useRef<{ h: number; top: number } | null>(null);
-  const loadingOlder = useRef(false);
-  /** An older page failed: scrolling to the top stops asking again until the reader retries. */
-  const olderFailed = useRef(false);
+  /** Set just before the rows change, for the layout effect right after. */
+  const place = useRef<Place | null>(null);
 
   // The right panel (desktop spec 5.4): not on the phone, where the title opens the friend's page.
   const layout = useLayout();
@@ -137,8 +151,12 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   useEffect(() => {
     void openRoom(roomId);
     setViewing(roomId);
-    return () => setViewing(null);
-  }, [roomId, openRoom, setViewing]);
+    return () => {
+      setViewing(null);
+      // The room opens at its latest messages again.
+      toLatest(roomId);
+    };
+  }, [roomId, openRoom, setViewing, toLatest]);
 
   // The room's pins: asked for when the room opens without them, and when one's content is not on this device.
   // After a failure not before the next connection (or change of the pins), so it never loops.
@@ -148,49 +166,112 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     if (needsPins && status === 'open') void loadPins(roomId);
   }, [needsPins, pinsVersion, status, roomId, loadPins]);
 
-  const messages = useMemo(
+  // Two lists: the latest messages (`live`), which say what is new, read and last, and the ones on screen
+  // (`shown`), which are an older stretch of the room after going far back (`old`, oldRange.ts).
+  const live = useMemo(
     () => (state ? state.order.map((id) => state.messages.get(id)).filter((m): m is NonNullable<typeof m> => !!m) : []),
     [state],
   );
-  const sent = useMemo(() => messages.filter((m) => m.status === 'sent'), [messages]);
-  const firstId = messages[0]?.id;
-  const last = messages[messages.length - 1];
+  const sent = useMemo(() => live.filter((m) => m.status === 'sent'), [live]);
+  const last = live[live.length - 1];
+  const hasMore = roomMeta?.hasMore === true;
+  const shown = useMemo(() => state && shownList(state, hasMore), [state, hasMore]);
+  const old = shown?.old === true;
+  const shownMessages = shown?.messages ?? NO_MESSAGES;
+  const rows = useMemo(() => (old ? shown!.order.map((id) => shown!.messages.get(id)!) : live), [old, shown, live]);
+  const stretch = state?.range?.target;
+  const { centre, held: heldCentred, keep: keepCentred, scrolled: centredScrolled, release: releaseCentred } = useCentred({ list: scroller, topBar, bottomBar, down: downButton, old });
+
+  const connected = status === 'open';
+  const online = useOnline();
+  const loaded = (id: string) => state?.messages.has(id) === true || state?.range?.messages.has(id) === true;
+  const { travel, leave, going } = useJump({
+    roomId,
+    online,
+    loaded,
+    goTo: (room, id, o) => goTo(room, id, { ...o, beforeMerge: () => void (place.current = { at: 'middle', id }) }),
+  });
+  const pinned = usePinnedBar({
+    roomId,
+    state,
+    meId: me.id,
+    peerName,
+    peerDeleted: peer?.username === '',
+    ready,
+    placed,
+    roomOpen,
+    connected,
+    loaded,
+    going,
+    visit,
+    focusTitle,
+  });
+  const searchField = useRef<HTMLInputElement>(null);
+  const results = useSearchTrips({
+    search: useRoomSearch({ roomId, state: ready ? state : undefined, online, gonePeer: deletedPeer(summary) }),
+    field: searchField,
+    visit: visitResult,
+    leave,
+    onClose: letGo,
+    onClosed: focusAfterSearch,
+  });
+  const { search } = results;
+  /** The result the room was taken to last: its words are marked in the bubble, which can make it taller. */
+  const found = useMemo(() => (search.at === null ? null : { id: search.at, words: search.words }), [search.at, search.words]);
+  const searching = search.mode !== 'off';
+  // Everything the list is made of, the line above what is new and the marks of the search included. Not `state`,
+  // nor its map of messages: a read receipt makes those new too.
+  const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps, anchor, found], [live, state, anchor, found]);
+  /** The results are over the messages and the composer, which stay as they are under them. */
+  const listOpen = search.mode === 'list';
+  const covered = nav.route.name === 'viewer' || forward.active || pinned.covering || listOpen;
 
   /** After any scroll or size change: pinned or not, the top edge, the jump button and its mark. */
-  const syncScroll = useCallback((lastIdNow: string | null) => {
-    const el = scroller.current;
-    if (!el) return;
-    const near = isNearBottom(el);
-    nearBottom.current = near;
-    setAtTop(el.scrollTop <= 0);
-    setShowDown(showScrollDown(el));
-    setSinceId((cur) => (near ? null : (cur ?? lastIdNow)));
-  }, []);
+  const syncScroll = useCallback(
+    (lastIdNow: string | null) => {
+      const el = scroller.current;
+      if (!el) return;
+      // The end of an older stretch is not the end of the room: staying at it would load the room down to it.
+      const near = !old && isNearBottom(el);
+      nearBottom.current = near;
+      setAtTop(el.scrollTop <= 0);
+      setShowDown(showScrollDown(el));
+      setSinceId((cur) => (near ? null : (cur ?? lastIdNow)));
+    },
+    [old],
+  );
 
   const pinToBottom = useCallback(() => {
     const el = scroller.current;
-    if (!covered && el) el.scrollTop = el.scrollHeight;
-  }, [covered]);
+    if (!covered && !old && el) el.scrollTop = el.scrollHeight;
+  }, [covered, old]);
 
-  const paused = useRef<{ top: number; seq: number; lastId: string | null } | null>(null);
+  /** After a size change: a message just gone to stays in the middle, a reader at the bottom there, one higher up is left alone. */
+  function stayPut() {
+    if ((covered || !keepCentred()) && nearBottom.current) pinToBottom();
+    markSeen();
+  }
+
+  const paused = useRef<{ top: number; atEnd: boolean; seq: number; lastId: string | null } | null>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
     if (covered) {
       // Snapshot once. The divider must be in the layout before measuring on return.
-      paused.current ??= { top: el.scrollTop, seq: sent.at(-1)?.seq ?? 0, lastId: last?.id ?? null };
+      paused.current ??= { top: el.scrollTop, atEnd: !old && distanceFromBottom(el) <= 1, seq: sent.at(-1)?.seq ?? 0, lastId: last?.id ?? null };
       const read = state?.members[me.id]?.lastReadSeq ?? 0;
       const first = firstUnreadSeq(sent, me.id, Math.max(paused.current.seq, read));
       if (first !== null) setAnchor(first);
     } else if (paused.current) {
-      const { top, lastId } = paused.current;
+      const { top, atEnd, lastId } = paused.current;
       paused.current = null;
-      el.scrollTop = top;
+      // Who was at the end is at the end again, wherever it is by now: the search's keyboard may still be up.
+      el.scrollTop = atEnd && !old && lastId === (last?.id ?? null) ? el.scrollHeight : top;
       syncScroll(lastId);
       // Do not snap back to the bottom on a resize if even one row is below the fold.
       if (el.scrollHeight > el.scrollTop + el.clientHeight + 1) nearBottom.current = false;
     }
-  }, [covered, sent, last, state, me.id, syncScroll]);
+  }, [covered, old, sent, last, state, me.id, syncScroll]);
 
   // Read is what has scrolled into view above the composer (spec 7.2), from the first scroll on: a
   // reader scrolled up to older messages leaves the new ones unread. A scroll asks again, and so does
@@ -200,43 +281,35 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     roomId,
     sent,
     readSeq: state?.members[me.id]?.lastReadSeq ?? 0,
-    started: !covered && ready && anchor !== undefined,
+    // Read counts everything above the reader, so nothing is read from an older stretch.
+    started: !covered && !old && ready && anchor !== undefined,
     bar: bottomBar,
     markRead,
   });
 
   // The bars and the keyboard resize the list's padding: a reader at the bottom stays there (the
   // latest message never hides under the composer or the keyboard); one higher up stays put.
-  useBarHeight(root, topBar, '--bar-top', (delta) => {
+  useBarHeight(root, topBar, scroller, '--bar-top', (delta, top) => {
     const el = scroller.current;
     if (!el) return;
-    if (nearBottom.current) pinToBottom();
-    else if (delta !== 0) el.scrollTop += delta;
+    if (covered || !keepCentred()) {
+      if (nearBottom.current) pinToBottom();
+      else if (delta !== 0) el.scrollTop = top + delta;
+    }
     // Covered (a picture, forwarding, a pinned message's sheet): the place to come back to moves as well.
     if (paused.current) paused.current.top += delta;
     markSeen();
   });
-  useBarHeight(root, bottomBar, '--bar-bottom', () => {
-    if (nearBottom.current) pinToBottom();
-    markSeen();
-  });
-  useKeyboardInsets(root, () => {
-    if (nearBottom.current) pinToBottom();
-    markSeen();
-  });
-  useResize(scroller, () => {
-    if (nearBottom.current) pinToBottom();
-    markSeen();
-  });
+  useBarHeight(root, bottomBar, scroller, '--bar-bottom', stayPut);
+  useKeyboardInsets(root, stayPut);
+  useResize(scroller, stayPut);
   // The list's own content grows without the scroller's box changing: a link preview card lands after its
   // message, a picture or a longer edit settles. A reader at the bottom stays there; one scrolled up is left alone.
-  const listShown = !loadFailed && ready && messages.length > 0;
+  const listShown = !loadFailed && ready && rows.length > 0;
   const onGrow = useRef(() => {});
   useLayoutEffect(() => {
     onGrow.current = () => {
-      if (!didInitialScroll.current) return;
-      if (nearBottom.current) pinToBottom();
-      markSeen();
+      if (didInitialScroll.current) stayPut();
     };
   });
   useLayoutEffect(() => {
@@ -250,8 +323,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // Snapshot the unread position once, when the room first shows messages it is sure of (settled).
   useEffect(() => {
     if (!settled || anchor !== undefined || !state) return;
-    setAnchor(firstUnreadSeq(messages, me.id, state.members[me.id]?.lastReadSeq ?? 0));
-  }, [settled, anchor, state, messages, me.id]);
+    setAnchor(firstUnreadSeq(live, me.id, state.members[me.id]?.lastReadSeq ?? 0));
+  }, [settled, anchor, state, live, me.id]);
 
   // First scroll: the "new messages" line just under the header, else the bottom.
   useLayoutEffect(() => {
@@ -261,68 +334,84 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     const divider = el.querySelector<HTMLElement>('#unread-divider');
     if (divider) scrollInList(el, divider, 'start');
     else el.scrollTop = el.scrollHeight;
-    prevLast.current = messages[messages.length - 1]?.id;
+    prevLast.current = last?.id;
     syncScroll(prevLast.current ?? null);
-  }, [ready, anchor, messages, syncScroll]);
+  }, [ready, anchor, last, syncScroll]);
 
-  // Older messages keep what is on screen in place; a new one follows the reader at the bottom
-  // (or me, when I sent it).
+  /** The older stretch that was on screen last, by its target; undefined for the latest messages. */
+  const shownStretch = useRef<string | undefined>(undefined);
+  /**
+   * Just before the list changes, above the reader or below: what is on screen stays where it is. It is taken
+   * before every change of what the list shows (BeforeChange), so the reader's last scroll counts; a page or an
+   * answer that joins takes it as well.
+   */
+  const holdPlace = useCallback(() => {
+    const el = scroller.current;
+    // The reader is being taken somewhere in this same step.
+    if (!el || !didInitialScroll.current || (place.current && place.current.at !== 'row')) return;
+    const row = heldRow(el);
+    // Only at the very end, not near it: one row below the fold is already a place to keep. The end of an
+    // older stretch is not the end of the room.
+    const atEnd = shownStretch.current === undefined && distanceFromBottom(el) <= 1;
+    place.current = row && { at: 'row', row, ...(atEnd && { endAt: el.scrollHeight }), centred: heldCentred() };
+  }, [heldCentred]);
+  const pages = usePages({ roomId, connected, placed, stretch, hasOlder: shown?.hasOlder === true, holdPlace });
+
+  // The rows changed. Before anything is painted the list stands where it has to: a message that was gone to in
+  // the middle, the end of the room when an older stretch was left, else what was on screen where it was. A new
+  // message then follows the reader at the bottom (or me, when I sent it).
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
-    if (prependSnap.current) {
-      // Set, not added to: Chrome may have moved the list by itself already (scroll anchoring), Safari not.
-      const top = prependSnap.current.top + (el.scrollHeight - prependSnap.current.h);
-      el.scrollTop = top;
-      // Covered (a pinned message's sheet): the place to come back to has moved with it.
-      if (paused.current) paused.current.top = top;
-      prependSnap.current = null;
+    const left = shownStretch.current;
+    shownStretch.current = stretch;
+    // An older stretch that did not join the latest messages went away (the room is loaded again): to the end.
+    const gone = left !== undefined && stretch === undefined && !state?.messages.has(left);
+    if (gone && place.current?.at !== 'middle') place.current = { at: 'end' };
+    if (!listShown) return; // still loading: once the list is there
+    const to = place.current;
+    place.current = null;
+    const before = prevLast.current ?? null;
+    const lastId = last?.id ?? null;
+    prevLast.current = last?.id;
+    if (to?.at === 'end') {
+      el.scrollTop = el.scrollHeight;
+      if (paused.current) paused.current.top = el.scrollTop;
+      syncScroll(lastId);
       return;
     }
-    if (last && last.id !== prevLast.current) {
-      const before = prevLast.current ?? null;
-      prevLast.current = last.id;
-      if (covered) return;
+    if (to?.at === 'middle') {
+      centre(to.id);
+      paused.current = null;
+      syncScroll(lastId);
+      return;
+    }
+    // What the room does itself is no scroll of the reader's: the message stays in the middle.
+    if (to?.centred && !covered) centre(to.centred);
+    else if (to?.endAt !== undefined && (!paused.current || paused.current.lastId === lastId)) {
+      // At the end it is the end that stays: a quote that grew in view would push the last message down. Not over
+      // a message that came while the room was covered.
+      if (el.scrollHeight !== to.endAt) {
+        el.scrollTop = el.scrollHeight;
+        if (paused.current) paused.current.top = el.scrollTop;
+      }
+    } else if (to) {
+      const added = putBack(el, to.row);
+      // Covered (a pinned message's sheet): the place to come back to has moved with it.
+      if (paused.current) paused.current.top += added;
+    }
+    if (covered) return;
+    if (last && !old && lastId !== before) {
       if (nearBottom.current || last.senderId === me.id) el.scrollTop = el.scrollHeight;
       syncScroll(before);
-    }
-  }, [firstId, last, messages.length, me.id, syncScroll, covered]);
-
-  /**
-   * Just before older messages join the list above the reader: what is on screen stays where it is. Taken as
-   * they join, not when they were asked for: the reader may have gone somewhere else meanwhile.
-   */
-  const keepPlace = useCallback(() => {
-    const el = scroller.current;
-    if (el && didInitialScroll.current) prependSnap.current = { h: el.scrollHeight, top: el.scrollTop };
-  }, []);
-
-  const fetchOlder = useCallback(
-    (byHand: boolean) => {
-      const el = scroller.current;
-      // Not before the first scroll (a cached room catching up): the page's place could not be kept, and
-      // the first scroll moves the list anyway.
-      if (!el || !didInitialScroll.current || loadingOlder.current || !roomMeta?.hasMore || (olderFailed.current && !byHand)) return;
-      loadingOlder.current = true;
-      olderFailed.current = false;
-      loadOlder(roomId, keepPlace)
-        .catch(() => {
-          prependSnap.current = null;
-          olderFailed.current = true;
-          // Spec 12: a toast, the page stays as it is.
-          toast('โหลดข้อความเก่าไม่สำเร็จ', { action: { label: 'ลองใหม่', onAction: () => fetchOlder(true) } });
-        })
-        .finally(() => {
-          loadingOlder.current = false;
-        });
-    },
-    [loadOlder, keepPlace, roomId, roomMeta?.hasMore],
-  );
+    } else if (left !== stretch) syncScroll(lastId);
+  }, [state, anchor, found, listShown, last, old, stretch, me.id, syncScroll, covered, centre]);
 
   function onScroll() {
     if (covered) return;
     const el = scroller.current;
     if (!el) return;
+    centredScrolled();
     // A resize (window, rotation) fires a scroll event that moved nothing, often before the list's
     // ResizeObserver: it must not unpin a reader at the bottom when the list got shorter.
     if (el.scrollTop === lastScrollTop.current) {
@@ -332,14 +421,68 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     lastScrollTop.current = el.scrollTop;
     syncScroll(last?.id ?? null);
     markSeen();
-    if (el.scrollTop < 60) fetchOlder(false);
+    pages.scrolled(el);
   }
+
+  /** The reader does something else: a trip on its way is given up, and one that still waits for the room to catch up. */
+  function forgetTrips() {
+    releaseCentred();
+    results.forget();
+    pinned.forget();
+    setAsked(null);
+  }
+
+  /**
+   * The message just gone to is no longer kept in the middle. Without its marks, which go with the search, one taller
+   * than the screen would be put there by its top, not by its word.
+   */
+  function letGo() {
+    showing.current = null;
+    releaseCentred();
+  }
+
+  /** A message is on its way: its place is the end of the room, and the search is over. */
+  function sentOff() {
+    target.clear();
+    search.close();
+    backToLatest();
+  }
+
+  /** The latest messages, at their end, when an older stretch shows. */
+  function backToLatest() {
+    forgetTrips();
+    if (!currentRoom(roomId)?.range) return;
+    place.current = { at: 'end' };
+    toLatest(roomId);
+  }
+
+  /**
+   * A notification of this room was tapped while the room shows its search or an older stretch: the new message is
+   * at the end of the latest ones. A reader of those is left where they are.
+   */
+  function showLatest() {
+    if (!searching && !currentRoom(roomId)?.range) return;
+    search.close();
+    backToLatest();
+    // From a result among the latest messages too, and from where the list of results lay over them.
+    place.current = { at: 'end' };
+  }
+  const reopened = useRef(showLatest);
+  useLayoutEffect(() => {
+    reopened.current = showLatest;
+  });
+  const { onRoomReopened } = nav;
+  useEffect(() => onRoomReopened?.(() => reopened.current()), [onRoomReopened]);
 
   function scrollToEnd(event: MouseEvent<HTMLElement>) {
     const el = scroller.current;
     if (!el) return;
-    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    if (old) backToLatest();
+    else {
+      forgetTrips();
+      const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    }
     // The button goes away under a keyboard user's focus: hand it on to the composer (the next
     // thing to do at the latest message), or the list itself when the room is closed.
     if (event.currentTarget.matches(':focus-visible')) {
@@ -348,116 +491,87 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     }
   }
 
-  async function jumpTo(id: string) {
-    if ((await ensureMessage(roomId, id)) !== 'found') {
-      toast('ไม่พบข้อความต้นทาง');
-      return;
-    }
+  /** Goes to a message, loaded or not, in the middle of the list and ringed for a moment. */
+  async function visit(id: string, timeoutMs?: number, viaKeyboard = false): Promise<Trip> {
+    const from = document.activeElement;
+    const trip = await travel(id, timeoutMs);
+    if (trip !== 'found') return trip;
     await showMessage(id);
+    // As a link does: Enter on the message then opens its menu. A finger's focus stays where it is, unless what
+    // had it went with the rows it was in.
+    const lost = from !== null && !from.isConnected && document.activeElement === document.body;
+    if (viaKeyboard || lost) focusMessage(id);
+    return trip;
   }
 
-  /** Scrolls to a loaded message and rings it for a moment; resolves once it is on screen. */
+  /** Goes to a result of the search. Its list goes away in the same step as the message stands in the middle, its words marked. */
+  async function visitResult(id: string, viaKeyboard: boolean): Promise<Trip> {
+    const trip = await travel(id);
+    if (trip !== 'found') return trip;
+    // Not where the room stood under the list.
+    place.current = { at: 'middle', id };
+    search.arrived(id);
+    // A key's focus goes on to the message. A finger's went with the row it was on, and no ring comes up for it.
+    void showMessage(id).then(() => viaKeyboard && focusMessage(id));
+    return trip;
+  }
+
+  const messageAt = (id: string | null) => `[data-msg-id="${CSS.escape(id ?? '')}"]`;
+  function focusMessage(id: string) {
+    document.querySelector<HTMLElement>(messageAt(id))?.focus({ preventScroll: true });
+  }
+
+  /** A message to go to from the activity list, or from a quote tapped while the room was still catching up. */
+  const [asked, setAsked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!messageId) return;
+    search.close();
+    setAsked(messageId);
+  }, [messageId]);
+  useEffect(() => {
+    if (!placed || asked === null) return;
+    setAsked(null);
+    void jumpTo(asked);
+  }, [placed, asked]);
+
+  async function jumpTo(id: string) {
+    // Not before the room's own first scroll, which would move the list away again.
+    if (!placed) {
+      setAsked(id);
+      return;
+    }
+    const why = tripText(await visit(id));
+    if (why !== null) toast(why);
+  }
+
+  function openSearch() {
+    forgetTrips();
+    // The field is there and has the focus before the tap is over: iOS brings the keyboard up for no other focus.
+    flushSync(search.open);
+    searchField.current?.focus({ preventScroll: true });
+  }
+
+  /** Scrolls to a message on the list and rings it for a moment; resolves once it is on screen. */
   function showMessage(id: string): Promise<void> {
-    prependSnap.current = null;
+    showing.current = id;
     return new Promise((done) =>
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          const el = scroller.current;
-          const target = document.getElementById(`msg-${id}`);
-          if (el && target) scrollInList(el, target, 'center');
+          // Another message was gone to since: the list is that one's.
+          if (showing.current !== id) return done();
+          centre(id);
           setHighlight(id);
           // One timer: that of an earlier visit to the same message must not cut this one short.
           clearTimeout(ringTimer.current);
-          ringTimer.current = setTimeout(() => setHighlight(null), 1500);
+          ringTimer.current = setTimeout(() => {
+            setHighlight(null);
+            releaseCentred();
+          }, 1500);
           done();
         }),
       ),
     );
   }
-
-  // The pinned bar goes round the room's pins, newest first (lib/pins); where it is belongs to this visit.
-  const pins = state?.pins?.items ?? NO_PINS;
-  const [storedCycle, setCycle] = useState<Cycle | null>(null);
-  const cycle = cycleOn(storedCycle, pins);
-  if (cycle !== storedCycle) setCycle(cycle);
-  const pinsNow = useRef(pins);
-  useLayoutEffect(() => {
-    pinsNow.current = pins;
-  });
-  /** On its way to a pinned message; aborted when that takes too long, or (LEFT) when the reader went elsewhere. */
-  const onTheWay = useRef<AbortController | null>(null);
-  const [going, setGoing] = useState(false);
-  useEffect(() => () => onTheWay.current?.abort(LEFT), [roomId]);
-  /** A press on the bar while the room was still catching up: it counts once it has. */
-  const [tapped, setTapped] = useState<{ viaKeyboard: boolean } | null>(null);
-  useEffect(() => {
-    if (!settled || anchor === undefined || !tapped) return;
-    setTapped(null);
-    void goToPin(tapped.viaKeyboard);
-  }, [settled, anchor, tapped]);
-
-  async function goToPin(viaKeyboard: boolean) {
-    if (!cycle || onTheWay.current) return;
-    // Not before the room's own first scroll, which would move the list away again: once it has been made.
-    if (!settled) {
-      setTapped({ viaKeyboard });
-      return;
-    }
-    const id = cycle.shown;
-    const way = new AbortController();
-    onTheWay.current = way;
-    // Shown only when there is something to wait for: a loaded message is there at once.
-    setGoing(!state?.messages.has(id));
-    const timer = setTimeout(() => way.abort(), PIN_JUMP_MS);
-    try {
-      const miss = await missOf(id, way.signal);
-      if (way.signal.reason === LEFT) return;
-      if (miss) {
-        const now = currentRoom(roomId);
-        if (now && pinnedMessage(now, id)) setSheet({ id, miss });
-        else toast('ไม่พบข้อความต้นทาง');
-        return;
-      }
-      await showMessage(id);
-      // As a link does: Enter on the message then opens its menu. A finger's focus stays where it is.
-      if (viaKeyboard) document.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
-      nextPin(id);
-    } finally {
-      clearTimeout(timer);
-      onTheWay.current = null;
-      setGoing(false);
-    }
-  }
-
-  /** Loads the list back to the message; null once it is there, else why it is not. */
-  async function missOf(id: string, signal: AbortSignal): Promise<Miss | null> {
-    if (state?.messages.has(id)) return null;
-    if (status !== 'open') return 'offline';
-    const reach = await ensureMessage(roomId, id, { signal, beforeMerge: keepPlace });
-    if (reach === 'found') return null;
-    return reach === 'too_old' ? 'old' : 'slow';
-  }
-
-  /** The visit to `id` is over; a pin that came meanwhile keeps its place in the bar. */
-  const nextPin = (id: string) => setCycle((c) => (c?.shown === id ? cycleNext(c, pinsNow.current) : c));
-
-  const sheetPinned = sheet !== null && pins.some((p) => p.messageId === sheet.id);
-  const sheetMessage = sheetPinned ? pinnedMessage(state!, sheet.id) : undefined;
-  // Gone from under the reader (unpinned, replaced, unsent): the room is not covered any more.
-  if (sheet && !sheet.closing && !sheetMessage) setSheet({ ...sheet, closing: true });
-
-  // What the friend just did to the pins, for a screen reader: only what happens while the room is open, and
-  // not what I did on another device. The bar itself says it to everyone else.
-  const change = state?.pins?.change;
-  const [oldChange] = useState(change?.cursor);
-  const pinNews = change && change.cursor !== oldChange && change.actor !== me.id ? pinChangeText(change, peerName) : '';
-
-  const jumped = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!settled || !messageId || jumped.current === messageId) return;
-    jumped.current = messageId;
-    void jumpTo(messageId);
-  }, [settled, messageId]);
 
   // An edit or unsend that got a nack, or no ack in time.
   const failures = changeFailures[roomId] ?? 0;
@@ -467,41 +581,47 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     seenFailures.current = failures;
   }, [failures]);
 
-  const target = useComposerTarget(state?.messages, roomOpen);
+  // Unsent as this device was told, or as the message says itself when it is asked for only now.
+  const target = useComposerTarget((id) => state !== undefined && (isUnsent(state, id) || !!findMessage(state, id)?.deletedAt), roomOpen);
   const { replyId, editing } = target;
+  /** What the reply shows of its message is kept first: the reply outlives the older stretch it was begun in. */
+  function reply(id: string) {
+    keepQuote(roomId, id);
+    target.reply(id);
+  }
+  // Not while the room is loaded again: that drops the answers on their way, and what is missing is asked for after it.
+  useQuotes({ roomId, state, shown: shown ?? null, replyId, online: connected && ready, holdPlace });
   // Files dropped on the room join the composer's tray (desktop spec 7.4), when the attach menu would work:
-  // the composer is there, its summary is known (`waiting`) and no message is being edited.
-  const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null, (files) => addFiles.current?.(files));
+  // the composer is there and in view, its summary is known (`waiting`) and no message is being edited.
+  const drop = useFileDrop(root, slot === 'composer' && summary !== undefined && editing === null && !listOpen, (files) => addFiles.current?.(files));
   const openForward = (id: string) => {
-    const message = state?.messages.get(id);
+    const message = shownMessages.get(id);
     if (message) forward.open(message);
   };
   const pinActions = usePinActions({ roomId, state, meId: me.id, peerName });
   const menu = useMessageMenu({
-    pins: state?.pins && roomOpen && status === 'open' ? { has: (id) => pins.some((p) => p.messageId === id), ...pinActions } : undefined,
+    pins: state?.pins && roomOpen && status === 'open' ? { has: (id) => pinned.pins.some((p) => p.messageId === id), ...pinActions } : undefined,
     onForward: openForward,
-    messages: state?.messages ?? NO_MESSAGES,
+    messages: shownMessages,
     meId: me.id,
     peerName,
     roomOpen,
-    onReply: target.reply,
+    onReply: reply,
     onEdit: target.edit,
     unsend: (id) => unsend(roomId, id),
   });
 
-  // The reader did something else on the way to a pin: no sheet comes up over it, and the list stays put.
+  // The reader did something else on the way to a message: no sheet comes up over it, and the list stays put.
   const elsewhere = nav.route.name === 'viewer' || forward.active || menu.liftedId !== null;
   useEffect(() => {
-    if (!elsewhere) return;
-    onTheWay.current?.abort(LEFT);
-    setTapped(null);
+    if (elsewhere) forgetTrips();
   }, [elsewhere]);
 
-  const timeline = useMemo(() => buildTimeline(messages, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [messages, anchor]);
+  const timeline = useMemo(() => buildTimeline(rows, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [rows, anchor]);
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
-  const unseen = unseenCount(messages, sinceId, me.id);
+  const unseen = unseenCount(live, sinceId, me.id);
   // Password set from the banner (F12): the banner and its button go, so focus moves on (see focusAfterPasswordSet).
-  const { banner: nudge, sheet: passwordSheet } = usePasswordNudge(!me.hasPassword && messages.some((m) => m.senderId !== me.id), (viaKeyboard) =>
+  const { banner: nudge, sheet: passwordSheet } = usePasswordNudge(!me.hasPassword && live.some((m) => m.senderId !== me.id), (viaKeyboard) =>
     focusAfterPasswordSet(viaKeyboard, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current }),
   );
   // A picture or video was tapped: the viewer opens over this room, which stays mounted under it.
@@ -516,13 +636,22 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     }
   }, [outboxStatus, state?.messages]);
   const typingNow = typingUsers(roomId).length > 0;
-  const replyTarget = replyId ? state?.messages.get(replyId) : undefined;
+  // The bar is there for as long as a reply is set: a message must never go out as a reply the reader can not see.
+  const replyTarget = state && replyId ? findMessage(state, replyId) : undefined;
+  const replyTo = replyId === null ? null : {
+    id: replyId,
+    name: replyTarget ? (replyTarget.senderId === me.id ? 'คุณ' : peerName) : '',
+    text: replyTarget ? messageSnippet(replyTarget, 80) : 'ข้อความต้นทาง',
+  };
 
   function closePanel(restoreFocus: boolean) {
     panel.close();
     if (!restoreFocus) return;
     const back = panelOpener.current?.isConnected ? panelOpener.current : panelButton.current;
-    back?.focus({ preventScroll: true });
+    if (back) back.focus({ preventScroll: true });
+    // While the room is searched the bar has neither. By touch not the field, which would bring the keyboard up.
+    else if (finePointer()) results.focusField();
+    else (document.querySelector<HTMLElement>(listOpen ? '[data-search-results]' : messageAt(search.at)) ?? scroller.current)?.focus({ preventScroll: true });
   }
 
   /** The bar's button and the title block, picture included (R3, F15): each opens the panel, or closes it. */
@@ -554,63 +683,68 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     focusAfterPasswordSet(false, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current })?.focus({ preventScroll: true });
   }
 
-  const shownPin = cycle ? pins.findIndex((p) => p.messageId === cycle.shown) : -1;
-  const pinnedBar = ready && shownPin >= 0 && (
-    <PinnedBar
-      index={shownPin}
-      count={pins.length}
-      text={pinText(pinnedMessage(state, pins[shownPin]!.messageId))}
-      by={pinnedByText(pins[shownPin]!.by, me.id, peerName, peer?.username === '')}
-      busy={going || tapped !== null}
-      onGo={(viaKeyboard) => void goToPin(viaKeyboard)}
-      onGoneFocused={focusTitle}
-    />
-  );
+  /** A key gives the focus back to the button that opens the search, except from the composer, where the reader writes on. */
+  function focusAfterSearch(viaKeyboard: boolean) {
+    const at = document.activeElement;
+    const button = viaKeyboard && !bottomBar.current?.contains(at) && topBar.current?.querySelector<HTMLElement>(`button[aria-label="${SEARCH_LABEL}"]`);
+    if (button) button.focus({ preventScroll: true });
+    else if (at === document.body) focusTitle();
+  }
 
+  // While the room is searched only the connection notice stays under the bar.
+  const pinnedBar = !searching && pinned.bar;
+  const hint = !searching && nudge;
   const below =
-    notice || nudge || pinnedBar ? (
+    notice || hint || pinnedBar ? (
       <div className="flex flex-col gap-[8px]">
         {notice}
-        {nudge}
+        {hint}
         {pinnedBar}
       </div>
     ) : null;
+  // Not before the room stands still, nor while there is nothing in it.
+  const canSearch = settled && live.length > 0;
 
   let body: ReactNode;
   if (loadFailed) {
     body = <RoomLoadError onRetry={() => openRoom(roomId)} />;
   } else if (!ready) {
     body = <RoomSkeleton />;
-  } else if (messages.length === 0) {
+  } else if (!shown || rows.length === 0) {
     body = <p className="px-[16px] py-[48px] text-center text-secondary text-sub">ยังไม่มีข้อความ ทักทายกันได้เลย</p>;
   } else {
     body = (
       <div ref={content}>
-        {roomMeta?.hasMore && (
+        {shown.hasOlder && (
           <div className="flex justify-center pt-[8px]">
-            <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={() => fetchOlder(true)} />
+            <Button kind="ghost" size="sm" label="โหลดข้อความเก่า" onClick={pages.older} />
           </div>
         )}
-        <Timeline
-          items={timeline}
-          state={state!}
-          meId={me.id}
-          peerName={peerName}
-          cursors={cursors}
-          statusId={lastStatusId(messages, me.id)}
-          highlight={highlight}
-          roomOpen={roomOpen}
-          liftedId={menu.liftedId}
-          editingId={editing?.id ?? null}
-          outbox={outboxStatus}
-          onRetry={(id) => retry(roomId, id)}
-          onCancel={(id) => cancelSend(roomId, id)}
-          onOpenMedia={onOpenMedia}
-          onJump={(id) => void jumpTo(id)}
-          onOpenMenu={menu.openMenu}
-          onForward={openForward}
-          onReply={target.reply}
-        />
+        <BeforeChange shows={shows} run={holdPlace} hidden={listOpen}>
+          <Timeline
+            items={timeline}
+            messages={shownMessages}
+            original={(id) => findMessage(state, id)}
+            keepThumbs={!old}
+            meId={me.id}
+            peerName={peerName}
+            cursors={cursors}
+            statusId={lastStatusId(live, me.id)}
+            highlight={highlight}
+            found={found}
+            roomOpen={roomOpen}
+            liftedId={menu.liftedId}
+            editingId={editing?.id ?? null}
+            outbox={outboxStatus}
+            onRetry={(id) => retry(roomId, id)}
+            onCancel={(id) => cancelSend(roomId, id)}
+            onOpenMedia={onOpenMedia}
+            onJump={(id) => void jumpTo(id)}
+            onOpenMenu={menu.openMenu}
+            onForward={openForward}
+            onReply={reply}
+          />
+        </BeforeChange>
       </div>
     );
   }
@@ -626,12 +760,9 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       onClickCapture={desktop ? () => void (toggledNow.current = false) : undefined}
       onClick={desktop ? () => void (!toggledNow.current && panelOpen && layout === 'wide' && closePanel(false)) : undefined}
     >
-      <p role="status" data-pin-news className="sr-only">
-        {/* A new node each time, so the same words twice in a row are read out twice. */}
-        {pinNews && <span key={change?.cursor}>{pinNews}</span>}
-      </p>
+      {pinned.news}
 
-      <div ref={topBar} className="absolute inset-x-0 z-10" style={{ top: 'var(--vv-top, 0px)' }}>
+      <div ref={topBar} className={`absolute inset-x-0 ${listOpen ? 'z-20' : 'z-10'}`} style={{ top: 'var(--vv-top, 0px)' }}>
         <NavBar
           onBack={nav.back}
           title={summary ? (peer ? peerName : 'แชท') : undefined}
@@ -649,16 +780,38 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
           }
           trailing={
             desktop && (
-              <button
-                ref={panelButton}
-                type="button"
-                aria-label={PANEL_HEADING}
-                aria-pressed={panelOpen}
-                onClick={togglePanel}
-                className={`${PANEL_BUTTON}${panelOpen ? ' bg-chip' : ''}`}
-              >
-                <PanelRight aria-hidden className="size-[20px]" />
-              </button>
+              <>
+                {canSearch && (
+                  <button type="button" aria-label={SEARCH_LABEL} onClick={openSearch} className={PANEL_BUTTON}>
+                    <Search aria-hidden className="size-[20px]" />
+                  </button>
+                )}
+                <button
+                  ref={panelButton}
+                  type="button"
+                  aria-label={PANEL_HEADING}
+                  aria-pressed={panelOpen}
+                  onClick={togglePanel}
+                  className={`${PANEL_BUTTON}${panelOpen ? ' bg-chip' : ''}`}
+                >
+                  <PanelRight aria-hidden className="size-[20px]" />
+                </button>
+              </>
+            )
+          }
+          action={canSearch && <BarButton icon={Search} label={SEARCH_LABEL} onClick={openSearch} />}
+          replace={
+            searching && (
+              <SearchBar
+                search={search}
+                field={searchField}
+                count={resultPlace(search)}
+                onOlder={results.older}
+                onNewer={results.newer}
+                canOlder={results.canOlder}
+                canNewer={results.canNewer}
+                busy={results.paging || going !== null}
+              />
             )
           }
           onTitleTap={
@@ -681,6 +834,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
         role="region"
         aria-label="ข้อความ"
         aria-busy={!ready && !loadFailed}
+        inert={listOpen}
         tabIndex={-1}
         data-chat-scroller
         style={LIST_SPACE}
@@ -692,6 +846,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
       <div
         ref={bottomBar}
+        inert={listOpen}
         style={{ bottom: 'var(--kb, 0px)' }}
         className={`absolute inset-x-0 z-10 px-[16px] pt-[8px] pb-[max(8px,calc(var(--safe-b,env(safe-area-inset-bottom))_+_4px))] ${bottomChrome.className}`}
       >
@@ -717,17 +872,17 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
               roomId={roomId}
               disabledReason={banner === 'offline' ? 'offline' : null}
               waiting={!summary}
-              replyTo={replyTarget ? { name: replyTarget.senderId === me.id ? 'คุณ' : peerName, text: messageSnippet(replyTarget, 80) } : null}
+              replyTo={replyTo}
               editing={editing}
               onSend={(text) => {
                 const ok = send(roomId, text, replyId ?? undefined);
-                if (ok) target.clear();
+                if (ok) sentOff();
                 return ok;
               }}
               onSendFiles={(files, text) => {
                 const res = sendFiles(roomId, files, text, replyId ?? undefined);
                 // The reply stays when nothing was sent (every file refused, no text).
-                if (res.refused.length < files.length || text.trim() !== '') target.clear();
+                if (res.refused.length < files.length || text.trim() !== '') sentOff();
                 return res;
               }}
               onEdit={(id, text) => {
@@ -750,38 +905,17 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
         2. the bars (top chrome, composer), with their scroll edges;
         3. floating controls such as the scroll-down button, which come after the bars so no edge blurs them;
         4. the message menu overlay.
+        The search's results lie over 1 to 3; only the header comes over them then.
       */}
-      {showDown && (
-        <div className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
-          <ScrollDownButton count={unseen} onClick={scrollToEnd} />
+      {listOpen && <SearchResults search={search} field={searchField} meId={me.id} peerName={peerName} going={going} onGo={results.go} onTop={setAtTop} />}
+      {(old || showDown) && !listOpen && (
+        <div ref={downButton} className="absolute left-1/2 -translate-x-1/2 z-10" style={{ bottom: 'calc(var(--bar-bottom, 0px) + var(--kb, 0px) + 8px)' }}>
+          <ScrollDownButton count={unseen} old={old} onClick={scrollToEnd} />
         </div>
       )}
 
       {menu.overlay}
-      {sheet && state && (
-        <Suspense fallback={null}>
-          <PinnedSheet
-            key={sheet.id}
-            roomId={roomId}
-            message={sheetMessage}
-            unsent={isUnsent(state, sheet.id)}
-            meId={me.id}
-            peerName={peerName}
-            miss={sheet.miss}
-            canUnpin={roomOpen && status === 'open'}
-            onUnpin={() => void unpin(roomId, sheet.id)}
-            onClose={() => {
-              setSheet({ ...sheet, closing: true });
-              nextPin(sheet.id);
-            }}
-            onClosed={() => {
-              setSheet(null);
-              // The bar it came from may be gone with the last pin.
-              if (document.activeElement === document.body) focusTitle();
-            }}
-          />
-        </Suspense>
-      )}
+      {pinned.sheet}
       {forward.dialog}
       {drop.over && <DropOverlay name={peerName} />}
       {passwordSheet}
@@ -789,7 +923,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   );
 
   const view = (
-    <ReactionProvider me={me.id} peer={peerName} avatarId={peer?.avatarId} messages={state?.messages ?? NO_MESSAGES}
+    <ReactionProvider me={me.id} peer={peerName} avatarId={peer?.avatarId} messages={shownMessages}
       write={react && roomOpen && status === 'open' ? (id, emoji, active) => react(roomId, id, emoji, active) : undefined}>
       {roomContent}
     </ReactionProvider>
