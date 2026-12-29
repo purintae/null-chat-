@@ -1,10 +1,12 @@
-import { env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
+import { createExecutionContext, env, runDurableObjectAlarm, runInDurableObject, SELF, waitOnExecutionContext } from 'cloudflare:test';
 import { expect, it, vi } from 'vitest';
 import type { ActivityPage } from '../../src/shared/activity';
 import { SCHEDULED_MAX } from '../../src/shared/limits';
 import type { ScheduledMessage, ServerMsg } from '../../src/shared/protocol';
+import { restoringKey } from '../../src/worker/do/schedule';
 import type { UserHub } from '../../src/worker/do/userhub';
 import { unfriend } from '../../src/worker/friends/service';
+import worker from '../../src/worker/index';
 import { befriend } from './files-helpers';
 import { del, get, openSocket, ORIGIN, post, signup, type TestSocket } from './helpers';
 import { capture, decrypt, hubOf, newSub, send, subscribe } from './push-helpers';
@@ -177,6 +179,51 @@ it('every refusal has its status', async () => {
   const other = await setup();
   await unfriend(env, other.alice.user.id, other.mint.user.id);
   expect(await refusal(await other.put(uuid()))).toEqual([403, 'not_allowed']);
+});
+
+it('while their hub is being restored a person sees the list, and can change nothing', async () => {
+  const t = await setup();
+  const [id, wasSent] = [await t.add(), await t.add()];
+  // Back from the past: the room has this one already.
+  await env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName(t.roomId)).send(t.alice.user.id, { id: wasSent, text: WORDS });
+  const before = await items(await t.list());
+  const key = restoringKey(t.alice.user.id);
+  await env.DB.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').bind(key, '1').run();
+  for (const res of [
+    await t.put(uuid()),
+    await t.put(id, { text: 'other' }),
+    await t.patch(id, { text: 'other' }),
+    await t.patch(id, { sendAt: Date.now() + 2 * HOUR }),
+    await t.cancel(wasSent),
+    await t.sendNow(id),
+  ]) {
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await refusal(res)).toEqual([503, 'unavailable']);
+  }
+  expect(await items(await t.list())).toEqual(before);
+  // Only their own hub: the friend goes on as usual.
+  expect((await t.put(uuid(), {}, t.mint.cookie)).status).toBe(200);
+  await env.DB.prepare('DELETE FROM app_state WHERE key = ?').bind(key).run();
+  expect(await items(await t.cancel(id))).toMatchObject([{ id: wasSent }]);
+});
+
+it('when D1 can not say who is in the room, the answer is 503', async () => {
+  const t = await setup();
+  const DB = {
+    prepare: (q: string) => {
+      if (/room_members/.test(q)) throw new Error('D1 down');
+      return env.DB.prepare(q);
+    },
+  } as unknown as D1Database;
+  for (const method of ['GET', 'DELETE']) {
+    const ctx = createExecutionContext();
+    const path = method === 'GET' ? t.base : `${t.base}/${uuid()}`;
+    const req = new Request(`${ORIGIN}${path}`, { method, headers: { Origin: ORIGIN, Cookie: t.alice.cookie } });
+    const res = await worker.fetch(req as never, { ...env, DB }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await refusal(res)).toEqual([503, 'unavailable']);
+  }
 });
 
 it('a hub that never had a socket can hold a scheduled message', async () => {

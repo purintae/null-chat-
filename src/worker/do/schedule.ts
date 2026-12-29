@@ -83,6 +83,8 @@ export class Schedule {
   /** The newest command answered about an id. An older one, only now ready to act, would undo what was reported. */
   private readonly answered = new Map<string, number>();
   private round?: Promise<void>;
+  /** Whether D1 has let this session take commands (`ready`). */
+  private cleared = false;
   /** Whether this session has held what a restore brought back. */
   private held = false;
 
@@ -127,6 +129,7 @@ export class Schedule {
     if (!UUID_RE.test(i.id) || !validText(i.text) || !validTime(i.sendAt, Date.now())) return refused('invalid');
     if (this.on.revoked()) return refused('not_allowed');
     const command = ++this.commands;
+    if (!(await this.ready())) return refused('unavailable');
     let healed = false;
     for (;;) {
       const replaced = await this.known(i.id, (row): ScheduleResult | Promise<ScheduleResult> | undefined => {
@@ -321,6 +324,16 @@ export class Schedule {
     }
   }
 
+  /**
+   * Whether a command may act. The route refuses them while the hub is being restored, but it may have asked D1 just
+   * before that began, and its command may reach the restored hub. So each session asks too, before its first command;
+   * once is enough, because a restore always starts a new session.
+   */
+  private async ready(): Promise<boolean> {
+    if (!this.cleared && (await this.account()) === 'open') this.cleared = true;
+    return this.cleared;
+  }
+
   /** One try, registered so that every change to the row waits for its end. `tell`: a failure is reported to `on.failed`. */
   private attempt(row: Row, tell: boolean): Promise<Outcome> {
     this.tries.set(row.id, this.triesOf(row.id) + 1);
@@ -388,8 +401,9 @@ export class Schedule {
    * A command on a message that waits in this room; `act` as in `known`. It does nothing (`unavailable`) when a
    * newer command on the same message was answered while it waited.
    */
-  private change(roomId: string, id: string, act: (row: Row) => Promise<ScheduleResult>): Promise<ScheduleResult> {
+  private async change(roomId: string, id: string, act: (row: Row) => Promise<ScheduleResult>): Promise<ScheduleResult> {
     const command = ++this.commands;
+    if (!(await this.ready())) return refused('unavailable');
     return this.known(id, (row) => {
       const outdated = this.outdated(id, command);
       // "Not found" is an answer too: an older `put` must not schedule it after that.

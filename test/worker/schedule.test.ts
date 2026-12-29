@@ -1006,6 +1006,31 @@ it('while a hub is being restored nothing goes out, however late afterRestore is
   expect((await t.messages()).map((m) => m.id)).toEqual([id]);
 });
 
+it('a command that reaches the restored hub past the route changes nothing until the restore is finished', async () => {
+  const t = await setup();
+  const [sent, waiting] = [await t.add(), await t.add()];
+  await roomStub(t.roomId).send(t.me, { id: sent, text: 'secret words' });
+  const before = await t.rows();
+  // The route read D1 before the mark was there; the restart came before the command did.
+  await mark(t.me);
+  await evictDurableObject(t.hub);
+  const calls = await t.reach();
+  const unavailable = { ok: false, reason: 'unavailable' };
+  expect(await t.cancel(sent)).toEqual(unavailable);
+  expect(await t.patch(sent, { text: 'edited' })).toEqual(unavailable);
+  expect(await t.put()).toEqual(unavailable);
+  expect(await t.sendNow(waiting)).toEqual(unavailable);
+  expect(calls).toEqual({ send: [], state: [] });
+  expect(await t.rows()).toEqual(before);
+  expect(await t.hub.scheduleList(t.roomId)).toHaveLength(2);
+
+  await t.hub.afterRestore(OLD);
+  await unmark(t.me);
+  expect(await t.cancel(sent)).toEqual({ ok: false, reason: 'not_found' });
+  expect((await t.sendNow(waiting)).ok).toBe(true);
+  expect((await t.messages()).map((m) => m.id)).toEqual([sent, waiting]);
+});
+
 it('afterRestore drops what was sent and holds the rest for the sender', async () => {
   const t = await setup();
   const [sent, sentLater, waiting, tried, unknown] = [await t.add(), await t.add(), await t.add(), await t.add(), await t.add()];
