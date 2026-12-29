@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useReducer, type ReactNode } from 'react';
+import { useCallback, useEffect, type ReactNode } from 'react';
 import { copyText } from '../../lib/clipboard';
-import { canForward, canPin, menuReducer, messageActions, type MenuState } from '../../lib/messageActions';
+import { canForward, canPin, messageActions } from '../../lib/messageActions';
 import type { LocalMessage } from '../../store';
 import { useConfirm } from '../../ui/confirm';
 import { toast } from '../../ui/toast';
 import { MessageMenu } from '../MessageMenu';
+import { useMenuState } from './useMenuState';
 
 const FAILED = 'ทำไม่สำเร็จ ลองอีกครั้ง';
-/** A closing menu is gone after this long even if its fade-out never reports back. */
-const CLOSED_AFTER_MS = 600;
 
 /**
  * A room's message menu (spec 7.2, D8, D10): which message it is open on, the haze over the room
@@ -29,7 +28,7 @@ export function useMessageMenu(o: {
   unsend(id: string): boolean;
 }): { liftedId: string | null; openMenu(id: string, anchor: HTMLElement): void; overlay: ReactNode } {
   const confirm = useConfirm();
-  const [menu, dispatch] = useReducer(menuReducer<HTMLElement>, null as MenuState<HTMLElement>);
+  const [menu, dispatch] = useMenuState();
   const message = menu ? o.messages.get(menu.id) : undefined;
   const mine = message?.senderId === o.meId;
   const actions = message ? messageActions(message, { mine, roomOpen: o.roomOpen }) : null;
@@ -45,15 +44,6 @@ export function useMessageMenu(o: {
     dispatch({ type: 'close', id: menuId });
     if (missing) dispatch({ type: 'closed', id: menuId });
   }, [gone, missing, menuId]);
-
-  // A closing menu leaves once its fade-out is over (`onClosed`), or after CLOSED_AFTER_MS at most:
-  // one left mounted would hold on to the page's press-outside listener.
-  const closing = menu !== null && !menu.open;
-  useEffect(() => {
-    if (!closing || menuId === undefined) return;
-    const t = setTimeout(() => dispatch({ type: 'closed', id: menuId }), CLOSED_AFTER_MS);
-    return () => clearTimeout(t);
-  }, [closing, menuId]);
 
   async function askUnsend(id: string, anchor: HTMLElement) {
     // The dialog hands focus back to what had it when it was asked: the bubble, not the menu item

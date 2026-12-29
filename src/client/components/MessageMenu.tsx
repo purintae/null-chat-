@@ -16,6 +16,8 @@ const QUICK_CIRCLE = 'pointer-events-none grid aspect-square w-full max-w-[40px]
 
 interface Props {
   message?: LocalMessage;
+  /** What a screen reader calls it. */
+  label?: string;
   /** The bubble the menu belongs to: it opens against it and focus goes back to it. */
   anchor: HTMLElement;
   /** False once it is closing: the kit fades it out, then `onClosed` runs. */
@@ -113,7 +115,7 @@ export function MessageMenu(p: Props) {
         sideOffset={8}
         collisionPadding={12}
         finalFocus={() => (toComposer.current ? document.getElementById('composer') : p.anchor)}
-        aria-label="ตัวเลือกข้อความ"
+        aria-label={p.label ?? 'ตัวเลือกข้อความ'}
         data-glass-skip=""
         render={
           <GlassCard

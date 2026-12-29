@@ -37,6 +37,8 @@ export function usePinnedBar(o: {
   visit(id: string, timeoutMs: number, viaKeyboard: boolean): Promise<Trip>;
   /** The bar went away with the focus on it. */
   focusTitle(): void;
+  /** The bar's menu came up: nothing that is still on its way may come over it. */
+  onMenu(): void;
 }): {
   pins: readonly PinRef[];
   bar: ReactNode;
@@ -122,7 +124,10 @@ export function usePinnedBar(o: {
         text={pinText(pinnedMessage(state, pins[shown]!.messageId))}
         by={pinnedByText(pins[shown]!.by, meId, peerName, o.peerDeleted)}
         busy={tapped !== null || going === cycle!.shown}
+        id={cycle!.shown}
         onGo={(viaKeyboard) => void go(viaKeyboard)}
+        onMenu={o.onMenu}
+        onUnpin={o.roomOpen && connected ? (id) => void unpin(roomId, id) : undefined}
         onGoneFocused={o.focusTitle}
       />
     ),
