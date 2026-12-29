@@ -203,7 +203,17 @@ show as initials, and unsending no longer removes link-preview cards or their pi
 - **Push:** Web Push messages are encrypted in the UserHub DO (VAPID + aes128gcm). Subscriptions are kept
   per session, and the hub skips a device that has the room open on screen (heartbeat every 25 s).
   - **App badge:** the unread count of rooms that have notifications on.
+  - **Silent messages** (`SILENT` in `flags`): no push and no banner in the app. They still count as unread,
+    so the next push carries them in its badge.
+  - **`schedule.failed`:** a scheduled message that could not be sent adds a row to the activity list and pushes
+    once each time it was scheduled. The push holds none of the message's text and opens `/r/:id/scheduled`,
+    the room with its waiting list.
   - **Keys:** a new VAPID pair invalidates every subscription.
+- **Scheduled messages:** they wait in the sender's UserHub (`src/worker/do/schedule.ts`), whose alarm sends
+  them at their time with the app closed. One that is over an hour late is not sent; its sender decides. Only
+  the sender's own devices can list them, and the list is never kept on a device. When a schedule gets no answer,
+  its id and words stay beside the room's draft in IndexedDB until its fate is known, so that a restart does not
+  send them twice.
 - **`/sw.js`:** built separately (`vite.sw.config.ts`) and served `no-cache`. It handles `push` and
   `notificationclick`, and since round 2 it is also the offline app shell.
   - **Precache:** `/` and `/assets` of this build, plus the fonts, icons and manifest, in one cache per
@@ -240,6 +250,9 @@ The runbook is `docs/runbooks/restore.md` (Thai): D1 Time Travel, plus Durable O
 - **Drills:** the full drill ran on dev and on prod on 2026-12-12.
 - **After a room restore:** every device holding a cursor ahead of the restored room gets `reset` and
   reloads the room once. The device's IndexedDB copy is replaced by the reloaded one.
+- **After a hub restore:** no scheduled message goes out by itself. Those the room already has are dropped, and
+  the rest show as "ส่งไม่ได้" with no notice, until their sender confirms them. Until the restore is finished
+  (`/finish` when `apply` did not answer 200) the hub sends none and takes no change to them.
 - **R2 cannot be restored.** Files, preview pictures and profile photos deleted after the restore point
   stay gone.
   - A restored profile-photo id then shows as initials, and a restored message's file answers 404.

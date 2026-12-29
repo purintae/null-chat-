@@ -13,6 +13,7 @@ import { loginRoutes } from './http/login';
 import { pushRoutes } from './http/push';
 import { restoreRoutes } from './http/restore';
 import { roomRoutes } from './http/rooms';
+import { scheduledRoutes } from './http/scheduled';
 import { sessionRoutes } from './http/sessions';
 import { socketRoutes } from './http/socket';
 
@@ -30,6 +31,7 @@ app.route('/', sessionRoutes);
 app.route('/', adminRoutes);
 app.route('/', friendRoutes);
 app.route('/', roomRoutes);
+app.route('/', scheduledRoutes);
 app.route('/', forwardRoutes);
 app.route('/', fileRoutes);
 app.route('/', activityRoutes);

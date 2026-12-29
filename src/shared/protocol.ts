@@ -10,6 +10,9 @@ export type Entity = {
   userId?: string;
 };
 
+/** `Message.flags` bit: sent without a push or banner. Bits 1, 2 and 4 belong to forwarding (shared/forward.ts). */
+export const SILENT = 8;
+
 export interface Message {
   id: string;
   roomId: string;
@@ -31,6 +34,20 @@ export interface Message {
   reactions?: ReactionState;
   editedAt: number | null;
   deletedAt: number | null;
+}
+
+/**
+ * A message waiting to be sent at `sendAt`, seen by its sender only. `sending`: the room is being asked to take
+ * it; `unsure`: it was, and did not answer; `failed`: it is not tried again until the sender says so.
+ */
+export interface ScheduledMessage {
+  id: string;
+  roomId: string;
+  text: string;
+  replyToId: string | null;
+  sendAt: number;
+  createdAt: number;
+  state: 'waiting' | 'sending' | 'unsure' | 'failed';
 }
 
 /** One page of a room search, newest first. */
@@ -70,7 +87,7 @@ export type RoomEvent =
 export type ClientMsg =
   | { t: 'activity.view'; visible: boolean }
   | { t: 'hello'; cursors: Record<string, number> }
-  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string; attachmentIds?: string[] }
+  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string; attachmentIds?: string[]; silent?: boolean }
   | { t: 'edit'; roomId: string; id: string; text: string }
   | { t: 'unsend'; roomId: string; id: string }
   | { t: 'read'; roomId: string; seq: number }
@@ -89,6 +106,8 @@ export type ServerMsg =
   | { t: 'login.request'; requestId: string; deviceLabel: string; expiresAt: number }
   | { t: 'rooms.changed' }
   | { t: 'friends.changed' }
+  /** The sender's own waiting messages in this room changed: load the list again. */
+  | { t: 'scheduled.changed'; roomId: string }
   | { t: 'activity.changed' }
   | { t: 'activity.seen'; seenAt: number }
   /** The first frame on every socket: the server's clock, for countdowns on this device. */

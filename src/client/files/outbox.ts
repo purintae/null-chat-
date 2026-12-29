@@ -20,6 +20,7 @@ export interface OutboxEntry {
   roomId: string;
   text: string;
   replyToId?: string;
+  silent?: boolean;
   files: PreparedFile[];
   status: OutboxStatus;
 }
@@ -99,7 +100,7 @@ export class Outbox {
    * More than 10 files make several messages, each with its own id (`messageId` is the first's), and the text
    * rides with the first. After `beginPreparing(id)` that was cancelled meanwhile, nothing is queued.
    */
-  enqueue(roomId: string, messageId: string, files: PreparedFile[], text: string, opts: { replyToId?: string } = {}): EnqueueResult {
+  enqueue(roomId: string, messageId: string, files: PreparedFile[], text: string, opts: { replyToId?: string; silent?: boolean } = {}): EnqueueResult {
     if (this.preparing.delete(messageId)) {
       if (!this.items.has(messageId)) return { messages: [], refused: [] };
       this.items.delete(messageId);
@@ -121,6 +122,7 @@ export class Outbox {
           roomId,
           text: i === 0 ? t : '',
           ...(i === 0 && opts.replyToId ? { replyToId: opts.replyToId } : {}),
+          ...(opts.silent ? { silent: true } : {}),
           files: group,
           status: { kind: 'uploading', pct: 0 },
         };
@@ -224,10 +226,10 @@ export class Outbox {
       if (this.items.get(it.entry.id) !== it) return;
       this.set(it, { kind: 'uploading', pct: this.pct(it, 0) });
     }
-    const { id, text, replyToId } = it.entry;
+    const { id, text, replyToId, silent } = it.entry;
     this.set(it, { kind: 'sending' });
     const ids = it.uploaded.filter((x): x is string => x !== null);
-    this.deps.sendChat({ t: 'send', roomId, id, text, ...(ids.length > 0 ? { attachmentIds: ids } : {}), ...(replyToId ? { replyToId } : {}) });
+    this.deps.sendChat({ t: 'send', roomId, id, text, ...(ids.length > 0 ? { attachmentIds: ids } : {}), ...(replyToId ? { replyToId } : {}), ...(silent ? { silent } : {}) });
   }
 }
 

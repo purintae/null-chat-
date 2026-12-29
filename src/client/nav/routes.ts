@@ -3,7 +3,8 @@ export type Tab = 'friends' | 'chats' | 'activity' | 'more';
 export type MorePage = 'profile' | 'password' | 'devices' | 'blocked' | 'admin' | 'notifications';
 export type Route =
   | { name: 'tab'; tab: Tab }
-  | { name: 'room'; roomId: string; messageId?: string }
+  /** `scheduled`: arrived at to see what waits to be sent. Not in the URL, so a reload does not ask again. */
+  | { name: 'room'; roomId: string; messageId?: string; scheduled?: true }
   /** A picture or video of the room full screen: stacked over the room, which stays under it (Task 16). */
   | { name: 'viewer'; roomId: string; attachmentId: string }
   /** The friend picker behind the chats tab's + ("แชทใหม่"). */
@@ -43,6 +44,8 @@ export function parsePath(pathname: string): Route {
     if (a === 'friends' && b === 'add') return { name: 'addFriend' };
     if (a === 'more' && isMorePage(b)) return { name: 'more', page: b };
     if (a === 'signin' && b === 'wait') return { name: 'signinWait' };
+  } else if (parts.length === 3 && a === 'r' && c === 'scheduled') {
+    return { name: 'room', roomId: b!, scheduled: true };
   } else if (parts.length === 4 && a === 'r' && c === 'v') {
     return { name: 'viewer', roomId: b!, attachmentId: d! };
   }

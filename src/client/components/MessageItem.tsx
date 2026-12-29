@@ -1,8 +1,9 @@
 import { FORWARDED } from '@/shared/forward';
+import { SILENT } from '@/shared/protocol';
 import { canReact, useReactions } from './reactions/ReactionContext';
 import { ReactionPills } from './reactions/ReactionPills';
 import { isDoubleTap, type Tap, DOUBLE_TAP_MS } from '../lib/zoom';
-import { Forward, Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
+import { BellOff, Forward, Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { canForward, createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import { splitLinks } from '../lib/linkify';
@@ -129,6 +130,13 @@ export function MessageItem(p: Props) {
   const timeContent = (
     <>
       {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
+      {/* Only the sender is told: to the friend it is a message like any other. */}
+      {!deleted && mine && !!(message.flags & SILENT) && (
+        <span className="flex items-center">
+          <BellOff aria-hidden className="size-[12px] shrink-0" />
+          <span className="sr-only">ส่งแบบเงียบ</span>
+        </span>
+      )}
       <time dateTime={new Date(message.createdAt).toISOString()}>{clockTime(message.createdAt)}</time>
     </>
   );

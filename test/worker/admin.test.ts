@@ -1,4 +1,4 @@
-import { env, SELF } from 'cloudflare:test';
+import { env, runInDurableObject, SELF } from 'cloudflare:test';
 import { describe, expect, it, vi } from 'vitest';
 import type { RoomSummary } from '../../src/shared/protocol';
 import { blobKey } from '../../src/worker/files/service';
@@ -82,6 +82,27 @@ describe('admin disable', () => {
       .bind(created.requestId)
       .first<{ user_id: string | null }>();
     expect(row?.user_id).toBeNull();
+  });
+
+  it('kickAll clears the rows, and a revoked hub takes no more', async () => {
+    const admin = await signup('Admin');
+    await makeAdmin(admin.user.id);
+    const [target, friend] = [await signup('Target'), await signup('Friend')];
+    const roomId = await befriend(target, friend);
+    const me = target.user.id;
+    const hub = env.USER_HUB.get(env.USER_HUB.idFromName(me));
+    const put = () =>
+      hub.schedulePut(me, { id: crypto.randomUUID(), roomId, peerId: friend.user.id, text: 'later', replyToId: null, sendAt: Date.now() + 3_600_000 });
+    const stored = () =>
+      runInDurableObject(hub, async (_i, s) => ({ rows: s.storage.sql.exec('SELECT id FROM scheduled').toArray(), alarm: await s.storage.getAlarm() }));
+    expect((await put()).ok).toBe(true);
+    expect((await stored()).alarm).not.toBeNull();
+
+    expect((await post(`/api/admin/users/${me}/disable`, {}, admin.cookie)).status).toBe(204);
+    expect(await stored()).toEqual({ rows: [], alarm: null });
+    // A disabled person's rooms stay open, so only the hub can refuse.
+    expect(await put()).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await stored()).toEqual({ rows: [], alarm: null });
   });
 
   it('non-admin cannot disable', async () => {

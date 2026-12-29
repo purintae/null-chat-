@@ -1,7 +1,7 @@
 import { FORWARD_NOTE, WITH_NOTE } from '@/shared/forward';
 import { applyReaction, type ReactionState } from '@/shared/reactions';
 import type { AttachmentKind } from '@/shared/files';
-import type { Message, PinRef, RoomEvent, RoomPins } from '@/shared/protocol';
+import { SILENT, type Message, type PinRef, type RoomEvent, type RoomPins } from '@/shared/protocol';
 import type { OldRange } from './oldRange';
 
 /**
@@ -103,7 +103,7 @@ export function place(messages: Map<string, LocalMessage>, order: string[], id: 
 
 export function addPending(
   state: RoomState,
-  msg: { id: string; roomId: string; senderId: string; text: string; replyToId?: string; attachments?: LocalAttachment[]; createdAt?: number },
+  msg: { id: string; roomId: string; senderId: string; text: string; replyToId?: string; attachments?: LocalAttachment[]; createdAt?: number; silent?: boolean },
   status: 'sending' | 'checking' = 'sending',
 ): RoomState {
   if (state.messages.has(msg.id)) return state;
@@ -120,7 +120,7 @@ export function addPending(
     replyToId: msg.replyToId ?? null,
     forwardedFrom: null,
     threadId: null,
-    flags: 0,
+    flags: msg.silent ? SILENT : 0,
     linkPreview: null,
     createdAt: msg.createdAt ?? Date.now(),
     editedAt: null,

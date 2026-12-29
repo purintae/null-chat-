@@ -1,9 +1,10 @@
 import { usePins, type PinOutcome } from './usePins';
 import { useReactionWrites } from './useReactionWrites';
+import { useScheduled, type ScheduleOutcome } from './useScheduled';
 import { PAGE, useRoomTravel } from './useRoomTravel';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
-import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
+import { SILENT, type RoomEvent, type RoomSummary, type ScheduledMessage, type ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
@@ -47,6 +48,7 @@ const ROOM_RETRY_MS = 1000;
  */
 const CATCH_UP_WAIT_MS = 3000;
 
+export type { ScheduleOutcome };
 export type LoadStatus = 'loading' | 'ready' | 'error';
 /** Where going to a message ended. `missing`: the room has no such message; `failed`: nobody could say. */
 export type Reach = 'found' | 'missing' | 'failed' | 'stopped';
@@ -80,6 +82,19 @@ export interface RoomActions {
   /** Pins a message for both people (`replace` goes in the same step), or takes a pin away; failures are toasted. */
   pin(roomId: string, id: string, replace?: string): Promise<PinOutcome>;
   unpin(roomId: string, id: string): Promise<PinOutcome>;
+  /** Asks for my messages that wait in a room; one request at a time, and silent when it fails. */
+  loadScheduled(roomId: string): Promise<void>;
+  /** Resolves when the room's next list of waiting messages is in. */
+  nextScheduled(roomId: string): Promise<void>;
+  /** The waiting-message commands say nothing themselves: the screen tells the outcome. */
+  schedule(roomId: string, text: string, sendAt: number, replyToId?: string): Promise<ScheduleOutcome>;
+  reschedule(roomId: string, id: string, change: { text?: string; sendAt?: number }): Promise<ScheduleOutcome>;
+  cancelScheduled(roomId: string, id: string): Promise<ScheduleOutcome>;
+  sendScheduled(roomId: string, id: string): Promise<ScheduleOutcome>;
+  /** The field was emptied: what is written next is another message. */
+  dropHeldId(roomId: string): void;
+  /** The screen has dealt with `settledSchedule`. */
+  ackSettledSchedule(roomId: string): void;
   openRoom(roomId: string): Promise<void>;
   /**
    * Has a message on screen's list, however old: with the latest ones when it is loaded there (an older
@@ -110,12 +125,13 @@ export interface RoomActions {
   loadQuotes(roomId: string, ids: string[], beforeMerge?: () => void): Promise<void>;
   /** Keeps a message of the older stretch for a reply to it, which outlives the stretch. */
   keepQuote(roomId: string, id: string): void;
-  send(roomId: string, text: string, replyToId?: string): boolean;
+  /** `silent`: the friend gets no push and no banner for it. It stays so through every retry. */
+  send(roomId: string, text: string, replyToId?: string, opts?: { silent?: boolean }): boolean;
   /**
    * A message with files (already prepared). Shows the pending message(s) at once and queues the uploads; more
    * than 10 files become several messages. Returns the files that were not attached (too big / empty).
    */
-  sendFiles(roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] };
+  sendFiles(roomId: string, files: PreparedFile[], text: string, replyToId?: string, opts?: { silent?: boolean }): { refused: Refusal[] };
   /** Stop a message with files that is not confirmed yet and drop it. */
   cancelSend(roomId: string, id: string): void;
   retry(roomId: string, id: string): void;
@@ -148,6 +164,10 @@ export interface RoomsData {
   typingUsers(roomId: string): string[];
   /** Per room, how many edits/unsends got a nack or no ack in time; grows by one per failure. */
   changeFailures: Record<string, number>;
+  /** My messages that wait for their time in a room; empty until `loadScheduled`. */
+  scheduled(roomId: string): readonly ScheduledMessage[];
+  /** A schedule that had no answer and turned out to have worked: its words may still be in the field. */
+  settledSchedule(roomId: string): { id: string; text: string } | undefined;
 }
 
 /**
@@ -502,6 +522,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   // ---- sending --------------------------------------------------------------
 
+  const {
+    scheduled, loadScheduled, nextScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, afterSend, dropHeldId, settledSchedule, ackSettledSchedule,
+  } = useScheduled({ states, current: currentRoom, refreshRooms, connected: status === 'open', drafts: local?.drafts });
+
   const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
   const confirmText = useCallback((id: string) => {
     if (unconfirmed.delete(id)) void db?.run('outbox.confirm', d => d.delete('outbox', id));
@@ -509,11 +533,12 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   useTextRecovery(pendingTexts, rooms, status === 'open', update, confirmText, loadedRef);
 
   const send = useCallback(
-    (roomId: string, text: string, replyToId?: string): boolean => {
+    (roomId: string, text: string, replyToId?: string, opts?: { silent?: boolean }): boolean => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return false;
-      const id = uuidv7(); // time-ordered ids (spec 6.1)
-      const message = { id, roomId, text: t, ...(replyToId ? { replyToId } : {}) };
+      // Time-ordered ids (spec 6.1); the words that may be scheduled already keep the id they have.
+      const id = heldId(roomId, t) ?? uuidv7();
+      const message = { id, roomId, text: t, ...(replyToId ? { replyToId } : {}), ...(opts?.silent ? { silent: true as const } : {}) };
       const item = { ...message, createdAt: Date.now() };
       const staged = localRef.current?.drafts.stage(item);
       update(roomId, s => addPending(s, { ...item, senderId: meId }));
@@ -526,9 +551,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           submit();
         });
       } else submit();
+      afterSend(roomId);
       return true;
     },
-    [db, meId, socket, unconfirmed, update],
+    [afterSend, db, heldId, meId, socket, unconfirmed, update],
   );
 
   // ---- messages with files: the outbox keeps the uploads, the store shows the pending message ----
@@ -551,19 +577,20 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   }, [outbox, update]);
 
   const sendFiles = useCallback(
-    (roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] } => {
+    (roomId: string, files: PreparedFile[], text: string, replyToId?: string, opts?: { silent?: boolean }): { refused: Refusal[] } => {
       const t = text.trim();
       if (t.length > MESSAGE_MAX) return { refused: [] };
-      const res = outbox.enqueue(roomId, uuidv7(), files, t, replyToId ? { replyToId } : {});
+      const res = outbox.enqueue(roomId, uuidv7(), files, t, { ...(replyToId ? { replyToId } : {}), silent: opts?.silent });
       for (const m of res.messages) {
         const attachments = toLocalAttachments(m.files, () => uuidv7());
         update(roomId, (s) =>
-          addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
+          addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, silent: m.silent, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
         );
       }
+      if (res.messages.length > 0) afterSend(roomId);
       return { refused: res.refused };
     },
-    [meId, outbox, update],
+    [afterSend, meId, outbox, update],
   );
 
   const cancelSend = useCallback(
@@ -588,7 +615,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         return;
       }
       update(roomId, (s) => markSending(s, id));
-      socket.sendChat({ t: 'send', roomId, id, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}) });
+      socket.sendChat({ t: 'send', roomId, id, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(m.flags & SILENT ? { silent: true } : {}) });
     },
     [outbox, socket, update],
   );
@@ -733,6 +760,9 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         case 'online':
           setOnline((o) => ({ ...o, [m.userId]: m.online }));
           break;
+        case 'scheduled.changed':
+          scheduledChanged(m.roomId);
+          break;
         case 'rooms.changed':
           void refreshRooms();
           break;
@@ -760,7 +790,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
       }
     };
     return subscribe(handler);
-  }, [caughtUp, confirmText, handleEvents, load, meId, outbox, refreshRooms, settleChange, showTyping, subscribe, update]);
+  }, [caughtUp, confirmText, handleEvents, load, meId, outbox, refreshRooms, scheduledChanged, settleChange, showTyping, subscribe, update]);
 
   useEffect(
     () =>
@@ -851,13 +881,13 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const { react, display } = useReactionWrites(states, meId, status === 'open', update);
   const { loadPins, pin, unpin } = usePins({ current: currentRoom, online: status === 'open', update, refreshRooms });
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
-    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
+    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, nextScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, nextScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(
-    () => ({ states: display, meta, outboxStatus, typingUsers, changeFailures }),
-    [display, meta, outboxStatus, typingUsers, changeFailures],
+    () => ({ states: display, meta, outboxStatus, typingUsers, changeFailures, scheduled, settledSchedule }),
+    [display, meta, outboxStatus, typingUsers, changeFailures, scheduled, settledSchedule],
   );
   return (
     <ActionsContext.Provider value={actions}>

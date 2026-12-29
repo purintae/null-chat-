@@ -68,6 +68,15 @@ describe('routes', () => {
     expect(parsePath('/r/x/q/a1')).toEqual(tab('chats'));
   });
 
+  it('the path opens the room with its list', () => {
+    expect(parsePath('/r/x/scheduled')).toEqual({ name: 'room', roomId: 'x', scheduled: true });
+    expect(parsePath('/r/a%2Fb/scheduled')).toEqual({ name: 'room', roomId: 'a/b', scheduled: true });
+    // Never written back: a reload of the room does not open the list again.
+    expect(toPath({ name: 'room', roomId: 'a/b', scheduled: true })).toBe('/r/a%2Fb');
+    expect(fromRoute(parsePath('/r/x/scheduled')).seed).toEqual(['/', '/r/x']);
+    expect(parsePath('/r/x/scheduled/y')).toEqual(tab('chats'));
+  });
+
   it('decodes encoded segments', () => {
     expect(parsePath('/add/jean-k3x9pq')).toEqual({ name: 'addLink', username: 'jean-k3x9pq' });
     expect(parsePath('/r/a%2Fb')).toEqual(room('a/b'));

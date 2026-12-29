@@ -2,7 +2,7 @@ import type { Me } from '@/shared/types';
 import { ApiError } from '../api';
 import type { LocalAccount } from './context';
 import { currentAccount, failure, openAccountDb, setCurrentAccount, warnFailed, wipeAccount, wipeAllAccounts, wipeOtherAccounts, type AccountDb, type PendingText } from './db';
-import { DraftStore, loadDrafts } from './drafts';
+import { DraftStore, loadDrafts, loadHeld } from './drafts';
 import { loadMe, loadRoomList, loadRoomSnapshots, saveMe } from './persist';
 
 export type { LocalAccount } from './context';
@@ -43,7 +43,7 @@ export async function openLocalAccount(userId: string): Promise<LocalAccount> {
     return accountWithoutCache(userId);
   }
   const read = await inTime('hydrate', Promise.all([
-    loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db),
+    loadRoomSnapshots(db), loadRoomList(db), loadDrafts(db), loadHeld(db),
     db.run('outbox.load', d => d.getAll('outbox')),
   ]));
   if (read === LATE) {
@@ -51,8 +51,8 @@ export async function openLocalAccount(userId: string): Promise<LocalAccount> {
     db.close();
     return accountWithoutCache(userId);
   }
-  const [states, rooms, drafts, pending] = read;
-  return account(userId, db, new DraftStore(db, drafts), { states, rooms }, pending);
+  const [states, rooms, drafts, held, pending] = read;
+  return account(userId, db, new DraftStore(db, drafts, held), { states, rooms }, pending);
 }
 
 /** The account with nothing on the device (`db` null): drafts live in memory for the session. */

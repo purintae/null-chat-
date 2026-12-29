@@ -84,6 +84,20 @@ describe('outbox', () => {
     expect(sent[0]).toMatchObject({ replyToId: 'q' });
   });
 
+  it('a silent pick is silent in every message and in a retry; an ordinary one says nothing', async () => {
+    const { box, sent } = setup();
+    box.enqueue('r1', 'm1', Array.from({ length: 11 }, (_, i) => pf(`f${i}`)), '', { silent: true });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toMatchObject([{ id: 'm1', silent: true }, { id: 'msg-1', silent: true }]);
+    box.sendFailed('m1');
+    box.retry('m1');
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual(sent[0]);
+    box.enqueue('r1', 'm2', [pf('a')], '');
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    expect(sent[3]).not.toHaveProperty('silent');
+  });
+
   it('reports uploading pct (blob bytes only) then sending, and drops the entry on ack', async () => {
     const { box, changes } = setup();
     box.enqueue('r1', 'm1', [pf('a', 30), pf('b', 10)], '');

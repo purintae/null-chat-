@@ -285,6 +285,10 @@ function useOpenRow() {
       nav.push({ name: 'room', roomId: open.roomId, messageId: open.messageId });
       return;
     }
+    if (open.to === 'scheduled') {
+      nav.push({ name: 'room', roomId: open.roomId, scheduled: true });
+      return;
+    }
     if (open.to === 'devices') {
       nav.push({ name: 'more', page: 'devices' });
       return;

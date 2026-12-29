@@ -112,7 +112,7 @@ const MORE_PAGE: Record<MorePage, () => ReactNode> = {
 export function Page({ route }: { route: Route }) {
   switch (route.name) {
     case 'room':
-      return <Room key={route.roomId} roomId={route.roomId} messageId={route.messageId} />;
+      return <Room key={route.roomId} roomId={route.roomId} messageId={route.messageId} arrival={route.scheduled ? route : undefined} />;
     case 'newChat':
       return <FriendPicker />;
     case 'addFriend':

@@ -13,8 +13,10 @@ import { PBKDF2_ITERATIONS, PRESENCE_CACHE_TTL_MS, SESSION_IDLE_REVOKE_MS } from
 import {
   CLOSE_POLICY,
   CLOSE_SESSION_REVOKED,
+  SILENT,
   type ClientMsg,
   type RoomEvent,
+  type ScheduledMessage,
   type ServerMsg,
 } from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
@@ -24,6 +26,7 @@ import { activityPush, messagePush, testPush, type PushPayload } from '../push/p
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
 import { ArmedRestore, errorDetail, storagePitr, type ArmResult, type Pitr } from './pitr';
+import { Schedule, type ScheduleInput, type ScheduleResult } from './schedule';
 
 /** Per-socket state, kept in the hibernation-safe attachment. */
 interface SocketState {
@@ -48,7 +51,13 @@ const ACTIVITY_KEEP = 200;
 /** Kinds that get resolved, so an unresolved duplicate means "already shown". */
 const DEDUPED_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'login.request']);
 /** Kinds that also go out as a Web Push; `login.new` is only a log line. */
-const PUSH_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'friend.accepted', 'login.request', 'admin.storage']);
+const PUSH_KINDS: ReadonlySet<ActivityKind> = new Set([
+  'friend.request',
+  'friend.accepted',
+  'login.request',
+  'admin.storage',
+  'schedule.failed',
+]);
 /** A subscription is dropped after this many failed deliveries (429 or 5xx) in a row. */
 const PUSH_MAX_FAILS = 10;
 
@@ -138,7 +147,8 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
       return isStr(m.roomId) &&
         isStr(m.id) &&
         isStr(m.text) &&
-        (m.attachmentIds === undefined || (Array.isArray(m.attachmentIds) && m.attachmentIds.every(isStr)))
+        (m.attachmentIds === undefined || (Array.isArray(m.attachmentIds) && m.attachmentIds.every(isStr))) &&
+        (m.silent === undefined || typeof m.silent === 'boolean')
         ? (v as ClientMsg)
         : null;
     case 'edit':
@@ -184,6 +194,8 @@ export class UserHub extends DurableObject<Env> {
   pitr: Pitr = storagePitr(this.ctx);
   /** The restore this session arms, if any. */
   private readonly restoreArm = new ArmedRestore<{ undo: string; instance: string }>();
+  /** This user's messages that wait for their time. It alone sets this object's alarm. */
+  readonly schedule: Schedule;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -201,6 +213,15 @@ export class UserHub extends DurableObject<Env> {
     );
     this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room_badge (room_id TEXT PRIMARY KEY, unread INTEGER, cursor INTEGER NOT NULL DEFAULT 0)');
     this.migrateReactionActivity();
+    this.schedule = new Schedule(ctx, env, {
+      userId: () => this.ctx.storage.kv.get<string>('userId'),
+      revoked: () => this.ctx.storage.kv.get(REVOKED_ALL) !== undefined,
+      changed: (roomId) => this.deliver({ t: 'scheduled.changed', roomId }),
+      // `activityAdd` inserts before it first waits, so the notice is stored with the failure it tells of.
+      failed: async ({ id, roomId, peerId }) => {
+        await this.activityAdd({ kind: 'schedule.failed', actorUserId: peerId, refId: id, data: { roomId } });
+      },
+    });
   }
 
   /** At most ACTIVITY_KEEP rows. Newest group wins, then last addition in the group.
@@ -601,8 +622,9 @@ export class UserHub extends DurableObject<Env> {
     try {
       if (!userId) throw new Error('no user');
       const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(msg.roomId));
-      const input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] } = { id: msg.id, text: msg.text };
+      const input: { id: string; text: string; replyToId?: string; attachments?: Attachment[]; silent?: boolean } = { id: msg.id, text: msg.text };
       if (typeof msg.replyToId === 'string') input.replyToId = msg.replyToId;
+      if (msg.silent) input.silent = true;
       const fileIds = msg.attachmentIds ?? [];
       let flipped: string[] = [];
       if (fileIds.length > 0) {
@@ -816,12 +838,14 @@ export class UserHub extends DurableObject<Env> {
 
   /**
    * Revokes every session of this user, now and later (disabled or deleted
-   * account), and closes every socket with 4001. Nothing re-enables an account
-   * today; a future "enable" must delete the REVOKED_ALL marker.
+   * account), forgets the messages that wait for their time, and closes every
+   * socket with 4001. Nothing re-enables an account today; a future "enable"
+   * must delete the REVOKED_ALL marker.
    */
   async kickAll(): Promise<void> {
     this.ctx.storage.kv.put(REVOKED_ALL, Date.now());
     this.ctx.storage.sql.exec('DELETE FROM push_subs');
+    await this.schedule.clear();
     await this.closeRevoked(() => true);
   }
 
@@ -860,7 +884,8 @@ export class UserHub extends DurableObject<Env> {
   /**
    * Run by the restore route on the restarted hub; `same_instance` while this is still the session
    * that armed the restore, `armed` while this session has a restore armed itself (the next session
-   * must take the call). Session revocation follows D1: the restore may bring back the push
+   * must take the call). Scheduled messages come first, whatever happens to the rest: none that the restore
+   * brought back may go out by itself. Session revocation follows D1: the restore may bring back the push
    * subscription of a session revoked since the bookmark, and a revoked device must not get pushes.
    * A failed D1 read is answered (`failed`), not thrown, so the route can report it and try again.
    */
@@ -871,6 +896,7 @@ export class UserHub extends DurableObject<Env> {
   > {
     if (oldInstance === this.instance) return { ok: false, reason: 'same_instance' };
     if (this.restoreArm.active) return { ok: false, reason: 'armed' };
+    await this.schedule.settleRestore();
     const userId = this.ctx.storage.kv.get<string>('userId');
     const subs = this.pushSubs();
     if (userId && subs.length > 0) {
@@ -889,6 +915,38 @@ export class UserHub extends DurableObject<Env> {
       await this.pushDropSessions([...new Set(subs.map((s) => s.sessionId))].filter((id) => !live.has(id)));
     }
     return { ok: true };
+  }
+
+  // ---- Scheduled messages (the rules live in ./schedule.ts) ------------------------------------
+
+  override async alarm(): Promise<void> {
+    await this.schedule.run();
+  }
+
+  async scheduleList(roomId: string): Promise<ScheduledMessage[]> {
+    return this.schedule.list(roomId);
+  }
+
+  // Each change says whose hub this is: one that never had a socket does not know yet (like `pushSubscribe`).
+
+  async schedulePut(userId: string, i: ScheduleInput): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.put(i);
+  }
+
+  async schedulePatch(userId: string, roomId: string, id: string, change: { text?: string; sendAt?: number }): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.patch(roomId, id, change);
+  }
+
+  async scheduleCancel(userId: string, roomId: string, id: string): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.cancel(roomId, id);
+  }
+
+  async scheduleSendNow(userId: string, roomId: string, id: string): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.sendNow(roomId, id);
   }
 
   // ---- Web Push (spec 7.5) -------------------------------------------------------------------
@@ -963,6 +1021,8 @@ export class UserHub extends DurableObject<Env> {
         event.cursor,
       );
       if (event.kind !== 'message.created') return;
+      // Sent silently: it counts in the badge above, but no device is told.
+      if (event.message.flags & SILENT) return;
       const userId = this.ctx.storage.kv.get<string>('userId');
       if (!userId || event.message.senderId === userId) return;
       const subs = this.pushSubs();

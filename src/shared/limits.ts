@@ -38,6 +38,13 @@ export const FRIEND_REQUEST_PER_USER = { limit: 20, windowSec: 3600 } as const;
 /** Bound a recovery lookup independently of the length of the chat history. */
 export const RECOVERY_BATCH = 32;
 export const MESSAGE_MAX = 4000;
+/** Messages one person may have waiting in one room. */
+export const SCHEDULED_MAX = 20;
+/** How far ahead a message may be scheduled. */
+export const SCHEDULE_MIN_MS = 60_000;
+export const SCHEDULE_MAX_MS = 365 * 86_400_000;
+/** A scheduled message later than this is not sent any more: its sender decides. */
+export const SCHEDULE_LATE_MS = 3_600_000;
 /** Pinned messages in one room, shared by its members. */
 export const PINS_MAX = 3;
 /** A search query's length after trimming, and how many results one page holds. */

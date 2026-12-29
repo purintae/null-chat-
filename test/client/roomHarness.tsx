@@ -3,12 +3,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { ActivityPage } from '@/shared/activity';
 import type { ReactionState } from '@/shared/reactions';
-import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, SearchResult, ServerMsg } from '@/shared/protocol';
+import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, ScheduledMessage, SearchResult, ServerMsg } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import type { FriendLists, HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
-import type { AccountDb } from '@/client/local/db';
+import type { AccountDb, PendingText } from '@/client/local/db';
 import type { Nav } from '@/client/nav/NavProvider';
+import type { Route } from '@/client/nav/routes';
 import type { RoomState } from '@/client/store';
 
 /**
@@ -31,6 +32,12 @@ const apiMock = vi.hoisted(() => ({
   activity: vi.fn<() => Promise<ActivityPage>>(async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false })),
   activitySeen: vi.fn(async () => null),
   sessions: vi.fn(async () => []),
+  sentTexts: vi.fn<(roomId: string, ids: string[]) => Promise<Message[]>>(async () => []),
+  scheduled: vi.fn<(roomId: string) => Promise<{ items: ScheduledMessage[] }>>(),
+  schedule: vi.fn<(roomId: string, id: string, m: { text: string; sendAt: number; replyToId?: string }) => Promise<{ items: ScheduledMessage[] }>>(),
+  reschedule: vi.fn<(roomId: string, id: string, change: { text?: string; sendAt?: number }) => Promise<{ items: ScheduledMessage[] }>>(),
+  cancelScheduled: vi.fn<(roomId: string, id: string) => Promise<{ items: ScheduledMessage[] }>>(),
+  sendScheduled: vi.fn<(roomId: string, id: string) => Promise<{ items: ScheduledMessage[] }>>(),
 }));
 export { apiMock };
 vi.mock('@/client/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/client/api')>()), api: apiMock }));
@@ -210,6 +217,9 @@ beforeEach(() => {
   apiMock.pin.mockReset();
   apiMock.unpin.mockReset();
   apiMock.reactions.mockReset();
+  for (const call of [apiMock.scheduled, apiMock.schedule, apiMock.reschedule, apiMock.cancelScheduled, apiMock.sendScheduled]) {
+    call.mockReset().mockResolvedValue({ items: [] });
+  }
   spies.push(
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       if (!isScroller(this)) return 0;
@@ -267,6 +277,12 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+/** Takes the shell away, as a sign-out does, while the test goes on; `openRoom` can start it again. */
+export const leave = () =>
+  act(async () => {
+    root.unmount();
+    root = createRoot(host);
+  });
 /** Lets `ms` pass, with what it starts. */
 export const settle = (ms = 1_500) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 /** Two animation frames and what they start. */
@@ -283,18 +299,21 @@ function NavProbe() {
 const PHONE = window.innerWidth;
 const resizeWindow = (width: number) => (window as unknown as { happyDOM: { setInnerWidth(width: number): void } }).happyDOM.setInnerWidth(width);
 
-/** Opens r1 on the phone, or in a window `width` px wide, from what this device holds, the socket connected (unless `offline`). */
-export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; width?: number; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb } = {}): Promise<FakeWS> {
+/** Opens r1 (or the app at `route`) on the phone, or in a window `width` px wide, from what this device holds, the socket connected (unless `offline`). */
+export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; width?: number; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb; pendingTexts?: PendingText[]; local?: LocalAccount; route?: Route } = {}): Promise<FakeWS> {
   if (opts.width) resizeWindow(opts.width);
   const summaries = opts.summaries ?? [summary('r1', state.cursor)];
   if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
   else apiMock.rooms.mockResolvedValue(summaries);
-  const local: LocalAccount = { userId: 'me', db: opts.db ?? null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
+  const hydrated = { states: { r1: state, ...opts.states }, rooms: summaries };
+  const local: LocalAccount = opts.local
+    ? { ...opts.local, hydrated }
+    : { userId: 'me', db: opts.db ?? null, drafts: new DraftStore(null), hydrated, pendingTexts: opts.pendingTexts, close: () => {} };
   await act(async () =>
     root.render(
       <LocalContext.Provider value={local}>
         <SessionProvider me={ME} pendingAdd={null} clearPendingAdd={() => {}} onSignedOut={() => {}}>
-          <NavProvider initial={{ name: 'room', roomId: 'r1' }} wide={opts.width !== undefined}>
+          <NavProvider initial={opts.route ?? { name: 'room', roomId: 'r1' }} wide={opts.width !== undefined}>
             <NavProbe />
             <AppShell />
           </NavProvider>

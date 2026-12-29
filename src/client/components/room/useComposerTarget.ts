@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ScheduledMessage } from '@/shared/protocol';
+
+/** A message being edited, with its text when the edit began. */
+export interface Editing {
+  id: string;
+  text: string;
+  /** When it goes out, for one that still waits. */
+  sendAt?: number;
+}
 
 export interface ComposerTarget {
   /** The message being replied to. */
   replyId: string | null;
-  /** The message being edited, with its text when the edit began. */
-  editing: { id: string; text: string } | null;
+  editing: Editing | null;
   reply(id: string): void;
   edit(id: string, text: string): void;
+  editScheduled(m: ScheduledMessage): void;
+  /** The message that waited is in the room: the edit goes on as one of a sent message, with what was typed. */
+  becameSent(): void;
   /** Ends the reply or the edit (sent, saved or cancelled). */
   clear(): void;
 }
@@ -18,7 +29,7 @@ export interface ComposerTarget {
  */
 export function useComposerTarget(unsent: (id: string) => boolean, roomOpen: boolean): ComposerTarget {
   const [replyId, setReplyId] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
 
   const reply = useCallback((id: string) => {
     setEditing(null);
@@ -28,6 +39,11 @@ export function useComposerTarget(unsent: (id: string) => boolean, roomOpen: boo
     setReplyId(null);
     setEditing({ id, text });
   }, []);
+  const editScheduled = useCallback(({ id, text, sendAt }: ScheduledMessage) => {
+    setReplyId(null);
+    setEditing({ id, text, sendAt });
+  }, []);
+  const becameSent = useCallback(() => setEditing((e) => e && { id: e.id, text: e.text }), []);
   const clear = useCallback(() => {
     setReplyId(null);
     setEditing(null);
@@ -38,5 +54,5 @@ export function useComposerTarget(unsent: (id: string) => boolean, roomOpen: boo
     if (gone) clear();
   }, [gone, clear]);
 
-  return { replyId, editing, reply, edit, clear };
+  return { replyId, editing, reply, edit, editScheduled, becameSent, clear };
 }

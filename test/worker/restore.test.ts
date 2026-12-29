@@ -1,10 +1,11 @@
-import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RoomSummary, ServerMsg } from '../../src/shared/protocol';
 import type { ChatRoom } from '../../src/worker/do/chatroom';
 import type { Pitr } from '../../src/worker/do/pitr';
 import type { UserHub } from '../../src/worker/do/userhub';
 import { ArmedRestore } from '../../src/worker/do/pitr';
+import { restoringKey } from '../../src/worker/do/schedule';
 import { announceRoomReset, restoreRetry } from '../../src/worker/http/restore';
 import worker from '../../src/worker/index';
 import { get, openSocket, ORIGIN, post, signup, type TestSocket } from './helpers';
@@ -125,6 +126,23 @@ afterEach(() => {
 function fakeRooms(stub: Record<string, unknown>): Cloudflare.Env['CHAT_ROOM'] {
   return { idFromName: (n: string) => env.CHAT_ROOM.idFromName(n), get: () => stub } as unknown as Cloudflare.Env['CHAT_ROOM'];
 }
+
+function fakeHubs(stub: Record<string, unknown>): Cloudflare.Env['USER_HUB'] {
+  return { idFromName: (n: string) => env.USER_HUB.idFromName(n), get: () => stub } as unknown as Cloudflare.Env['USER_HUB'];
+}
+
+/** The real D1, except that the statements `broken` matches fail. */
+const dbWithout = (broken: RegExp): D1Database =>
+  ({
+    prepare: (q: string) => {
+      if (broken.test(q)) throw new Error('D1 down');
+      return env.DB.prepare(q);
+    },
+  }) as unknown as D1Database;
+
+/** Every key in `app_state`: the marks of the hubs being restored. */
+const marks = async (): Promise<string[]> =>
+  (await env.DB.prepare('SELECT key FROM app_state ORDER BY key').all<{ key: string }>()).results.map((r) => r.key);
 
 describe('reset for cursors ahead', () => {
   it('a client whose cursor is ahead gets reset on hello, reloads, and sees messages sent after', async () => {
@@ -366,6 +384,63 @@ describe('UserHub PITR RPCs', () => {
       s.storage.sql.exec('SELECT endpoint FROM push_subs ORDER BY endpoint').toArray().map((r) => r.endpoint),
     );
     expect(left).toEqual(['https://push.example.net/live']);
+  });
+});
+
+/** Alice's hub with one message that waits for a time already past, and what the hub holds. */
+async function hubWithMessage() {
+  const { a, b, roomId } = await friends();
+  const me = a.user.id;
+  const id = uuid();
+  const put = await hubStub(me).schedulePut(me, { id, roomId, peerId: b.user.id, text: 'later', replyToId: null, sendAt: Date.now() + DAY });
+  if (!put.ok) throw new Error(put.reason);
+  await runInDurableObject(hubStub(me), (_i, s) => void s.storage.sql.exec('UPDATE scheduled SET send_at = ?1, next_at = ?1', Date.now() - 1000));
+  const states = async () => (await hubStub(me).scheduleList(roomId)).map((m) => m.state);
+  const sent = async () => (await roomStub(roomId).history(b.user.id, {}))!.length;
+  return { me, id, states, sent, hub: () => hubStub(me) };
+}
+
+describe('scheduled messages of a restored hub', () => {
+  it('afterRestore holds them even when it can not end, and not on a session that is still to be restored', async () => {
+    const t = await hubWithMessage();
+    await runInDurableObject(t.hub(), (i: UserHub, s) => {
+      i.pitr = fakePitr([]);
+      addPushSub(s, 'https://push.example.net/x', 'some-session');
+    });
+    const pre = await t.hub().pitrBefore();
+    expect(await t.hub().afterRestore(pre.instance)).toEqual({ ok: false, reason: 'same_instance' });
+    expect(await t.states()).toEqual(['waiting']);
+
+    await runInDurableObject(t.hub(), (i: UserHub) => {
+      const self = i as unknown as { env: Cloudflare.Env };
+      self.env = { ...self.env, DB: dbWithout(/./) };
+    });
+    expect(await t.hub().afterRestore('an-older-instance')).toEqual({ ok: false, reason: 'failed', detail: 'D1 down' });
+    expect(await t.states()).toEqual(['failed']);
+  });
+
+  it('a restore that did not finish sends nothing until finish does, and then holds them', async () => {
+    restoreRetry.tries = 2;
+    restoreRetry.waitMs = 10;
+    const t = await hubWithMessage();
+    await runInDurableObject(t.hub(), (i: UserHub) => {
+      i.pitr = fakePitr([]); // the restart comes later than the route waits
+    });
+    const res = await restoreCall('apply', { cls: 'hub', name: t.me, bookmark: 'bm-h' });
+    expect(res.status).toBe(502);
+    const { instance } = (await res.json()) as { instance: string };
+    await evictDurableObject(t.hub());
+
+    // The restored hub is awake, with a message that is due.
+    expect(await runDurableObjectAlarm(t.hub())).toBe(true);
+    expect(await t.sent()).toBe(0);
+    expect(await t.states()).toEqual(['waiting']);
+
+    expect((await restoreCall('finish', { cls: 'hub', name: t.me, instance })).status).toBe(200);
+    expect(await marks()).toEqual([]);
+    expect(await t.states()).toEqual(['failed']);
+    expect(await runDurableObjectAlarm(t.hub())).toBe(false);
+    expect(await t.sent()).toBe(0);
   });
 });
 
@@ -801,6 +876,155 @@ describe('restore routes', () => {
     const res = await restoreCall('apply', { cls: 'room', name: uuid(), bookmark: 'bm-1' }, { bindings: { CHAT_ROOM: fakeRooms(stub) } });
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'restarted_before_arming', before: 'bm-now' });
+  });
+
+  /** A hub whose arming records the marks it finds, and then does `arm`. */
+  async function markedHub(arm: () => Promise<string>, restart: 'real' | 'never' = 'never') {
+    const { cookie, user } = await signup('Alice');
+    const name = user.id;
+    await openSocket(cookie).then((s) => s.ws.close()); // the hub learns its user id
+    const atArming: string[][] = [];
+    await runInDurableObject(hubStub(name), (i: UserHub) => {
+      const real = i.pitr;
+      i.pitr = {
+        ...fakePitr([], () => restart === 'real' && real.restart()),
+        armRestore: async () => {
+          atArming.push(await marks());
+          return arm();
+        },
+      };
+    });
+    const apply = (bindings: Partial<Cloudflare.Env> = {}) => restoreCall('apply', { cls: 'hub', name, bookmark: 'bm-h' }, { bindings });
+    return { name, key: restoringKey(name), atArming, apply };
+  }
+  const refuse = async (): Promise<never> => {
+    throw new Error('bad bookmark');
+  };
+
+  it('the restore route marks a hub before arming and unmarks it when done', async () => {
+    const done = await markedHub(async () => 'undo', 'real');
+    expect((await done.apply()).status).toBe(200);
+    expect(done.atArming).toEqual([[done.key]]);
+    expect(await marks()).toEqual([]);
+
+    // Refused: nothing was armed.
+    const refused = await markedHub(refuse);
+    const res = await refused.apply();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'restore_failed', before: 'bm-now', detail: 'bad bookmark' });
+    expect(refused.atArming).toEqual([[refused.key]]);
+    expect(await marks()).toEqual([]);
+
+    // Not finished: the mark stays, until `finish` is.
+    restoreRetry.tries = 2;
+    restoreRetry.waitMs = 10;
+    const late = await markedHub(async () => 'undo');
+    const unfinished = await late.apply();
+    expect(unfinished.status).toBe(502);
+    const { instance } = (await unfinished.json()) as { instance: string };
+    expect(await marks()).toEqual([late.key]);
+    expect((await restoreCall('finish', { cls: 'hub', name: late.name, instance })).status).toBe(502);
+    expect(await marks()).toEqual([late.key]);
+    await evictDurableObject(hubStub(late.name));
+    expect((await restoreCall('finish', { cls: 'hub', name: late.name, instance })).status).toBe(200);
+    expect(await marks()).toEqual([]);
+  });
+
+  it('a hub that restarted before arming is unmarked, one armed with another bookmark is not', async () => {
+    const name = uuid();
+    const hub = { isTarget: async () => true, pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now' }) };
+    const apply = (answer: unknown) =>
+      restoreCall('apply', { cls: 'hub', name, bookmark: 'bm-1' }, { bindings: { USER_HUB: fakeHubs({ ...hub, pitrRestore: async () => answer }) } });
+    const restarted = await apply({ ok: false, reason: 'restarted' });
+    expect(restarted.status).toBe(409);
+    expect(await restarted.json()).toEqual({ error: 'restarted_before_arming', before: 'bm-now' });
+    expect(await marks()).toEqual([]);
+    expect((await apply({ ok: false, reason: 'other_bookmark', armed: { undo: 'u-0', instance: 'i-1' } })).status).toBe(409);
+    expect(await marks()).toEqual([restoringKey(name)]);
+  });
+
+  it('a lost arming answer: the mark goes when the route finishes by itself, and stays when it can not', async () => {
+    restoreRetry.tries = 2;
+    restoreRetry.waitMs = 10;
+    const name = uuid();
+    const apply = (after: unknown) => {
+      const hub = {
+        isTarget: async () => true,
+        pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now' }),
+        pitrRestore: async () => {
+          throw new Error('reply lost');
+        },
+        afterRestore: async () => after,
+      };
+      return restoreCall('apply', { cls: 'hub', name, bookmark: 'bm-1' }, { bindings: { USER_HUB: fakeHubs(hub) } });
+    };
+    expect(await (await apply({ ok: true })).json()).toEqual({ before: 'bm-now', restored: 'unknown', detail: 'reply lost' });
+    expect(await marks()).toEqual([]);
+    expect((await apply({ ok: false, reason: 'same_instance' })).status).toBe(502);
+    expect(await marks()).toEqual([restoringKey(name)]);
+  });
+
+  it('a refused apply leaves the mark of a restore that is not finished', async () => {
+    const t = await markedHub(refuse);
+    await env.DB.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').bind(t.key, '1').run();
+    const res = await t.apply();
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'restore_failed', before: 'bm-now', detail: 'bad bookmark', marked: true });
+    expect(await marks()).toEqual([t.key]);
+  });
+
+  it('the mark can not be written: nothing is armed', async () => {
+    const t = await markedHub(async () => 'undo', 'real');
+    const res = await t.apply({ DB: dbWithout(/INSERT/) });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'before_failed', before: 'bm-now', detail: 'D1 down' });
+    expect(t.atArming).toEqual([]);
+    expect(await marks()).toEqual([]);
+  });
+
+  it('a mark that can not be taken away is told, never a 200', async () => {
+    const DB = dbWithout(/DELETE/);
+    const refused = await markedHub(refuse);
+    const res = await refused.apply({ DB });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'restore_failed', before: 'bm-now', detail: 'bad bookmark', marked: true });
+    const body = { cls: 'hub', name: refused.name, instance: uuid() };
+    const unfinished = await restoreCall('finish', body, { bindings: { DB } });
+    expect(unfinished.status).toBe(502);
+    expect(await unfinished.json()).toEqual({ error: 'after_restore_failed', instance: body.instance, detail: 'D1 down' });
+    expect(await marks()).toEqual([refused.key]);
+    expect((await restoreCall('finish', body)).status).toBe(200);
+    expect(await marks()).toEqual([]);
+  });
+
+  it('finish on a hub restored to before it had a user is a 404, and unmarks it', async () => {
+    const name = uuid();
+    await env.DB.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').bind(restoringKey(name), '1').run();
+    const body = { cls: 'hub', name, instance: uuid() };
+    expect((await restoreCall('finish', body, { bindings: { DB: dbWithout(/DELETE/) } })).status).toBe(502);
+    expect(await marks()).toEqual([restoringKey(name)]);
+    expect((await restoreCall('finish', body)).status).toBe(404);
+    expect(await marks()).toEqual([]);
+  });
+
+  it("a room's restore writes no mark", async () => {
+    const roomId = uuid();
+    await env.DB.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').bind(restoringKey(roomId), '1').run();
+    const atArming: string[][] = [];
+    const stub = {
+      isTarget: async () => true,
+      pitrBefore: async () => ({ instance: 'i-1', before: 'bm-now', lastCursor: 5 }),
+      pitrRestore: async () => {
+        atArming.push(await marks());
+        return { ok: true, undo: 'u-1', instance: 'i-1', lastCursor: 5 };
+      },
+      afterRestore: async () => ({ ok: true, lastCursor: 6 }),
+    };
+    const bindings = { CHAT_ROOM: fakeRooms(stub), DB: dbWithout(/app_state/) };
+    expect((await restoreCall('apply', { cls: 'room', name: roomId, bookmark: 'bm-1' }, { bindings })).status).toBe(200);
+    expect((await restoreCall('finish', { cls: 'room', name: roomId, instance: 'i-1', lastCursor: 5 }, { bindings })).status).toBe(200);
+    expect(atArming).toEqual([[restoringKey(roomId)]]);
+    expect(await marks()).toEqual([restoringKey(roomId)]);
   });
 
   it('bookmark, apply and finish answer 404 for a room or hub that is not there', async () => {

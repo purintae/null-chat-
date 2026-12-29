@@ -66,6 +66,14 @@ export function activityPush(row: ActivityRow, actorName: string | null, badge: 
       );
     case 'admin.storage':
       return make('พื้นที่ไฟล์ใช้ไป 8 GB แล้ว', '', '/more/admin', 'storage');
+    case 'schedule.failed':
+      // One wording for every cause (a block must not show), and none of the message's words.
+      return make(
+        actorName === null ? 'ส่งข้อความที่ตั้งเวลาไว้ไม่ได้' : `ส่งข้อความที่ตั้งเวลาไว้ถึง ${actorName} ไม่ได้`,
+        'แตะเพื่อดูในรายการรอส่ง',
+        `/r/${row.data.roomId}/scheduled`,
+        `scheduled:${row.refId ?? row.id}`,
+      );
     default:
       return null;
   }

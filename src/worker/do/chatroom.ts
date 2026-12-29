@@ -6,7 +6,7 @@ import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
 import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SEARCH_PAGE, SYNC_GAP_MAX } from '../../shared/limits';
-import type { Message, RoomEvent, RoomPins, SearchResult } from '../../shared/protocol';
+import { SILENT, type Message, type RoomEvent, type RoomPins, type SearchResult } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments, deletePreviewImages, storageLimits, storePreviewImage, storageUsed } from '../files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
@@ -22,7 +22,7 @@ export type EditResult =
 
 export type UnsendResult = { ok: true } | { ok: false; reason: 'not_allowed' | 'not_found' };
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface OwnMessageRow extends Record<string, SqlStorageValue> {
   flags: number;
@@ -194,7 +194,7 @@ export class ChatRoom extends DurableObject<Env> {
    */
   async send(
     userId: string,
-    input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] },
+    input: { id: string; text: string; replyToId?: string; attachments?: Attachment[]; silent?: boolean },
   ): Promise<SendResult> {
     // A restore is armed: refused (the device shows the message as failed; the user sends it again), never acked and then rolled back.
     if (this.frozen) return { ok: false, reason: 'invalid' };
@@ -231,10 +231,11 @@ export class ChatRoom extends DurableObject<Env> {
 
       const cursor = this.nextCursor();
       const createdAt = Date.now();
+      const flags = input.silent ? SILENT : 0;
       sql.exec(
         `INSERT INTO messages (id, seq, sender_id, type, text, entities, attachment_ids, attachments, reply_to_id,
                                flags, link_preview, created_at)
-         VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, 0, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, NULL, ?)`,
         input.id,
         cursor,
         userId,
@@ -243,6 +244,7 @@ export class ChatRoom extends DurableObject<Env> {
         JSON.stringify(files.map((f) => f.id)),
         JSON.stringify(files),
         input.replyToId ?? null,
+        flags,
         createdAt,
       );
       const message: Message = {
@@ -258,7 +260,7 @@ export class ChatRoom extends DurableObject<Env> {
         replyToId: input.replyToId ?? null,
         forwardedFrom: null,
         threadId: null,
-        flags: 0,
+        flags,
         linkPreview: null,
         createdAt,
         editedAt: null,
@@ -540,6 +542,15 @@ export class ChatRoom extends DurableObject<Env> {
   async canSend(userId: string): Promise<boolean> {
     const m = this.ctx.storage.sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
     return m?.can_send === 1;
+  }
+
+  /**
+   * For a message `userId` scheduled: whether they may send here, and whether the room has it from them already
+   * (unsent since then or not). Read-only. An outsider, or anyone in a room without members, may not send; no throw.
+   */
+  async sendState(userId: string, id: string): Promise<{ canSend: boolean; sent: boolean }> {
+    const sent = this.ctx.storage.sql.exec('SELECT 1 FROM messages WHERE id = ? AND sender_id = ?', id, userId).toArray();
+    return { canSend: await this.canSend(userId), sent: sent.length > 0 };
   }
 
   /** Original seq and createdAt of a message, for acking an edit or unsend. */

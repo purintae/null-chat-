@@ -134,7 +134,7 @@ export function settledOutcomes(items: readonly ActivityItem[], outcomes: Readon
 
 // ---- sections and rows ---------------------------------------------------------------------------
 
-const SHOWN: ReadonlySet<ActivityKind> = new Set(['message.reaction', 'friend.request', 'friend.accepted', 'login.request', 'login.new']);
+const SHOWN: ReadonlySet<ActivityKind> = new Set(['message.reaction', 'friend.request', 'friend.accepted', 'login.request', 'login.new', 'schedule.failed']);
 
 /** A deleted account has no username (and an item may name no one). */
 const gone = (i: ActivityItem) => !i.actor || i.actor.username === '';
@@ -200,7 +200,7 @@ export function deviceKind(label: string): DeviceKind {
 
 /** `avatar` is the name its initial comes from, `avatarId` the photo (both empty for a deleted account). */
 export type RowLeading = { avatar: string; avatarId: string | null } | { device: DeviceKind } | { shield: true };
-export type RowOpen = { to: 'message'; roomId: string; messageId: string } | { to: 'room'; userId: string } | { to: 'devices' };
+export type RowOpen = { to: 'message'; roomId: string; messageId: string } | { to: 'room'; userId: string } | { to: 'devices' } | { to: 'scheduled'; roomId: string };
 
 /**
  * One row of the activity list (spec 9.1's table). The sentence is `lead` + `bold` (the name or the
@@ -308,6 +308,23 @@ export function rowModel(i: ActivityItem, now: number): RowModel | null {
         live: false,
         actions: null,
         open: { to: 'devices' },
+      };
+    }
+    case 'schedule.failed': {
+      const { roomId } = i.data;
+      if (!roomId) return null;
+      const unnamed = gone(i);
+      return {
+        leading: { avatar: unnamed ? '' : personName(i), avatarId: unnamed ? null : i.actor!.avatarId },
+        // The same words whatever the reason: they must not tell of a block. A press works without a friendship:
+        // the message is still there to copy or cancel.
+        lead: unnamed ? 'ส่งข้อความที่ตั้งเวลาไว้ไม่ได้' : 'ส่งข้อความที่ตั้งเวลาไว้ถึง ',
+        bold: unnamed ? '' : personName(i),
+        tail: unnamed ? '' : ' ไม่ได้',
+        detail: line(when, 'แตะเพื่อดูในรายการรอส่ง'),
+        live: false,
+        actions: null,
+        open: { to: 'scheduled', roomId },
       };
     }
     default:

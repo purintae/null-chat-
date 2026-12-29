@@ -1,4 +1,4 @@
-export type ActivityKind = 'message.reaction' | 'friend.request' | 'friend.accepted' | 'login.request' | 'login.new' | 'admin.storage';
+export type ActivityKind = 'message.reaction' | 'friend.request' | 'friend.accepted' | 'login.request' | 'login.new' | 'admin.storage' | 'schedule.failed';
 export type ActivityResolution = 'accepted' | 'declined' | 'blocked' | 'approved' | 'denied' | 'expired';
 
 /** `username` is '' and `avatarId` null for a deleted account. */
