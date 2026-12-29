@@ -84,6 +84,8 @@ export interface RoomActions {
   unpin(roomId: string, id: string): Promise<PinOutcome>;
   /** Asks for my messages that wait in a room; one request at a time, and silent when it fails. */
   loadScheduled(roomId: string): Promise<void>;
+  /** Resolves when the room's next list of waiting messages is in. */
+  nextScheduled(roomId: string): Promise<void>;
   /** The waiting-message commands say nothing themselves: the screen tells the outcome. */
   schedule(roomId: string, text: string, sendAt: number, replyToId?: string): Promise<ScheduleOutcome>;
   reschedule(roomId: string, id: string, change: { text?: string; sendAt?: number }): Promise<ScheduleOutcome>;
@@ -521,7 +523,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   // ---- sending --------------------------------------------------------------
 
   const {
-    scheduled, loadScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, afterSend, dropHeldId, settledSchedule, ackSettledSchedule,
+    scheduled, loadScheduled, nextScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, afterSend, dropHeldId, settledSchedule, ackSettledSchedule,
   } = useScheduled({ states, current: currentRoom, refreshRooms, connected: status === 'open' });
 
   const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
@@ -879,8 +881,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const { react, display } = useReactionWrites(states, meId, status === 'open', update);
   const { loadPins, pin, unpin } = usePins({ current: currentRoom, online: status === 'open', update, refreshRooms });
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
-    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
+    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, nextScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, nextScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(

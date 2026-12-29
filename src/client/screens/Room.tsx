@@ -38,6 +38,7 @@ import { lastStatusId, peerCursors } from '../lib/messageStatus';
 import { composerSlot, distanceFromBottom, isNearBottom, showScrollDown, unseenCount } from '../lib/room';
 import { buildTimeline, firstUnreadSeq } from '../lib/timeline';
 import { useNav } from '../nav/NavProvider';
+import type { Route } from '../nav/routes';
 import { findMessage, shownList } from '../oldRange';
 import { useRoomActions, useRoomsData, useRoomsList } from '../rooms';
 import { isUnsent, pinsNeedLoad, type LocalMessage } from '../store';
@@ -60,6 +61,11 @@ const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
  * `centred`: the message just gone to, which goes back to the middle.
  */
 type Place = { at: 'row'; row: HeldRow; endAt?: number; centred: string | null } | { at: 'middle'; id: string } | { at: 'end' };
+/**
+ * Arrivals for the waiting list that a room has taken up. Each is taken once: the room can be mounted again with the
+ * same route (back from a page over it), and that opens nothing.
+ */
+const arrived = new WeakSet<Route>();
 
 /**
  * The one scroll layer's padding (spec 7.2): the floating bars' heights (safe areas included), the
@@ -79,7 +85,12 @@ export const LIST_SPACE: CSSProperties = {
  * layer; the header and the composer float over it (glass passed, R15: each on an iOS 26 scroll
  * edge) and follow the keyboard through CSS variables (components/room/layout.ts).
  */
-export function Room({ roomId, messageId }: { roomId: string; messageId?: string }) {
+export function Room({ roomId, messageId, arrival }: {
+  roomId: string;
+  messageId?: string;
+  /** The route, when it asks for the list of waiting messages: a new one each time it is asked for. */
+  arrival?: Route;
+}) {
   const nav = useNav();
   // Keep presence in this room (no extra push) and continue sending delivery receipts.
   // Only the visible timeline may advance read receipts or follow new messages.
@@ -87,7 +98,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures, settledSchedule } = useRoomsData();
-  const { react, refreshRooms, currentRoom, loadPins, loadScheduled, schedule, dropHeldId, ackSettledSchedule, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, currentRoom, loadPins, loadScheduled, nextScheduled, schedule, dropHeldId, ackSettledSchedule, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -489,9 +500,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
   /**
    * A notification of this room was tapped while the room shows its search or an older stretch: the new message is
-   * at the end of the latest ones. A reader of those is left where they are.
+   * at the end of the latest ones. A reader of those is left where they are. One that leads to the waiting
+   * messages asks for their list again.
    */
-  function showLatest() {
+  function showLatest(to: Route) {
+    if (to.name === 'room' && to.scheduled) askForList(to);
     if (!searching && !currentRoom(roomId)?.range) return;
     search.close();
     backToLatest();
@@ -503,7 +516,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     reopened.current = showLatest;
   });
   const { onRoomReopened } = nav;
-  useEffect(() => onRoomReopened?.(() => reopened.current()), [onRoomReopened]);
+  useEffect(() => onRoomReopened?.((to) => reopened.current(to)), [onRoomReopened]);
 
   function scrollToEnd(event: MouseEvent<HTMLElement>) {
     const el = scroller.current;
@@ -564,6 +577,21 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     setAsked(null);
     void jumpTo(asked);
   }, [placed, asked]);
+
+  /** The waiting messages are to be shown, once their list is in: the activity row or its push led here (spec 6). */
+  const [listDue, setListDue] = useState<'loading' | 'loaded' | null>(null);
+  function askForList(to: Route) {
+    if (arrived.has(to)) return;
+    arrived.add(to);
+    search.close();
+    setListDue('loading');
+    void nextScheduled(roomId).then(() => setListDue((due) => due && 'loaded'));
+    // A room that was on screen already has its list from before.
+    void loadScheduled(roomId);
+  }
+  useEffect(() => {
+    if (arrival) askForList(arrival);
+  }, [arrival]);
 
   async function jumpTo(id: string) {
     // Not before the room's own first scroll, which would move the list away again.
@@ -644,6 +672,15 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   useEffect(() => {
     if (elsewhere) forgetTrips();
   }, [elsewhere]);
+
+  // Not over a picture, a menu or a sheet the reader has opened meanwhile: it comes once they are closed.
+  const busy = !placed || (!scheduled.covering && (covered || elsewhere));
+  useEffect(() => {
+    if (listDue !== 'loaded' || busy) return;
+    setListDue(null);
+    // Nothing is said when nothing waits: it was dealt with on another device.
+    scheduled.openList();
+  }, [listDue, busy]);
 
   const timeline = useMemo(() => buildTimeline(rows, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [rows, anchor]);
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };

@@ -50,6 +50,8 @@ export function useScheduled(o: {
   const loading = useRef(new Map<string, boolean>());
   /** How many lists each room has taken: one that was asked for before the newest is out of date. */
   const taken = useRef(new Map<string, number>());
+  /** By room, who waits for the next list. */
+  const waiters = useRef(new Map<string, (() => void)[]>());
   /**
    * The text being scheduled in a room, only while nobody knows whether it got through. Its id stands for these
    * words alone: sent or scheduled again they keep it, so the room takes one of the two.
@@ -100,6 +102,8 @@ export function useScheduled(o: {
       settle(roomId, items);
       taken.current.set(roomId, (taken.current.get(roomId) ?? 0) + 1);
       setLists((all) => (sameList(all[roomId] ?? NONE, items) ? all : { ...all, [roomId]: items }));
+      waiters.current.get(roomId)?.forEach((done) => done());
+      waiters.current.delete(roomId);
     },
     [settle],
   );
@@ -160,6 +164,15 @@ export function useScheduled(o: {
       }
     },
     [fetchList],
+  );
+
+  /**
+   * Resolves when the room's next list is in, however long that takes. By then `scheduled` has it: an empty list
+   * held from before would not tell "nothing waits" from "not asked yet".
+   */
+  const nextScheduled = useCallback(
+    (roomId: string) => new Promise<void>((done) => void waiters.current.set(roomId, [...(waiters.current.get(roomId) ?? []), done])),
+    [],
   );
 
   // A cancel lost with the connection is tried again when it is back, whichever room is on screen then.
@@ -379,6 +392,7 @@ export function useScheduled(o: {
   return {
     scheduled,
     loadScheduled,
+    nextScheduled,
     scheduledChanged,
     schedule,
     reschedule,

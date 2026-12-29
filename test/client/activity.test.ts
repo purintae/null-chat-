@@ -283,6 +283,33 @@ describe('rowModel', () => {
   });
 });
 
+describe('rowModel: schedule.failed', () => {
+  const at = NOW - 5 * MIN;
+  const failed = (actor: ActivityActor) => item('a', at, { kind: 'schedule.failed', actor, refId: 'm-1', data: { roomId: 'r1' } });
+
+  it('the row names the friend and opens the list', () => {
+    const row = rowModel(failed(ploy), NOW)!;
+    expect(row).toMatchObject({
+      lead: 'ส่งข้อความที่ตั้งเวลาไว้ถึง ',
+      bold: 'Ploy Sirin',
+      tail: ' ไม่ได้',
+      detail: '5 นาทีที่แล้ว · แตะเพื่อดูในรายการรอส่ง',
+      actions: null,
+      open: { to: 'scheduled', roomId: 'r1' },
+    });
+    // No longer a friend: the message is still there to copy or cancel.
+    expect(rowModel(failed(nok), NOW)!.open).toEqual({ to: 'scheduled', roomId: 'r1' });
+    // A kind the list shows.
+    expect(splitSections([failed(ploy)], 0, NOW, new Set()).fresh).toHaveLength(1);
+  });
+
+  it('a deleted friend: no name', () => {
+    const row = rowModel(failed(deleted), NOW)!;
+    expect(row.lead + row.bold + row.tail).toBe('ส่งข้อความที่ตั้งเวลาไว้ไม่ได้');
+    expect(row.open).toEqual({ to: 'scheduled', roomId: 'r1' });
+  });
+});
+
 describe('activityTime', () => {
   it('reads as Figma 03 does', () => {
     expect(activityTime(NOW - 20_000, NOW)).toBe('เมื่อสักครู่');

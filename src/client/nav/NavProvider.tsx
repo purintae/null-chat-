@@ -34,9 +34,9 @@ export interface Nav {
   interceptBack?(handler: () => void): () => void;
   /**
    * `handler` hears of a notification that opened the room on screen: no screen changes then, which would tell the
-   * room of it. What this gives back ends that.
+   * room of it. `r` is where the notification leads. What this gives back ends that.
    */
-  onRoomReopened?(handler: () => void): () => void;
+  onRoomReopened?(handler: (r: Route) => void): () => void;
   /** Goes to a tab's root: only from a tab root on the phone, from anywhere (closing the page) when wide. */
   switchTab(t: Tab): void;
   /**
@@ -219,8 +219,8 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       return () => void (layers = layers.filter((l) => l !== layer));
     };
     // Told, not kept in the state: only the room hears of it, and nothing is drawn again for it.
-    const reopened = new Set<() => void>();
-    const onRoomReopened = (handler: () => void) => {
+    const reopened = new Set<(r: Route) => void>();
+    const onRoomReopened = (handler: (r: Route) => void) => {
       reopened.add(handler);
       return () => void reopened.delete(handler);
     };
@@ -229,7 +229,7 @@ export function NavProvider({ initial, wide, children }: { initial: Route; wide:
       // Start over at the target (a tab, or a page over the chats root), whatever is open now.
       reset(r);
       // The same room stays mounted, even when the pages under it go. Under a picture only the picture closes.
-      if (shown.name === 'room' && r.name === 'room' && shown.roomId === r.roomId) reopened.forEach((handler) => handler());
+      if (shown.name === 'room' && r.name === 'room' && shown.roomId === r.roomId) reopened.forEach((handler) => handler(r));
     };
     const onPop = (e: PopStateEvent) => {
       clearTimeout(pending);

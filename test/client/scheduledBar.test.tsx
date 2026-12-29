@@ -1,5 +1,5 @@
 import { act } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiMock, byRole, choose, click, contentHeight, event, FakeWS, frames, held, list, mint, msg, nav, openMenu, openRoom, range, reads, receive, resized, scroller, settle, summary, toasts, topOf, VIEW } from './roomHarness';
 import { ApiError } from '@/client/api';
 import { resetClock } from '@/client/clock';
@@ -1003,4 +1003,164 @@ it('switching rooms while waiting for an answer', async () => {
   expect(timeField()).toBeNull();
   await goTo('r1');
   expect(field().value).toBe('');
+});
+
+// ---- opened from the activity row or its push ----
+
+const listRoute = () => ({ name: 'room', roomId: 'r1', scheduled: true }) as const;
+/** What a tap on a row does. */
+const fromRow = async () => {
+  await act(async () => nav.push(listRoute()));
+  await settle(1_000);
+};
+let worker: EventTarget;
+/** A push is tapped while the app is open: the worker asks the window to go there. */
+const pushed = async (url = '/r/r1/scheduled') => {
+  await act(async () => void worker.dispatchEvent(new MessageEvent('message', { data: { t: 'open', url } })));
+  await settle(1_000);
+};
+const closeSheet = async () => {
+  await click(byRole('button', 'ปิด')[0]!);
+  await settle(700);
+  expect(sheet()).toBeNull();
+};
+
+describe('opening from the row or a push', () => {
+  beforeEach(() => {
+    worker = new EventTarget();
+    Object.defineProperty(navigator, 'serviceWorker', { value: worker, configurable: true });
+    return () => void delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+
+  it('shows the list once, and again when the same notice is opened again', async () => {
+    await openWith([LATE]);
+    expect(sheet()).toBeNull();
+    await pushed();
+    expect(rows()).toHaveLength(1);
+    await closeSheet();
+    await changed([LATE, HOME]);
+    expect(sheet()).toBeNull();
+    // The room is on screen already.
+    await pushed();
+    expect(rows()).toHaveLength(2);
+    // Another push while the list is up: closing it once is enough.
+    await pushed();
+    await closeSheet();
+    await changed([LATE]);
+    expect(sheet()).toBeNull();
+    await fromRow();
+    expect(sheet()).toBeNull();
+  });
+
+  it('waits for the list to load, and opens when it does', async () => {
+    await openWith([LATE], twoRooms);
+    apiMock.scheduled.mockImplementation(async () => {
+      throw offline();
+    });
+    await goTo('r2');
+    await pushed();
+    expect(nav.route).toMatchObject({ roomId: 'r1' });
+    expect(sheet()).toBeNull();
+    apiMock.scheduled.mockImplementation(async () => answer());
+    await changed([LATE]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('not once the room was left', async () => {
+    await openWith([LATE], twoRooms);
+    apiMock.scheduled.mockImplementation(async () => {
+      throw offline();
+    });
+    await pushed();
+    await goTo('r2');
+    apiMock.scheduled.mockImplementation(async () => answer());
+    await changed([LATE]);
+    await goTo('r1');
+    expect(sheet()).toBeNull();
+  });
+
+  it('waits for a sheet the reader has opened meanwhile to close', async () => {
+    await openWith([LATE]);
+    apiMock.scheduled.mockImplementation(async () => {
+      throw offline();
+    });
+    await pushed();
+    await openTime();
+    apiMock.scheduled.mockImplementation(async () => answer());
+    await changed([LATE]);
+    expect(sheet()).toBeNull();
+    await click(byRole('button', 'ปิด')[0]!);
+    await settle(1_000);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('nothing, and nothing said, when nothing waits any more', async () => {
+    await openWith([LATE]);
+    // Dealt with on another device, which this one has not heard of.
+    server.waiting = [];
+    await pushed();
+    expect(sheet()).toBeNull();
+    expect(toasts()).toEqual([]);
+    await changed([HOME]);
+    expect(sheet()).toBeNull();
+  });
+
+  it('an answer from before the notice does not say that nothing waits', async () => {
+    await openWith([]);
+    // It failed while this device heard nothing.
+    server.waiting = [LATE];
+    await pushed();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('a page over the room does not bring it back on the way back', async () => {
+    await openWith([LATE]);
+    // From another screen, so it is the list's route that stays under the page.
+    await pushed('/activity');
+    await pushed();
+    expect(nav.route).toEqual(listRoute());
+    await closeSheet();
+    await act(async () => nav.push({ name: 'friend', userId: 'u2' }));
+    await settle(700);
+    // The browser is back on the room's entry.
+    await act(async () => {
+      history.replaceState({ nullChatNav: 1 }, '', '/r/r1');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+    });
+    await settle(1_000);
+    expect(nav.route).toEqual(listRoute());
+    expect(bar()).not.toBeNull();
+    expect(sheet()).toBeNull();
+  });
+
+  it('closes the picture over the room and shows the list', async () => {
+    await openWith([LATE]);
+    await pushed();
+    await closeSheet();
+    await act(async () => nav.push({ name: 'viewer', roomId: 'r1', attachmentId: 'a1' }));
+    await settle(700);
+    await pushed();
+    expect(nav.route).toMatchObject({ name: 'room' });
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('the row of a deleted friend still reaches the room and its list', async () => {
+    apiMock.activity.mockResolvedValue({
+      items: [{
+        id: 'a1', kind: 'schedule.failed', createdAt: clock.now - 60_000, refId: LATE.id, data: { roomId: 'r1' }, resolution: null, resolvedAt: null,
+        actor: { userId: 'u2', username: '', profileName: '', avatarId: null, isFriend: false },
+      }],
+      seenAt: 0, unseen: 1, hasMore: false,
+    });
+    const gone = summary('r1', 2, { canSend: false, peer: { ...mint, username: '', profileName: '' } });
+    await openWith([LATE], { summaries: [gone] });
+    await pushed('/activity');
+    const row = () => byRole('button', /ส่งข้อความที่ตั้งเวลาไว้ไม่ได้/)[0]!;
+    await vi.waitFor(() => expect(row()).toBeDefined());
+    await click(row());
+    await settle(1_000);
+    expect(nav.route).toMatchObject({ name: 'room', roomId: 'r1' });
+    expect(await menuOf(LATE)).toEqual(['คัดลอก', 'ยกเลิกข้อความนี้']);
+    apiMock.activity.mockResolvedValue({ items: [], seenAt: 0, unseen: 0, hasMore: false });
+  });
 });
