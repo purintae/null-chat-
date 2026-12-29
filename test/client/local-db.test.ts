@@ -21,6 +21,7 @@ import { createSnapshotSaver, loadMe, loadRoomList, loadRoomSnapshots, saveMe, s
 import { getThumb, putThumb } from '@/client/local/thumbs';
 import { RoomsProvider, useRoomActions, useRoomsData, useRoomsList, type RoomActions, type RoomsData, type RoomsList } from '@/client/rooms';
 import { SessionProvider, useSession, type Session } from '@/client/session';
+import { openRange, takeQuotes } from '@/client/oldRange';
 import { addPending, emptyRoom, loadInitial, markAcked, markFailed, type RoomState } from '@/client/store';
 import { Avatar } from '@/client/ui/Avatar';
 
@@ -223,6 +224,14 @@ describe('snapshots', () => {
     // A room saved before pins existed, or whose pins are not known: they are asked for.
     await saveRoomSnapshot(db, 'r1', roomWith([msg(300)], 300));
     expect((await loadRoomSnapshots(db)).r1!.pins).toBeUndefined();
+    db.close();
+  });
+
+  it("a snapshot leaves out the older stretch that is open and the quotes' originals", async () => {
+    const db = await openAccountDb('A');
+    const latest = roomWith([msg(300)], 300);
+    await saveRoomSnapshot(db, 'r1', takeQuotes(openRange(latest, 'm2', [msg(1), msg(2)], false), ['m9'], [msg(9)]));
+    expect((await loadRoomSnapshots(db)).r1).toEqual(latest);
     db.close();
   });
 

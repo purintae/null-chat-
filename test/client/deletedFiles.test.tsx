@@ -8,7 +8,8 @@ import { withoutFilesOf } from '@/client/lib/deletedFiles';
 import { viewAttachments } from '@/client/lib/media';
 import { canForward } from '@/client/lib/messageActions';
 import { viewerItems } from '@/client/lib/viewer';
-import { emptyRoom, loadInitial, type LocalMessage } from '@/client/store';
+import { findMessage, openRange, shownList, takeQuotes } from '@/client/oldRange';
+import { applyEvents, emptyRoom, loadInitial, type LocalMessage } from '@/client/store';
 
 const att = (id: string, over: Partial<Attachment> = {}): Attachment => ({
   id, kind: 'image', mime: 'image/jpeg', size: 10, name: null, width: 100, height: 50, durationMs: null, placeholder: 'data:image/png;base64,AA', hasThumb: true, ...over,
@@ -59,6 +60,25 @@ it('a pinned copy loses its files too, whether or not the message is loaded', ()
   expect(state.pins!.copies.mine).toBe(mine);
   expect(state.pins!.items).toBe(before.pins.items);
   expect(withoutFilesOf(state, 'bob').state).toBe(state);
+});
+
+it("a deleted account's files are gone from the range and the quotes", () => {
+  const passedOn = msg('passed-on', 2, { flags: FORWARDED, attachments: [att('c')] });
+  let before = openRange(room(msg('text', 90)), 'old', [msg('old', 1, { attachments: [att('p')] }), passedOn, msg('link', 3)], false);
+  before = takeQuotes(before, ['quoted', 'x'], [msg('quoted', 4, { attachments: [att('q', { hasThumb: false })] })]);
+  // A card that came while its message was only in the range waits to be put on it: its picture goes too.
+  before = applyEvents(before, [{ cursor: 2, kind: 'message.preview', id: 'link', preview }]);
+  const { state, urls } = withoutFilesOf(before, 'bob');
+  expect([...urls].sort()).toEqual(['/api/files/card', '/api/files/p', '/api/files/p/thumb', '/api/files/q']);
+  const { messages } = shownList(state, false);
+  expect(messages.get('old')).toMatchObject({ filesGone: true, text: 'caption', attachments: [{ id: 'p', placeholder: null }] });
+  expect(messages.get('link')!.linkPreview).toEqual({ ...preview, image: null });
+  expect(messages.get('passed-on')).toBe(before.range!.messages.get('passed-on'));
+  expect(findMessage(state, 'quoted')).toMatchObject({ filesGone: true, attachments: [{ id: 'q', placeholder: null }] });
+  expect(findMessage(state, 'x')).toBeNull();
+  expect(state.messages).toBe(before.messages);
+  expect(withoutFilesOf(state, 'bob').state).toBe(state);
+  expect(withoutFilesOf(before, 'me').state).toBe(before);
 });
 
 it('a gone file is not in the viewer and can not be forwarded', () => {

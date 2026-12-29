@@ -19,24 +19,45 @@ export function deletedPeer(room: RoomSummary | undefined): string | null {
 export function withoutFilesOf(state: RoomState, userId: string | null): { state: RoomState; urls: string[] } {
   const urls: string[] = [];
   if (userId === null) return { state, urls };
-  let messages: Map<string, LocalMessage> | null = null;
-  for (const [id, m] of state.messages) {
-    const next = withoutFiles(m, userId, urls);
-    if (next !== m) (messages ??= new Map(state.messages)).set(id, next);
+  const { pins, range, quotes } = state;
+  /** The messages that change, by id; null when none does. */
+  const marked = (all: Iterable<[string, LocalMessage | null]> = []) => {
+    const out = new Map<string, LocalMessage>();
+    for (const [id, m] of all) {
+      const next = m && withoutFiles(m, userId, urls);
+      if (next && next !== m) out.set(id, next);
+    }
+    return out.size > 0 ? out : null;
+  };
+  const messages = marked(state.messages);
+  // Some messages are kept apart from the list: pinned ones (a second time), an older stretch, quotes' originals.
+  const copies = marked(Object.entries(pins?.copies ?? {}));
+  const old = marked(range?.messages);
+  const originals = marked(Object.entries(quotes ?? {}));
+  // A card that came later for one of the last two waits in `pendingOps` until it is read: its picture goes too.
+  let { pendingOps } = state;
+  for (const [id, op] of Object.entries(pendingOps)) {
+    const m = range?.messages.get(id) ?? quotes?.[id];
+    if (!m || !op.preview) continue;
+    const { linkPreview: preview } = withoutFiles({ ...m, attachments: [], linkPreview: op.preview }, userId, urls);
+    if (preview !== op.preview) pendingOps = { ...pendingOps, [id]: { ...op, preview } };
   }
-  // A pinned message is kept a second time, and may not be loaded at all.
-  const { pins } = state;
-  let copies: Record<string, LocalMessage> | null = null;
-  for (const [id, m] of Object.entries(pins?.copies ?? {})) {
-    const next = withoutFiles(m, userId, urls);
-    if (next !== m) (copies ??= { ...pins!.copies })[id] = next;
-  }
-  if (!messages && !copies) return { state, urls };
-  return { state: { ...state, ...(messages && { messages }), ...(copies && { pins: { ...pins!, copies } }) }, urls: [...new Set(urls)] };
+  if (!messages && !copies && !old && !originals && pendingOps === state.pendingOps) return { state, urls };
+  return {
+    state: {
+      ...state,
+      pendingOps,
+      ...(messages && { messages: new Map([...state.messages, ...messages]) }),
+      ...(copies && { pins: { ...pins!, copies: { ...pins!.copies, ...Object.fromEntries(copies) } } }),
+      ...(old && { range: { ...range!, messages: new Map([...range!.messages, ...old]) } }),
+      ...(originals && { quotes: { ...quotes, ...Object.fromEntries(originals) } }),
+    },
+    urls: [...new Set(urls)],
+  };
 }
 
 /** One message without the files `userId` sent with it (their addresses go in `urls`); the same object when it has none. */
-function withoutFiles(m: LocalMessage, userId: string, urls: string[]): LocalMessage {
+export function withoutFiles(m: LocalMessage, userId: string, urls: string[]): LocalMessage {
   if (m.senderId !== userId || m.flags & FORWARDED) return m;
   const files = m.filesGone ? [] : m.attachments;
   const card = m.linkPreview?.image ?? null;

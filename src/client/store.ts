@@ -2,6 +2,7 @@ import { FORWARD_NOTE, WITH_NOTE } from '@/shared/forward';
 import { applyReaction, type ReactionState } from '@/shared/reactions';
 import type { AttachmentKind } from '@/shared/files';
 import type { Message, PinRef, RoomEvent, RoomPins } from '@/shared/protocol';
+import type { OldRange } from './oldRange';
 
 /**
  * A file of my own message that the server has not confirmed yet. It has no server id: `localId` is only
@@ -66,6 +67,13 @@ export interface RoomState {
   members: Record<string, { lastReadSeq: number; lastDeliveredSeq: number }>;
   /** Undefined until this device knows them. */
   pins?: PinnedState;
+  /** The older stretch the reader went to, shown in place of `messages` while it is open. Never stored. */
+  range?: OldRange;
+  /**
+   * Originals of quotes that are not loaded, asked for or kept from `range`; null: the room has no such
+   * message. Read them with `findMessage`. Never stored.
+   */
+  quotes?: Record<string, LocalMessage | null>;
 }
 
 export function emptyRoom(): RoomState {
@@ -84,7 +92,7 @@ function effSeq(m: LocalMessage | undefined): number {
   return !m || m.status !== 'sent' ? Number.POSITIVE_INFINITY : m.seq;
 }
 
-function place(messages: Map<string, LocalMessage>, order: string[], id: string): string[] {
+export function place(messages: Map<string, LocalMessage>, order: string[], id: string): string[] {
   const next = order.filter((x) => x !== id);
   const seq = effSeq(messages.get(id));
   let i = next.length;
@@ -186,7 +194,7 @@ function tombstone(m: LocalMessage, deletedAt: number): LocalMessage {
  * and a newer known edit wins over an older server copy. A local sending/failed
  * copy is replaced (status becomes sent). Buffered edits/deletes are applied.
  */
-function mergeServerCopy(
+export function mergeServerCopy(
   existing: LocalMessage | undefined,
   incoming: Message,
   ops: Record<string, PendingOp>,
@@ -425,7 +433,12 @@ export function applyEvents(state: RoomState, events: RoomEvent[]): RoomState {
 
 /** HTTP confirmations can precede the room stream. Never advance the shared room cursor here. */
 export function reconcileReactions(state: RoomState, id: string, reactions: ReactionState): RoomState {
-  const m = state.messages.get(id);
+  const { messages, range } = state;
+  const old = range?.messages.get(id);
+  // In an older stretch the events so far still wait: the answer has to be newer than those too.
+  const m = messages.get(id) ?? (old && mergeServerCopy(undefined, old, state.pendingOps).message);
   if (!m || m.deletedAt !== null || (m.reactions?.version ?? 0) >= reactions.version) return state;
-  return { ...state, messages: new Map(state.messages).set(id, { ...m, reactions }) };
+  const next = { ...m, reactions };
+  if (messages.has(id)) return { ...state, messages: new Map(messages).set(id, next) };
+  return { ...state, range: { ...range!, messages: new Map(range!.messages).set(id, next) } };
 }

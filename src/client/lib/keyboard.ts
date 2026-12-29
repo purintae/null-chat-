@@ -29,3 +29,11 @@ export function viewportInsets(innerHeight: number, vv: { height: number; offset
     keyboard: innerHeight - vv.height > KEYBOARD_MIN_PX,
   };
 }
+
+/**
+ * Whether there is a mouse or trackpad, and so a real keyboard: only there does Enter send (spec 7.2) and the
+ * search field keep the focus. Asked at each key, as a laptop can gain a touch screen.
+ */
+export function finePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+}

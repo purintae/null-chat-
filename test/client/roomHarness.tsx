@@ -2,25 +2,31 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { ActivityPage } from '@/shared/activity';
-import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, ServerMsg } from '@/shared/protocol';
+import type { ReactionState } from '@/shared/reactions';
+import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, SearchResult, ServerMsg } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
-import type { FriendLists } from '@/client/api';
+import type { FriendLists, HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
+import type { AccountDb } from '@/client/local/db';
 import type { Nav } from '@/client/nav/NavProvider';
 import type { RoomState } from '@/client/store';
 
 /**
  * One room with a friend (Mint) in the real shell, over a fake API and a socket the test drives, as in
- * roomCatchUp.test.tsx: a laid-out list (every row 50 px, a 600 px list, the composer's top at 550 px).
+ * roomCatchUp.test.tsx: a laid-out list (a row 50 px unless the test says otherwise, a 600 px list, the composer's
+ * top at 550 px).
  * Importing it installs the mocks and the before/after hooks of the test file: import it before the app's code.
  */
 const apiMock = vi.hoisted(() => ({
   me: vi.fn(),
   rooms: vi.fn<() => Promise<RoomSummary[]>>(),
-  history: vi.fn<(roomId: string, q: { before?: number; limit?: number }) => Promise<Message[]>>(),
+  history: vi.fn<(roomId: string, q: HistoryQuery, signal?: AbortSignal) => Promise<Message[]>>(),
+  lookup: vi.fn<(roomId: string, ids: string[]) => Promise<Message[]>>(),
+  search: vi.fn<(roomId: string, q: string, before: number | undefined, signal: AbortSignal) => Promise<SearchResult>>(),
   pins: vi.fn<(roomId: string) => Promise<RoomPins>>(),
   pin: vi.fn<(roomId: string, id: string, replace?: string) => Promise<RoomPins>>(),
   unpin: vi.fn<(roomId: string, id: string) => Promise<RoomPins>>(),
+  reactions: vi.fn<(roomId: string, id: string, change?: { emoji: string; active: boolean }) => Promise<ReactionState>>(),
   friends: vi.fn<() => Promise<FriendLists>>(async () => ({ friends: [], incoming: [], outgoing: [], blocked: [] })),
   activity: vi.fn<() => Promise<ActivityPage>>(async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false })),
   activitySeen: vi.fn(async () => null),
@@ -109,24 +115,31 @@ export const BAR_TOP = 550;
 /**
  * `anchoring`: as Chrome does by itself (scroll anchoring), rows added above what is on screen move the list
  * with them the next time its layout is read. Safari leaves the list where it was.
+ * `heightOf`: a row's height, asked each time the layout is read, so it can go by what the row shows.
+ * `under`: the room under the last row, which a keyboard makes. When it goes, a list that stood further down than it
+ * now reaches stands at its end, as in every browser.
  */
-export const list = { scrollTop: 0, anchoring: false };
-let anchor: { row: Element; offset: number } | null = null;
+export const list = { scrollTop: 0, anchoring: false, heightOf: (_row: HTMLElement): number => ROW, under: 0 };
+/** Where row `i` starts, from the top of the first one. */
+const startOf = (i: number) => rows().slice(0, i).reduce((sum, row) => sum + list.heightOf(row), 0);
+let anchor: { row: HTMLElement; offset: number } | null = null;
 const holdAnchor = () => {
-  const i = Math.floor(list.scrollTop / ROW);
-  const row = rows()[i];
-  anchor = row ? { row, offset: i * ROW - list.scrollTop } : null;
+  let bottom = 0;
+  const row = rows().find((el) => (bottom += list.heightOf(el)) > list.scrollTop);
+  anchor = row ? { row, offset: bottom - list.heightOf(row) - list.scrollTop } : null;
 };
 const settleAnchor = () => {
   if (!list.anchoring || !anchor) return;
-  const i = rows().indexOf(anchor.row as HTMLElement);
-  if (i >= 0) list.scrollTop = i * ROW - anchor.offset;
+  const i = rows().indexOf(anchor.row);
+  if (i >= 0) list.scrollTop = startOf(i) - anchor.offset;
 };
 export const scroller = () => document.querySelector<HTMLElement>('[data-chat-scroller]');
 const isScroller = (el: Element) => el.hasAttribute('data-chat-scroller');
 const rows = () => [...(scroller()?.querySelectorAll<HTMLElement>('[id^="msg-"], #unread-divider') ?? [])];
-/** The header's height, and the list's room for it above its first row. `resizeHeader` changes both, as a bar that comes or goes does. */
-const header = { height: 100, grown: 0 };
+/** The header's height, which `resizeHeader` changes, as a bar that comes or goes does. */
+const header = { height: 100 };
+/** The list's room for the header above its first row, over the 100 px it starts with: it follows once the room has measured it. */
+const headerGrown = () => (parseFloat(scroller()?.parentElement?.style.getPropertyValue('--bar-top') ?? '') || 100) - 100;
 const observers = new Set<{ cb: () => void; els: Set<Element> }>();
 class FakeResizeObserver {
   private readonly me: { cb: () => void; els: Set<Element> };
@@ -148,10 +161,16 @@ const isHeader = (el: Element) => el instanceof HTMLElement && el.style.top === 
 export const resizeHeader = (by: number) =>
   act(async () => {
     header.height += by;
-    header.grown += by;
     for (const o of [...observers]) if ([...o.els].some(isHeader)) o.cb();
   });
-export const contentHeight = () => Math.max(VIEW, header.grown + rows().length * ROW);
+/** `el` has another size: whoever watches it hears of it. */
+export const resized = (el: Element) =>
+  act(async () => {
+    for (const o of [...observers]) if (o.els.has(el)) o.cb();
+  });
+export const contentHeight = () => Math.max(VIEW, headerGrown() + startOf(rows().length) + list.under);
+/** Before anything of the layout is read. */
+const clamp = () => void (list.scrollTop = Math.min(list.scrollTop, contentHeight() - VIEW));
 const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
 /** Where a message's row starts, from the top of the list as it is scrolled now. */
 export const topOf = (id: string) => document.getElementById(`msg-${id}`)!.getBoundingClientRect().top;
@@ -178,18 +197,24 @@ beforeEach(() => {
   FakeWS.all = [];
   list.scrollTop = 0;
   list.anchoring = false;
+  list.heightOf = () => ROW;
+  list.under = 0;
   anchor = null;
-  Object.assign(header, { height: 100, grown: 0 });
+  header.height = 100;
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   apiMock.rooms.mockReset();
   apiMock.history.mockReset().mockResolvedValue([]);
+  apiMock.lookup.mockReset().mockResolvedValue([]);
+  apiMock.search.mockReset().mockResolvedValue({ messages: [], more: false });
   apiMock.pins.mockReset().mockResolvedValue({ version: 0, pins: [], messages: [] });
   apiMock.pin.mockReset();
   apiMock.unpin.mockReset();
+  apiMock.reactions.mockReset();
   spies.push(
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       if (!isScroller(this)) return 0;
       settleAnchor();
+      clamp();
       return list.scrollTop;
     }),
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, v: number) {
@@ -208,9 +233,19 @@ beforeEach(() => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (isScroller(this)) return rect(0, VIEW);
       if (this.style.bottom === 'var(--kb, 0px)') return rect(BAR_TOP, VIEW);
+      // The scroll-down button, 44 px and 8 px over the composer.
+      if (this.style.bottom.startsWith('calc(var(--bar-bottom')) return rect(BAR_TOP - 52, BAR_TOP - 8);
+      // A found word: 20 px in the middle of its row.
+      const marked = this.tagName === 'MARK' && this.closest<HTMLElement>('[id^="msg-"]');
+      if (marked) {
+        const { top, height } = marked.getBoundingClientRect();
+        return rect(top + (height - 20) / 2, top + (height + 20) / 2);
+      }
       const i = rows().indexOf(this);
-      const top = header.grown + i * ROW - list.scrollTop;
-      return i < 0 ? rect(0, 0) : rect(top, top + ROW);
+      if (i < 0) return rect(0, 0);
+      clamp();
+      const top = headerGrown() + startOf(i) - list.scrollTop;
+      return rect(top, top + list.heightOf(this));
     }),
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
       return isHeader(this) ? header.height : 0;
@@ -227,6 +262,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   while (spies.length) spies.pop()!.mockRestore();
   host.remove();
+  resizeWindow(PHONE);
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -244,17 +280,21 @@ function NavProbe() {
   return null;
 }
 
-/** Opens r1 on the phone from what this device holds, the socket connected (unless `offline`). */
-export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; summaries?: RoomSummary[]; states?: Record<string, RoomState> } = {}): Promise<FakeWS> {
+const PHONE = window.innerWidth;
+const resizeWindow = (width: number) => (window as unknown as { happyDOM: { setInnerWidth(width: number): void } }).happyDOM.setInnerWidth(width);
+
+/** Opens r1 on the phone, or in a window `width` px wide, from what this device holds, the socket connected (unless `offline`). */
+export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; width?: number; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb } = {}): Promise<FakeWS> {
+  if (opts.width) resizeWindow(opts.width);
   const summaries = opts.summaries ?? [summary('r1', state.cursor)];
   if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
   else apiMock.rooms.mockResolvedValue(summaries);
-  const local: LocalAccount = { userId: 'me', db: null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
+  const local: LocalAccount = { userId: 'me', db: opts.db ?? null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
   await act(async () =>
     root.render(
       <LocalContext.Provider value={local}>
         <SessionProvider me={ME} pendingAdd={null} clearPendingAdd={() => {}} onSignedOut={() => {}}>
-          <NavProvider initial={{ name: 'room', roomId: 'r1' }} wide={false}>
+          <NavProvider initial={{ name: 'room', roomId: 'r1' }} wide={opts.width !== undefined}>
             <NavProbe />
             <AppShell />
           </NavProvider>

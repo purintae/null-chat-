@@ -55,13 +55,19 @@ export function RoomInfoError({ onRetry }: { onRetry(): unknown }) {
 /**
  * Back to the latest message (spec 7.2): a small glass button over the composer, once the reader is
  * a screen or more above the end, with how many new messages came meanwhile (a token pill, since
- * GlassBadge does not carry numbers).
+ * GlassBadge does not carry numbers). In an older stretch of the room (`old`) the end of the list is not
+ * the end of the room: there it is always on, and says in words where it goes.
  */
-export function ScrollDownButton({ count, onClick }: { count: number; onClick(event: MouseEvent<HTMLElement>): void }) {
-  const label = count > 0 ? `เลื่อนลงล่างสุด มีข้อความใหม่ ${count} ข้อความ` : 'เลื่อนลงล่างสุด';
+export function ScrollDownButton({ count, old, onClick }: { count: number; old: boolean; onClick(event: MouseEvent<HTMLElement>): void }) {
+  const words = old ? 'ไปข้อความล่าสุด' : 'เลื่อนลงล่างสุด';
+  const label = count > 0 ? `${words} มีข้อความใหม่ ${count} ข้อความ` : words;
   return (
     <div className="relative">
-      <Button kind="secondary" size="sm" iconOnly icon={ArrowDown} label={label} onClick={onClick} />
+      {old ? (
+        <Button kind="secondary" size="md" icon={ArrowDown} label={words} aria-label={label} onClick={onClick} className="min-h-[44px]" />
+      ) : (
+        <Button kind="secondary" size="sm" iconOnly icon={ArrowDown} label={label} onClick={onClick} />
+      )}
       {count > 0 && (
         <span
           aria-hidden

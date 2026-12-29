@@ -96,6 +96,69 @@ describe('GET /api/rooms', () => {
     }
   });
 
+  it('HTTP: which errors mean missing', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const eve = await signup('Eve');
+    const r = await befriend(a, b);
+    const id = uuid();
+    await room(r).send(a.user.id, { id, text: 'hello' });
+
+    for (const res of [
+      await get(`/api/rooms/${r}/messages?from=1`, b.cookie),
+      await get(`/api/rooms/${r}/messages?aroundId=${id}`, b.cookie),
+      await post(`/api/rooms/${r}/messages/lookup`, { ids: [id] }, b.cookie),
+    ]) {
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.json()).toMatchObject([{ id, text: 'hello' }]);
+    }
+
+    expect((await get(`/api/rooms/${r}/messages?from=1`, eve.cookie)).status).toBe(404);
+    expect((await get(`/api/rooms/${r}/messages?aroundId=${id}`, eve.cookie)).status).toBe(404);
+    expect((await post(`/api/rooms/${r}/messages/lookup`, { ids: [id] }, eve.cookie)).status).toBe(404);
+    const unknown = await get(`/api/rooms/${r}/messages?aroundId=nope`, b.cookie);
+    expect([unknown.status, await unknown.json()]).toEqual([404, { error: 'not_found' }]);
+
+    // D1 lists Alice in a room whose object was never set up, so it can not answer.
+    const broken = uuid();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO rooms (id, kind, created_at) VALUES (?, 'direct', 0)").bind(broken),
+      env.DB.prepare("INSERT INTO room_members (room_id, user_id, role, joined_at) VALUES (?, ?, 'member', 0)").bind(broken, a.user.id),
+    ]);
+    for (const res of [
+      await get(`/api/rooms/${broken}/messages?from=1`, a.cookie),
+      await get(`/api/rooms/${broken}/messages?aroundId=${id}`, a.cookie),
+      await post(`/api/rooms/${broken}/messages/lookup`, { ids: [id] }, a.cookie),
+    ]) {
+      expect([res.status, await res.json()]).toEqual([503, { error: 'unavailable' }]);
+    }
+    expect((await get(`/api/rooms/${broken}/messages?before=5`, a.cookie)).status).toBe(404);
+    expect((await get(`/api/rooms/${broken}/messages`, a.cookie)).status).toBe(404);
+  });
+
+  it('HTTP: bad queries are 400', async () => {
+    const a = await signup('Alice');
+    const b = await signup('Bob');
+    const r = await befriend(a, b);
+    const long = 'a'.repeat(65);
+    for (const q of [
+      'from=abc', 'from=', 'from=1&before=2', 'from=1&around=3', 'aroundId=a&from=1', 'aroundId=a&before=2',
+      'aroundId=a&around=3', 'aroundId=', `aroundId=${long}`,
+    ]) {
+      const res = await get(`/api/rooms/${r}/messages?${q}`, a.cookie);
+      expect([res.status, await res.json()], q).toEqual([400, { error: 'invalid_query' }]);
+    }
+    // The pair that was allowed before still is.
+    expect((await get(`/api/rooms/${r}/messages?before=2&around=3`, a.cookie)).status).toBe(200);
+
+    for (const body of [null, {}, { ids: 'a' }, { ids: [] }, { ids: Array(51).fill('a') }, { ids: [1] }, { ids: [''] }, { ids: [long] }]) {
+      const res = await post(`/api/rooms/${r}/messages/lookup`, body, a.cookie);
+      expect([res.status, await res.json()], JSON.stringify(body)).toEqual([400, { error: 'invalid' }]);
+    }
+    expect((await post(`/api/rooms/${r}/messages/lookup`, { ids: Array(50).fill('a'.repeat(64)) }, a.cookie)).status).toBe(200);
+  });
+
   it('a peer whose user row is gone shows empty names', async () => {
     const a = await signup('Alice');
     const b = await signup('Bob');

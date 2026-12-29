@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
-import { RECOVERY_BATCH } from '../../shared/limits';
+import { LOOKUP_MAX, RECOVERY_BATCH } from '../../shared/limits';
 import type { RoomSummary } from '../../shared/protocol';
+import { searchWords } from '../../shared/search';
 import { requireSession } from '../auth/session';
 import type { PinResult } from '../do/pins';
 import type { AppEnv, Env } from '../env';
@@ -153,22 +154,81 @@ roomRoutes.get('/rooms/:id/messages', async (c) => {
   const roomId = c.req.param('id');
   const before = intParam(c.req.query('before'));
   const around = intParam(c.req.query('around'));
+  const from = intParam(c.req.query('from'));
+  const aroundId = c.req.query('aroundId');
   const limit = intParam(c.req.query('limit'));
-  if (before === null || around === null || limit === null) return c.json({ error: 'invalid_query' }, 400);
+  if (before === null || around === null || from === null || limit === null) return c.json({ error: 'invalid_query' }, 400);
+  // `from` and `aroundId` each stand alone. `before` with `around` was accepted before them and still is.
+  const onwardOrById = from !== undefined || aroundId !== undefined;
+  if (onwardOrById && [before, around, from, aroundId].filter((v) => v !== undefined).length > 1) {
+    return c.json({ error: 'invalid_query' }, 400);
+  }
+  if (aroundId !== undefined && (aroundId === '' || aroundId.length > 64)) return c.json({ error: 'invalid_query' }, 400);
 
   const member = await c.env.DB.prepare('SELECT 1 AS ok FROM room_members WHERE room_id = ? AND user_id = ?')
     .bind(roomId, me)
     .first();
   if (!member) return c.json({ error: 'not_found' }, 404);
 
-  const q: { before?: number; around?: number; limit?: number } = {};
+  const q: { before?: number; around?: number; from?: number; aroundId?: string; limit?: number } = {};
   if (before !== undefined) q.before = before;
   if (around !== undefined) q.around = around;
+  if (from !== undefined) q.from = from;
+  if (aroundId !== undefined) q.aroundId = aroundId;
   if (limit !== undefined) q.limit = limit;
+  if (onwardOrById) c.header('Cache-Control', 'no-store');
   try {
-    return c.json(await roomStub(c.env, roomId).history(me, q));
+    const page = await roomStub(c.env, roomId).history(me, q);
+    return page ? c.json(page) : c.json({ error: 'not_found' }, 404);
   } catch {
-    return c.json({ error: 'not_found' }, 404);
+    // For `from` and `aroundId` the app must not take a room that could not answer for a message that is gone.
+    return onwardOrById ? c.json({ error: 'unavailable' }, 503) : c.json({ error: 'not_found' }, 404);
+  }
+});
+
+// A POST although it only reads: the ids do not fit well in a URL.
+roomRoutes.post('/rooms/:id/messages/lookup', async (c) => {
+  const me = c.get('user').id;
+  const roomId = c.req.param('id');
+  const body = await c.req.json<{ ids?: unknown } | null>().catch(() => null);
+  const ids = body?.ids;
+  if (
+    !Array.isArray(ids) || ids.length < 1 || ids.length > LOOKUP_MAX ||
+    !ids.every((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64)
+  ) {
+    return c.json({ error: 'invalid' }, 400);
+  }
+  if (!(await memberOf(c.env, roomId, me))) return c.json({ error: 'not_found' }, 404);
+  c.header('Cache-Control', 'no-store');
+  try {
+    return c.json(await roomStub(c.env, roomId).lookup(me, ids));
+  } catch {
+    return c.json({ error: 'unavailable' }, 503);
+  }
+});
+
+// A POST although it only reads: a query is often chat content, and a URL stays in logs. Never log it.
+roomRoutes.post('/rooms/:id/search', async (c) => {
+  const me = c.get('user').id;
+  const roomId = c.req.param('id');
+  const body = await c.req.json<{ q?: unknown; before?: unknown } | null>().catch(() => null);
+  const words = typeof body?.q === 'string' ? searchWords(body.q) : null;
+  const before = body?.before;
+  if (!words || (before !== undefined && (typeof before !== 'number' || !Number.isSafeInteger(before) || before < 0))) {
+    return c.json({ error: 'invalid' }, 400);
+  }
+  // One read is both the permission check and who is still there.
+  const { results } = await c.env.DB.prepare('SELECT user_id FROM room_members WHERE room_id = ?')
+    .bind(roomId)
+    .all<{ user_id: string }>();
+  const present = results.map((r) => r.user_id);
+  if (!present.includes(me)) return c.json({ error: 'not_found' }, 404);
+  c.header('Cache-Control', 'no-store');
+  try {
+    return c.json(await roomStub(c.env, roomId).search(me, words, { before, present }));
+  } catch {
+    // Not 404: the app must not take a room that could not answer for one with no such messages.
+    return c.json({ error: 'unavailable' }, 503);
   }
 });
 

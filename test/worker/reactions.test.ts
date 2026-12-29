@@ -30,7 +30,7 @@ it('replaces only the actor’s emoji, deduplicates requests, never creates chat
   await react('👍');
   await react('❤️');
   await room.edit(a, id, 'edited');
-  const state = (await room.history(b, {}))[0]!.reactions!;
+  const state = (await room.history(b, {}))![0]!.reactions!;
   expect(state.items.map(r => r.emoji)).toEqual(['👍','❤️']);
   expect(state.version).toBe(4);
   expect((await room.summary(a))?.unread).toBe(0);
@@ -54,7 +54,7 @@ it('replaces only the actor’s emoji, deduplicates requests, never creates chat
   await expect.poll(async () => (await owner.activityPage(null, 30)).unseen).toBe(1);
   await room.unsend(a, id);
   await expect.poll(async () => (await owner.activityPage(null, 30)).rows.length).toBe(0);
-  expect((await room.history(a, {}))[0]?.reactions).toBeUndefined();
+  expect((await room.history(a, {}))![0]?.reactions).toBeUndefined();
   expect(JSON.stringify(await room.eventsSince(b, 0))).not.toContain('👍');
   expect((await react('👍')).ok).toBe(false);
 });
@@ -132,11 +132,11 @@ it('normalizes legacy groups by actor timestamp, without emitting an activity or
     }),id);
   });
   const expected = [{userId:a,emoji:'👍'},{userId:b,emoji:'👍'}];
-  expect((await room.history(a,{}))[0]?.reactions?.items).toMatchObject(expected);
+  expect((await room.history(a,{}))![0]?.reactions?.items).toMatchObject(expected);
   expect(await room.reaction(b,id)).toMatchObject({state:{items:expected}});
   expect((await owner.activityPage(null, 30)).rows).toHaveLength(0);
   await room.reaction(b,id,{emoji:'❤️', active:true});
-  expect((await room.history(a,{}))[0]?.reactions?.items).toMatchObject([{userId:a,emoji:'👍'},{userId:b,emoji:'❤️'}]);
+  expect((await room.history(a,{}))![0]?.reactions?.items).toMatchObject([{userId:a,emoji:'👍'},{userId:b,emoji:'❤️'}]);
   await runInDurableObject(room, (_,state) => {
     state.storage.sql.exec("UPDATE events SET payload = json_remove(payload,'$.change.previous') WHERE kind='message.reaction'");
   });

@@ -166,6 +166,8 @@ const BLOCK_RING = 'has-[button:focus-visible]:outline-2 has-[button:focus-visib
  * friend); on the desktop it has none (it toggles the room's panel).
  * The subtitle is a polite live region, so "กำลังพิมพ์…" is announced as it comes and goes.
  * `below` (the room's connection notice, the password nudge) sits under it, on the same scroll edge.
+ * `replace` (the room's search) takes the place of that whole row, on the phone and the desktop, and leaves
+ * `below` where it is.
  *
  * Not on the phone (desktop spec 5.3): a solid 64 px bar with a `line` under it, `leading` (the room's
  * picture) and the title on the left and `trailing` on the right. The back button is only for a page
@@ -182,6 +184,8 @@ export function NavBar({
   below,
   leading,
   trailing,
+  action,
+  replace,
 }: {
   onBack(): void;
   title?: ReactNode;
@@ -193,6 +197,10 @@ export function NavBar({
   leading?: ReactNode;
   /** Wide only: pinned to the right. */
   trailing?: ReactNode;
+  /** Phone only: one 48 px button in the column on the right. */
+  action?: ReactNode;
+  /** In place of the back button, the title and everything beside it. */
+  replace?: ReactNode;
 }) {
   const bar = useBarChrome('top');
   const layout = useLayout();
@@ -240,7 +248,9 @@ export function NavBar({
     );
     return (
       <>
-        {!empty && (
+        {/* As tall as the bar it stands in for, unless it needs a second row. */}
+        {replace && <header className="relative flex min-h-[64px] items-center border-b border-line bg-bg px-[20px] py-[8px]">{replace}</header>}
+        {!replace && !empty && (
           <header className="relative flex h-[64px] items-center gap-[12px] border-b border-line bg-bg px-[20px]">
             {showBack && <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />}
             {tappable ? (
@@ -270,44 +280,49 @@ export function NavBar({
   return (
     <header className={`relative px-[16px] pt-[calc(env(safe-area-inset-top)_+_8px)] pb-[8px] ${bar.className}`}>
       {bar.backdrop}
-      {/* The empty third column keeps the title centred on the screen, as iOS centres it. The side
+      {/* The third column, empty or not, keeps the title centred on the screen, as iOS centres it. The side
           columns and the row follow the capped back button (BarButton), so at a big text size the
           title's cell, F15's tap target, keeps the width the button gave back. */}
-      <div className="relative grid min-h-[min(3rem,56px)] grid-cols-[min(3rem,56px)_minmax(0,1fr)_min(3rem,56px)] items-center gap-[8px]">
-        <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />
-        {/* `relative` and stretched to the row: the title button's ::after covers this whole cell (F15). */}
-        <div className="relative flex min-w-0 flex-col items-center justify-center self-stretch text-center">
-          {hasTitle && onTitleTap ? (
-            <div
-              data-title-block
-              className={`flex min-h-[44px] max-w-full min-w-0 flex-col items-center justify-center rounded-[12px] px-[12px] has-[button:active]:bg-chip ${BLOCK_RING}`}
-            >
-              <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
-                <button type="button" onClick={onTitleTap} className={`flex min-w-0 items-center gap-[2px] ${TITLE_BUTTON}`}>
-                  <span className="truncate">{title}</span>
-                  <ChevronRight aria-hidden className="size-4 shrink-0 text-sub" />
-                </button>
-                {mutedMark}
-              </h1>
-              <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
-                {subtitle}
-              </p>
-            </div>
-          ) : (
-            <>
-              {hasTitle && (
+      {replace ? (
+        <div className="relative flex min-h-[min(3rem,56px)] items-center">{replace}</div>
+      ) : (
+        <div className="relative grid min-h-[min(3rem,56px)] grid-cols-[min(3rem,56px)_minmax(0,1fr)_min(3rem,56px)] items-center gap-[8px]">
+          <BarButton icon={ChevronLeft} label="กลับ" onClick={onBack} />
+          {/* `relative` and stretched to the row: the title button's ::after covers this whole cell (F15). */}
+          <div className="relative flex min-w-0 flex-col items-center justify-center self-stretch text-center">
+            {hasTitle && onTitleTap ? (
+              <div
+                data-title-block
+                className={`flex min-h-[44px] max-w-full min-w-0 flex-col items-center justify-center rounded-[12px] px-[12px] has-[button:active]:bg-chip ${BLOCK_RING}`}
+              >
                 <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
-                  <span className="truncate">{title}</span>
+                  <button type="button" onClick={onTitleTap} className={`flex min-w-0 items-center gap-[2px] ${TITLE_BUTTON}`}>
+                    <span className="truncate">{title}</span>
+                    <ChevronRight aria-hidden className="size-4 shrink-0 text-sub" />
+                  </button>
                   {mutedMark}
                 </h1>
-              )}
-              <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
-                {subtitle}
-              </p>
-            </>
-          )}
+                <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
+                  {subtitle}
+                </p>
+              </div>
+            ) : (
+              <>
+                {hasTitle && (
+                  <h1 className="flex max-w-full min-w-0 items-center gap-[4px] text-body font-bold text-ink">
+                    <span className="truncate">{title}</span>
+                    {mutedMark}
+                  </h1>
+                )}
+                <p aria-live="polite" className="max-w-full truncate text-caption text-sub">
+                  {subtitle}
+                </p>
+              </>
+            )}
+          </div>
+          {action}
         </div>
-      </div>
+      )}
       {below && <div className="relative mt-[8px]">{below}</div>}
     </header>
   );

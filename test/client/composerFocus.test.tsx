@@ -86,7 +86,7 @@ it('a disabled field is not touched', async () => {
 it('replying focuses the field without scrolling', async () => {
   await mount();
   focus.mockClear();
-  await act(async () => root.render(<Composer {...props({ replyTo: { name: 'a', text: 'hi' } })} />));
+  await act(async () => root.render(<Composer {...props({ replyTo: { id: 'm1', name: 'a', text: 'hi' } })} />));
   expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 });
 

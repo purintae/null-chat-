@@ -37,7 +37,7 @@ it('pins one version, validates both rooms, delivers one frame and commits once 
   const frame = await nextEvents(socket);
   expect(frame.livePair).toBe(true);
   expect(frame.events).toHaveLength(2);
-  const history = await room(dest).history(c.user.id, { limit: 1 });
+  const history = (await room(dest).history(c.user.id, { limit: 1 }))!;
   expect(history).toMatchObject([
     { text: 'original', flags: FORWARDED | WITH_NOTE, forwardedFrom: null },
     { text: 'note', flags: FORWARD_NOTE },
@@ -59,7 +59,7 @@ it('forwards only the chosen picture without the album caption and keeps its byt
   const { token } = await (await begin({ attachmentId: second, note: '' })).json<{ token: string }>();
   expect(await send(token)).toEqual({ status: 'sent' });
   expect(await storageUsed(env)).toBe(PNG().length + PNG(42).length);
-  const [copy] = await room(dest).history(c.user.id, {});
+  const [copy] = (await room(dest).history(c.user.id, {}))!;
   expect(copy!.text).toBeNull();
   expect(copy!.attachments).toHaveLength(1);
   const alias = copy!.attachments[0]!.id;
@@ -133,7 +133,7 @@ it('sweeps abandoned pins, retains committed aliases after a lost ACK and releas
   expect(
     await env.DB.prepare("SELECT count(*) FROM attachments WHERE purpose='pin' AND deleted_at IS NULL").first('count(*)'),
   ).toBe(0);
-  const [copy] = await room(dest).history(c.user.id, {});
+  const [copy] = (await room(dest).history(c.user.id, {}))!;
   const alias = copy!.attachments[0]!.id;
   expect((await get('/api/files/' + alias, c.cookie)).status).toBe(200);
   await room(dest).unsend(a.user.id, copy!.id);

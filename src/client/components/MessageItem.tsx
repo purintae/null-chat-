@@ -3,7 +3,7 @@ import { canReact, useReactions } from './reactions/ReactionContext';
 import { ReactionPills } from './reactions/ReactionPills';
 import { isDoubleTap, type Tap, DOUBLE_TAP_MS } from '../lib/zoom';
 import { Forward, Ellipsis, RefreshCw, Reply, SmilePlus } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { canForward, createLongPress, hasActions, swallowReleaseClick, swipeArmed, swipeMove, swipeOffset, swipeStart, type MessageActions, type SwipeTrack } from '../lib/messageActions';
 import { splitLinks } from '../lib/linkify';
 import type { OutboxStatus } from '../files/outbox';
@@ -15,6 +15,7 @@ import { messageGap } from '../lib/room';
 import type { LocalMessage } from '../store';
 import { FOCUS_RING } from '../ui/Button';
 import { useLayout } from '../ui/layout';
+import { Marked } from '../ui/Marked';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { AttachmentBody, TimePill, UploadLine, type OpenMedia } from './AttachmentBubble';
 
@@ -39,6 +40,8 @@ interface Props {
   status: MsgStatus | null;
   reply: ReplyPreview | null;
   highlighted: boolean;
+  /** The words it was found by, while it is the search's current result: marked wherever the search looks. */
+  words?: string[];
   /** What its menu offers (`messageActions`); reply also allows the swipe. */
   actions: MessageActions;
   /** Its menu is open: the bubble is lifted over the haze. */
@@ -49,6 +52,8 @@ interface Props {
   tabStop: boolean;
   /** What its files are doing (my pending message with files); undefined once it is confirmed. */
   upload: OutboxStatus | undefined;
+  /** Its pictures' thumbs may stay on this device. */
+  keepThumbs?: boolean;
   retryDisabled?: boolean;
   onRetry(): void;
   /** ✕ on a file still being prepared or uploaded. */
@@ -89,6 +94,9 @@ function reducedMotion(): boolean {
  */
 export function MessageItem(p: Props) {
   const { message, mine, actions } = p;
+  // As it was when the bubble came on screen: an older stretch that joins the latest messages does not turn to
+  // this device for pictures that already show, which would blank them for a moment.
+  const [keepThumbs] = useState(p.keepThumbs ?? true);
   // Off the phone the bubble may be narrower than the room is wide (desktop spec 5.3).
   const narrow = useLayout() === 'narrow';
   const capWidth = narrow ? 'max-w-[75%]' : 'max-w-[min(65%,480px)]';
@@ -226,6 +234,8 @@ export function MessageItem(p: Props) {
     e.preventDefault();
   };
   const linked = useMemo(() => (caption === null ? null : splitLinks(caption)), [caption]);
+  const { words } = p;
+  const marked = (text: string) => (words ? <Marked text={text} words={words} /> : text);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.target !== e.currentTarget || !menuable) return;
@@ -296,10 +306,11 @@ export function MessageItem(p: Props) {
           )}
           {hasFiles && (
             <AttachmentBody
-              roomId={message.flags & FORWARDED ? null : message.roomId}
+              roomId={message.flags & FORWARDED || !keepThumbs ? null : message.roomId}
               messageId={message.id}
               mine={mine}
               files={files}
+              words={words}
               tabStop={p.tabStop}
               overlayTime={timeOnMedia ? <TimePill>{timeContent}</TimePill> : null}
               upload={p.upload}
@@ -314,17 +325,17 @@ export function MessageItem(p: Props) {
               <p data-reaction-text="" className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${wide ? `px-[14px] pt-[9px] ${card ? 'pb-[9px]' : ''}` : ''}`}>
                 {linked.map((part, i) =>
                   part.href === null ? (
-                    part.text
+                    <Fragment key={i}>{marked(part.text)}</Fragment>
                   ) : (
                     <a key={i} href={part.href} target="_blank" rel="noopener noreferrer" draggable={false} tabIndex={p.tabStop ? 0 : -1} onClick={onLinkClick} className="cursor-pointer underline">
-                      {part.text}
+                      {marked(part.text)}
                     </a>
                   ),
                 )}
               </p>
             )
           )}
-          {card && <LinkPreviewCard preview={card} mine={mine} tabStop={p.tabStop} time={failed ? null : timeContent} onLinkClick={onLinkClick} />}
+          {card && <LinkPreviewCard preview={card} mine={mine} words={words} tabStop={p.tabStop} time={failed ? null : timeContent} onLinkClick={onLinkClick} />}
           {/* A failed send has no time: it never reached the server (Figma D11). */}
           {/* While its files go there is no time yet (Figma P6): the row keeps its space (invisible) so nothing
               moves at the ack, except under a picture alone, where the time later lands on the picture. */}

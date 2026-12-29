@@ -182,7 +182,7 @@ describe('after a room restore (R51b floor)', () => {
     const r = await stub.eventsSince('bob', lastCursor);
     if (r.reset) throw new Error('unexpected reset');
     expect(r.events.map((e) => e.cursor)).toEqual([lastCursor + 1]);
-    expect((await stub.history('bob', {})).map((m) => m.text)).toEqual(['m1', 'm2', 'm3', 'after']);
+    expect((await stub.history('bob', {}))!.map((m) => m.text)).toEqual(['m1', 'm2', 'm3', 'after']);
   });
 
   it('a second restore keeps cursors monotonic: nothing handed out is ever reused', async () => {
@@ -285,15 +285,15 @@ describe('ChatRoom PITR RPCs', () => {
 
     // Frozen until the abort: nothing is acked and then rolled back.
     expect(await stub.send('alice', { id: uuid(), text: 'lost' })).toEqual({ ok: false, reason: 'invalid' });
-    expect(await stub.edit('alice', (await stub.history('alice', {}))[0]!.id, 'edited')).toMatchObject({ ok: false });
-    expect(await stub.unsend('alice', (await stub.history('alice', {}))[0]!.id)).toMatchObject({ ok: false });
-    expect(await stub.pin('alice', (await stub.history('alice', {}))[0]!.id)).toEqual({ ok: false, reason: 'not_allowed' });
-    expect(await stub.unpin('alice', (await stub.history('alice', {}))[0]!.id)).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await stub.edit('alice', (await stub.history('alice', {}))![0]!.id, 'edited')).toMatchObject({ ok: false });
+    expect(await stub.unsend('alice', (await stub.history('alice', {}))![0]!.id)).toMatchObject({ ok: false });
+    expect(await stub.pin('alice', (await stub.history('alice', {}))![0]!.id)).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await stub.unpin('alice', (await stub.history('alice', {}))![0]!.id)).toEqual({ ok: false, reason: 'not_allowed' });
     await stub.mark('bob', 'read', 1);
     expect(await rejection(stub, (i) => i.setCanSend('bob', false))).toBe(true);
     expect(await rejection(stub, (i) => i.init('x', []))).toBe(true);
     expect((await stub.summary('bob'))!.lastCursor).toBe(1);
-    expect((await stub.history('bob', {})).map((m) => m.text)).toEqual(['kept']);
+    expect((await stub.history('bob', {}))!.map((m) => m.text)).toEqual(['kept']);
 
     // The same instance refuses afterRestore; a restarted one accepts.
     if (!armed.ok) throw new Error('not armed');
@@ -520,7 +520,7 @@ describe('restore routes', () => {
 
     // The restarted room: 3 messages, cursors from before the restore reset, the reload cursor does not.
     const fresh = roomStub(roomId);
-    expect((await fresh.history(b.user.id, {})).map((m) => m.text)).toEqual(['m1', 'm2', 'm3']);
+    expect((await fresh.history(b.user.id, {}))!.map((m) => m.text)).toEqual(['m1', 'm2', 'm3']);
     expect(await fresh.eventsSince(b.user.id, 5)).toEqual({ reset: true });
     expect(await fresh.eventsSince(b.user.id, 6)).toEqual({ reset: false, events: [] });
     sa.ws.send(JSON.stringify({ t: 'send', roomId, id: uuid(), text: 'after' }));

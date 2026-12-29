@@ -13,6 +13,7 @@ import { personMatcher } from '../lib/peopleSearch';
 import { fileUrl, viewAttachments } from '../lib/media';
 import { attachmentPhrase } from '../lib/roomPreview';
 import { isViewable } from '../lib/viewer';
+import { findMessage } from '../oldRange';
 import { useRoomsData, useRoomsList } from '../rooms';
 import { useNav } from '../nav/NavProvider';
 import { useLayout } from '../ui/layout';
@@ -111,7 +112,8 @@ export default function ForwardDialog({ message, attachmentId, onClose }: Props)
   const [online, setOnline] = useState(navigator.onLine !== false);
   const [now, setNow] = useState(Date.now);
   const [revision, setRevision] = useState(message);
-  const original = states[message.roomId]?.messages.get(message.id);
+  const source = states[message.roomId];
+  const original = source && findMessage(source, message.id);
   const latest = original && (original.editedAt ?? 0) >= (revision.editedAt ?? 0) ? original : revision;
   const [frozen, setFrozen] = useState<Message | null>(null);
   const current = frozen ?? latest;
