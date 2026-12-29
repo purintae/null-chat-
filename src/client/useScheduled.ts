@@ -99,6 +99,8 @@ export function useScheduled(o: {
       take(roomId, items);
       if (!alive.current) return items;
       for (const id of givenUp) {
+        // Its sender may have acted on the row while the list was on its way.
+        if (!unwanted.current.get(roomId)?.has(id)) continue;
         if (items.some((m) => m.id === id)) void takeBack(roomId, id);
         else unwanted.current.get(roomId)?.delete(id);
       }
@@ -224,7 +226,9 @@ export function useScheduled(o: {
     async (roomId: string, text: string, sendAt: number, replyToId?: string): Promise<ScheduleOutcome> => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return 'failed';
-      const again = reusable(roomId, t);
+      // One its sender has seen waiting is replaced by the same words only: other words are another message.
+      const found = reusable(roomId, t);
+      const again = found && (!found.seen || found.text === t) ? found : undefined;
       const id = again?.id ?? uuidv7();
       const same = again?.text === t;
       held.current.set(roomId, { id, text: t, sendAt, mixed: !!again && (again.mixed || !same), seen: same && again.seen });
@@ -295,16 +299,20 @@ export function useScheduled(o: {
     [fate, noteRefusal, read, take],
   );
 
+  /** A row its sender acts on is theirs again: it is not taken back any more. Before the request goes out. */
+  const keep = useCallback((roomId: string, id: string) => void unwanted.current.get(roomId)?.delete(id), []);
+
   const reschedule = useCallback(
     (roomId: string, id: string, change: Change): Promise<ScheduleOutcome> => {
       const wanted: Change = { ...change, ...(change.text === undefined ? {} : { text: change.text.trim() }) };
+      keep(roomId, id);
       return command(roomId, id, 'sent', () => api.reschedule(roomId, id, wanted), async (row) => {
         if (!row) return fate(roomId, id, 'sent', 'gone');
         const same = (wanted.text === undefined || row.text === wanted.text) && (wanted.sendAt === undefined || row.sendAt === wanted.sendAt);
         return same ? 'done' : 'unavailable';
       });
     },
-    [command, fate],
+    [command, fate, keep],
   );
 
   const cancelScheduled = useCallback(
@@ -316,11 +324,13 @@ export function useScheduled(o: {
   );
 
   const sendScheduled = useCallback(
-    (roomId: string, id: string) =>
-      command(roomId, id, 'done', () => api.sendScheduled(roomId, id), async (row) =>
+    (roomId: string, id: string) => {
+      keep(roomId, id);
+      return command(roomId, id, 'done', () => api.sendScheduled(roomId, id), async (row) =>
         row ? 'unavailable' : fate(roomId, id, 'done', 'gone'),
-      ),
-    [command, fate],
+      );
+    },
+    [command, fate, keep],
   );
 
   /** What waits in a room, without those that are in the room already (the list can be a moment behind). */

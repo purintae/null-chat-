@@ -324,6 +324,21 @@ describe('a scheduled message its sender has seen waiting', () => {
     expect(cancelled()).toEqual([id]);
   });
 
+  it('is not replaced by scheduling other words', async () => {
+    const id = await seen();
+    apiMock.schedule.mockRejectedValueOnce(offline());
+    apiMock.scheduled.mockRejectedValueOnce(offline());
+    expect(await schedule('คำใหม่', LATER + 60_000)).toBe('unknown');
+    expect(idOf(1)).not.toBe(id);
+    expect(waiting()).toEqual([row({ id })]);
+  });
+
+  it('the same words for another time still replace it, under its id', async () => {
+    const id = await seen();
+    await schedule('ถึงบ้านแล้ว', LATER + 60_000);
+    expect(idOf(1)).toBe(id);
+  });
+
   it('stays seen when the same words are tried again at another time', async () => {
     const id = await seen();
     apiMock.schedule.mockRejectedValueOnce(offline());
@@ -403,6 +418,27 @@ describe('taking a schedule back', () => {
     expect(await run(() => actions().cancelScheduled('r1', 's9'))).toBe('unavailable');
     await settle(100);
     expect(cancelled()).toEqual([id, 's9', id]);
+  });
+
+  it.each([
+    ['reschedule', () => actions().reschedule('r1', idOf(0), { sendAt: LATER + 60_000 })],
+    ['sendScheduled', () => actions().sendScheduled('r1', idOf(0))],
+  ] as const)('stops once its sender acts on the row: %s', async (name, act_) => {
+    const id = await leftOver();
+    // A list asked for before the command, and one asked for while it is on its way.
+    let early!: (v: { items: ScheduledMessage[] }) => void;
+    apiMock.scheduled.mockReturnValueOnce(new Promise((r) => (early = r)));
+    await receive({ t: 'scheduled.changed', roomId: 'r1' });
+    let answer!: (v: { items: ScheduledMessage[] }) => void;
+    apiMock[name].mockReturnValueOnce(new Promise((r) => (answer = r)));
+    let outcome!: Promise<string>;
+    await act(async () => void (outcome = act_()));
+    await act(async () => early({ items: [row({ id })] }));
+    await reload(row({ id }));
+    await act(async () => answer({ items: [row({ id })] }));
+    expect(await outcome).toBe('done');
+    await reload(row({ id }));
+    expect(cancelled()).toEqual([id]);
   });
 
   it('stops at sign-out', async () => {
