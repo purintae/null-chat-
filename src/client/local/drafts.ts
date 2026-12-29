@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useLocal } from './context';
-import { txRequests, type AccountDb, type PendingText } from './db';
+import { txRequests, type AccountDb, type HeldSchedule, type PendingText, type StoredDraft } from './db';
 import { onPageHide, SAVE_DEBOUNCE_MS } from './persist';
 
 const hasText = (text: string) => text.trim() !== '';
@@ -10,6 +10,7 @@ const hasText = (text: string) => text.trim() !== '';
  * the chats list reads (`list`) and the database follow `SAVE_DEBOUNCE_MS` after the last change, or at
  * once on `flush` (leaving the room, the page hiding). Whitespace only is no draft. Closing (sign-out, or
  * another tab deleting the database) cancels what is pending; nothing is written after that.
+ * The schedule that useScheduled holds in a room is in the draft's own record, so the two change in one write.
  */
 export class DraftStore {
   private texts: Readonly<Record<string, string>>;
@@ -21,11 +22,17 @@ export class DraftStore {
   private readonly offHide: () => void;
   private readonly offClose: () => void;
 
+  /** The schedule held in a room, asked at each write: as it was found, until useScheduled answers. */
+  heldIn: (roomId: string) => HeldSchedule | undefined;
+
   constructor(
     private readonly db: AccountDb | null,
     initial: Record<string, string> = {},
+    /** The schedules held when the app ended, by room. */
+    readonly held: Readonly<Record<string, HeldSchedule>> = {},
   ) {
     this.texts = initial;
+    this.heldIn = (roomId) => held[roomId];
     this.offHide = onPageHide(() => this.flush());
     this.offClose = db ? db.onClose(() => this.cancel()) : () => {};
   }
@@ -52,8 +59,23 @@ export class DraftStore {
     this.timer = setTimeout(() => this.flush(), SAVE_DEBOUNCE_MS);
   }
 
-  /** One transaction replaces the draft with a recoverable send. Start it before the
-   * composer can accept the next draft. A late ack never touches the draft store. */
+  /** The schedule held in the room changed: written with the text as it is typed now. Resolves once it is on the device. */
+  save(roomId: string): Promise<void> | undefined {
+    if (this.closed) return;
+    const text = this.get(roomId);
+    this.pending.delete(roomId);
+    return this.commit(roomId, text);
+  }
+
+  /** The same, once the step this is part of is over, unless that step writes the draft itself. */
+  touch(roomId: string): void {
+    if (this.closed) return;
+    this.pending.set(roomId, this.get(roomId));
+    setTimeout(() => this.flush(roomId));
+  }
+
+  /** One transaction replaces the draft with a recoverable send, and what was held beside it goes too. Start it before
+   * the composer can accept the next draft. A late ack never touches the draft store. */
   stage(item: PendingText): Promise<boolean | undefined> | undefined {
     if (this.closed || !this.db) return;
     this.pending.delete(item.roomId);
@@ -120,7 +142,7 @@ export class DraftStore {
     this.pending.clear();
   }
 
-  private commit(roomId: string, text: string): void {
+  private commit(roomId: string, text: string): Promise<void> | undefined {
     const keep = hasText(text);
     if (keep ? this.texts[roomId] !== text : roomId in this.texts) {
       const next = { ...this.texts };
@@ -128,13 +150,13 @@ export class DraftStore {
       else delete next[roomId];
       this.publish(next);
     }
-    if (this.db) {
-      // idb's write shortcuts settle the request together with its transaction.
-      void this.db.run('drafts.write', async (d) => {
-        if (keep) await d.put('drafts', text, roomId);
-        else await d.delete('drafts', roomId);
-      });
-    }
+    const held = this.heldIn(roomId);
+    // idb's write shortcuts settle the request together with its transaction.
+    return this.db?.run('drafts.write', async (d) => {
+      if (held) await d.put('drafts', { text, held }, roomId);
+      else if (keep) await d.put('drafts', text, roomId);
+      else await d.delete('drafts', roomId);
+    });
   }
 
   private publish(next: Record<string, string>): void {
@@ -143,19 +165,29 @@ export class DraftStore {
   }
 }
 
-export async function loadDrafts(db: AccountDb): Promise<Record<string, string>> {
+/** The records by room, each as `pick` reads it; without those it finds nothing in. */
+async function loadRecords<T>(db: AccountDb, pick: (record: StoredDraft) => T | undefined): Promise<Record<string, T>> {
   const out = await db.run('drafts.load', async (d) => {
     const tx = d.transaction('drafts', 'readonly');
     const [keys, values] = await Promise.all([tx.store.getAllKeys(), tx.store.getAll(), tx.done]);
-    const drafts: Record<string, string> = {};
+    const found: Record<string, T> = {};
     keys.forEach((k, i) => {
-      const text = values[i];
-      if (typeof text === 'string' && hasText(text)) drafts[k] = text;
+      const value = pick(values[i]!);
+      if (value !== undefined) found[k] = value;
     });
-    return drafts;
+    return found;
   });
   return out ?? {};
 }
+
+export const loadDrafts = (db: AccountDb): Promise<Record<string, string>> =>
+  loadRecords(db, (record) => {
+    const text = typeof record === 'string' ? record : record.text;
+    return hasText(text) ? text : undefined;
+  });
+
+export const loadHeld = (db: AccountDb): Promise<Record<string, HeldSchedule>> =>
+  loadRecords(db, (record) => (typeof record === 'string' ? undefined : record.held));
 
 const NONE: Readonly<Record<string, string>> = {};
 const noStore = () => () => {};

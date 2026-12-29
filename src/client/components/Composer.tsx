@@ -124,8 +124,9 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
   useLayoutEffect(() => {
     if (!settled) return;
     const emptied = holds(settled.text)(draft);
-    if (emptied) clearDraft();
+    // First, so that the words and what is kept beside them leave the device in one write.
     onSettled(emptied);
+    if (emptied) clearDraft();
   }, [settled]);
 
   // iPhone: a tap that focuses the field makes iOS scroll the whole page to reveal it, and useKeyboardInsets

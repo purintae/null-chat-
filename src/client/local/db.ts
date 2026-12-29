@@ -45,11 +45,22 @@ export interface PendingText {
   silent?: true;
 }
 
+/**
+ * A schedule nobody knows the fate of (useScheduled has the rules), and the words its id stands for: the draft beside
+ * it can have changed since. The one place where words that may be waiting are kept: they were the draft's own.
+ */
+export interface HeldSchedule {
+  id: string;
+  text: string;
+}
+/** A room's draft; `held` only while there is one. */
+export type StoredDraft = string | { text: string; held: HeldSchedule };
+
 export interface LocalSchema extends DBSchema {
   outbox: { key: string; value: PendingText; indexes: { roomId: string } };
   rooms: { key: string; value: StoredRoom };
   messages: { key: [string, number]; value: StoredMessage };
-  drafts: { key: string; value: string };
+  drafts: { key: string; value: StoredDraft };
   thumbs: { key: string; value: StoredThumb; indexes: { roomId: string } };
   meta: { key: 'me' | 'roomList'; value: Me | RoomSummary[] };
 }

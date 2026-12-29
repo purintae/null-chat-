@@ -524,7 +524,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   const {
     scheduled, loadScheduled, nextScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, afterSend, dropHeldId, settledSchedule, ackSettledSchedule,
-  } = useScheduled({ states, current: currentRoom, refreshRooms, connected: status === 'open' });
+  } = useScheduled({ states, current: currentRoom, refreshRooms, connected: status === 'open', drafts: local?.drafts });
 
   const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
   const confirmText = useCallback((id: string) => {
