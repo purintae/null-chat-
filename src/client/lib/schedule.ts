@@ -24,7 +24,8 @@ export function quickTimes(now: number): QuickTime[] {
   // Before six the night is not over: the morning meant is the one of this day.
   const early = d.getHours() < 6;
   return [
-    { key: 'hour', label: 'อีก 1 ชั่วโมง', at: now + 3_600_000 },
+    // `serverNow()` can have half a millisecond, which the server refuses in a time.
+    { key: 'hour', label: 'อีก 1 ชั่วโมง', at: Math.round(now) + 3_600_000 },
     ...(tonight - now >= TONIGHT_MARGIN_MS ? [{ key: 'tonight', label: 'คืนนี้', at: tonight } as const] : []),
     { key: 'morning', label: early ? 'เช้านี้' : 'พรุ่งนี้เช้า', at: atHour(early ? 0 : 1, 8) },
   ];

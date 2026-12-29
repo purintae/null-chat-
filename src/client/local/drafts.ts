@@ -15,6 +15,7 @@ export class DraftStore {
   private texts: Readonly<Record<string, string>>;
   private readonly pending = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
+  private readonly clearListeners = new Set<(roomId: string) => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private readonly offHide: () => void;
@@ -74,6 +75,13 @@ export class DraftStore {
     if (this.closed || (!this.pending.has(roomId) && !(roomId in this.texts))) return;
     this.pending.delete(roomId);
     this.commit(roomId, '');
+    for (const fn of this.clearListeners) fn(roomId);
+  }
+
+  /** `fn` hears of a room whose draft was cleared, by whoever did it. */
+  onCleared(fn: (roomId: string) => void): () => void {
+    this.clearListeners.add(fn);
+    return () => void this.clearListeners.delete(fn);
   }
 
   /** Writes what is pending now (one room, or all). */
@@ -159,12 +167,13 @@ export function useDrafts(): Readonly<Record<string, string>> {
 }
 
 /**
- * The composer's text for a room, kept as a draft (spec 7.3): `[text, set, clear]`. The text is React state
- * at once; `set` stores it after the debounce, `clear` (sent) deletes it at once. Leaving the room (or
- * switching to another) stores what is pending, so the chats list shows it. Without an account context it
- * is plain state.
+ * The composer's text for a room, kept as a draft (spec 7.3): `[text, set, clear, clearIf]`. The text is React
+ * state at once; `set` stores it after the debounce, `clear` (sent) deletes it at once. `clearIf` does so only
+ * for a draft that still is what the caller means, and can be called long after: the room may have been left, or
+ * opened anew, by then. Leaving the room (or switching to another) stores what is pending, so the chats list
+ * shows it. Without an account context it is plain state.
  */
-export function useDraft(roomId: string): [string, (text: string) => void, () => void] {
+export function useDraft(roomId: string): [string, (text: string) => void, () => void, (still: (text: string) => boolean) => void] {
   const store = useLocal()?.drafts ?? null;
   const [state, setState] = useState(() => ({ roomId, text: store?.get(roomId) ?? '' }));
   let text = state.text;
@@ -184,6 +193,17 @@ export function useDraft(roomId: string): [string, (text: string) => void, () =>
     setState({ roomId, text: '' });
     store?.clear(roomId);
   }, [roomId, store]);
+  const clearIf = useCallback(
+    (still: (text: string) => boolean) => {
+      // The store knows what the room's field holds now, this one or a later one.
+      if (store && !still(store.get(roomId))) return;
+      setState((s) => (s.roomId === roomId && still(s.text) ? { roomId, text: '' } : s));
+      store?.clear(roomId);
+    },
+    [roomId, store],
+  );
+  // Cleared from elsewhere: by what the field of an earlier visit to the room began.
+  useEffect(() => store?.onCleared((id) => void (id === roomId && setState({ roomId, text: '' }))), [roomId, store]);
   useEffect(() => () => store?.flush(roomId), [roomId, store]);
-  return [text, set, clear];
+  return [text, set, clear, clearIf];
 }

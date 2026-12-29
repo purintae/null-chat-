@@ -8,14 +8,19 @@ import { quickTimes } from '@/client/lib/schedule';
 import type { RoomActions, RoomsData } from '@/client/rooms';
 import type { ClientMsg, ScheduledMessage } from '@/shared/protocol';
 
-/** The room's commands and data as the shell has them: no screen calls these yet. */
+/** The room's commands and data as the shell has them (the sheet that schedules: scheduleSheet.test.tsx). */
 const probe = vi.hoisted(() => ({ actions: null as unknown, data: null as unknown }));
 vi.mock('@/client/rooms', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/client/rooms')>();
   return {
     ...real,
     useRoomActions: () => (probe.actions = real.useRoomActions()) as RoomActions,
-    useRoomsData: () => (probe.data = real.useRoomsData()) as RoomsData,
+    // The composer answers `settledSchedule` the moment it is set (scheduleSheet.test.tsx): kept from it, the tests can look at it.
+    useRoomsData: () => {
+      const data = real.useRoomsData();
+      probe.data = data;
+      return { ...data, settledSchedule: () => undefined };
+    },
   };
 });
 vi.mock('@/client/files/upload', async (importOriginal) => ({

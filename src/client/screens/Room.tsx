@@ -23,6 +23,7 @@ import { useMessageMenu } from '../components/room/useMessageMenu';
 import { usePages } from '../components/room/usePages';
 import { usePinActions } from '../components/room/usePinActions';
 import { usePinnedBar } from '../components/room/usePinnedBar';
+import { useScheduleSheet } from '../components/room/useScheduleSheet';
 import { usePanel } from '../components/room/usePanel';
 import { useQuotes } from '../components/room/useQuotes';
 import { resultPlace, useRoomSearch } from '../components/room/useRoomSearch';
@@ -84,8 +85,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const forward = useForward();
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
-  const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { react, refreshRooms, currentRoom, loadPins, loadScheduled, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { states, meta, outboxStatus, typingUsers, changeFailures, settledSchedule } = useRoomsData();
+  const { react, refreshRooms, currentRoom, loadPins, loadScheduled, schedule, dropHeldId, ackSettledSchedule, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -590,6 +591,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   // Unsent as this device was told, or as the message says itself when it is asked for only now.
   const target = useComposerTarget((id) => state !== undefined && (isUnsent(state, id) || !!findMessage(state, id)?.deletedAt), roomOpen);
   const { replyId, editing } = target;
+  const time = useScheduleSheet({ roomId });
   /** What the reply shows of its message is kept first: the reply outlives the older stretch it was begun in. */
   function reply(id: string) {
     keepQuote(roomId, id);
@@ -880,16 +882,34 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
               waiting={!summary}
               replyTo={replyTo}
               editing={editing}
-              onSend={(text) => {
-                const ok = send(roomId, text, replyId ?? undefined);
+              onSend={(text, opts) => {
+                const ok = send(roomId, text, replyId ?? undefined, opts);
                 if (ok) sentOff();
                 return ok;
               }}
-              onSendFiles={(files, text) => {
-                const res = sendFiles(roomId, files, text, replyId ?? undefined);
+              onSendFiles={(files, text, opts) => {
+                const res = sendFiles(roomId, files, text, replyId ?? undefined, opts);
                 // The reply stays when nothing was sent (every file refused, no text).
                 if (res.refused.length < files.length || text.trim() !== '') sentOff();
                 return res;
+              }}
+              onSchedule={(text, clear) => {
+                // Nothing that is still on its way may come over the sheet.
+                forgetTrips();
+                time.pick({
+                  text,
+                  choose: (at) => schedule(roomId, text, at, replyId ?? undefined),
+                  done: () => {
+                    clear();
+                    target.clear();
+                  },
+                });
+              }}
+              onEmptied={() => dropHeldId(roomId)}
+              settled={settledSchedule(roomId)}
+              onSettled={(emptied) => {
+                if (emptied && !editing) target.clear();
+                ackSettledSchedule(roomId);
               }}
               onEdit={(id, text) => {
                 // Saved unchanged: nothing to send, and no "แก้ไขแล้ว" on a message that wasn't.
@@ -922,6 +942,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
       {menu.overlay}
       {pinned.sheet}
+      {time.sheet}
       {forward.dialog}
       {drop.over && <DropOverlay name={peerName} />}
       {passwordSheet}

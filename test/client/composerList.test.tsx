@@ -38,6 +38,9 @@ const mount = async (o: Over = {}) => {
     editing: null,
     onSend: () => true,
     onSendFiles: () => ({ refused: [] }),
+    onSchedule: () => {},
+    onEmptied: () => {},
+    onSettled: () => {},
     onEdit: () => true,
     onCancel: () => {},
     onTyping: () => {},
@@ -198,4 +201,22 @@ it('an old message that ends in an empty item is saved as it is when nothing was
   await mount({ onEdit, editing: { id: 'm1', text: '1. นม\n2.' } });
   await submit();
   expect(onEdit).toHaveBeenCalledWith('m1', '1. นม\n2.');
+});
+
+it('says so when the reader empties the field, not when a send or an edit does', async () => {
+  const onEmptied = vi.fn();
+  const el = await mount({ onEmptied });
+  await type(el, 'นม');
+  await submit();
+  expect(el.value).toBe('');
+  expect(onEmptied).not.toHaveBeenCalled();
+  await type(el, 'นม');
+  await act(async () => put(el, 'ไข่', 0, 2));
+  expect(onEmptied).not.toHaveBeenCalled();
+  await act(async () => put(el, '', 0, 3, 'deleteContentBackward'));
+  expect(onEmptied).toHaveBeenCalledTimes(1);
+  await mount({ onEmptied, editing: { id: 'm1', text: 'นม' } });
+  await act(async () => put(el, '', 0, 2, 'deleteContentBackward'));
+  expect(el.value).toBe('');
+  expect(onEmptied).toHaveBeenCalledTimes(1);
 });

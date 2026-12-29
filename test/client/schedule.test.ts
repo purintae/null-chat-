@@ -17,6 +17,9 @@ describe('quickTimes', () => {
       { key: 'morning', label: 'พรุ่งนี้เช้า', at: at(30, 8) },
     ]);
   });
+  it('gives whole milliseconds, which is all the server takes, though its clock is known to half of one', () => {
+    for (const q of quickTimes(at(29, 11, 40) + 0.5)) expect(Number.isInteger(q.at)).toBe(true);
+  });
   it('tonight goes five minutes before eight', () => {
     const keys = (now: number) => quickTimes(now).map((q) => q.key);
     expect(keys(at(29, 19, 55))).toContain('tonight');

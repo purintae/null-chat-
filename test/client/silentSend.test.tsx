@@ -8,7 +8,7 @@ import type { RoomActions } from '@/client/rooms';
 import { DraftStore } from '@/client/local/drafts';
 import { SILENT, type ClientMsg, type RoomEvent } from '@/shared/protocol';
 
-/** The room's commands as the shell has them: there is no button for a silent send yet. */
+/** The room's commands as the shell has them (the button for a silent send: sendOptions.test.tsx). */
 const probe = vi.hoisted(() => ({ actions: null as unknown }));
 vi.mock('@/client/rooms', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/client/rooms')>();
