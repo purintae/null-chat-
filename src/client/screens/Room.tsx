@@ -205,6 +205,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     going,
     visit,
     focusTitle,
+    onMenu: forgetTrips,
   });
   const searchField = useRef<HTMLInputElement>(null);
   const results = useSearchTrips({
