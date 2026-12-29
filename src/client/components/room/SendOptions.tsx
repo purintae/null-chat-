@@ -16,6 +16,7 @@ const composerField = () => document.getElementById('composer');
  */
 export function SendOptions({
   enabled,
+  tooSoon,
   hasFiles,
   onSilent,
   onSchedule,
@@ -23,6 +24,8 @@ export function SendOptions({
 }: {
   /** The button can be pressed, and it sends (not saves an edit). No menu otherwise. */
   enabled: boolean;
+  /** An edit is being saved, or is over just now (Composer): not enabled, and a press that begins now does nothing, however long it lasts. */
+  tooSoon: boolean;
   /** Files are chosen: those can not wait for a time. */
   hasFiles: boolean;
   onSilent(): void;
@@ -40,6 +43,8 @@ export function SendOptions({
 
   /** The finger on the button. A press the browser takes over keeps it: Android's own context menu can come after that. */
   const finger = useRef<number | null>(null);
+  /** The last press on the button began too soon. */
+  const early = useRef(false);
   const [byFinger, setByFinger] = useState(false);
   function openMenu(anchor: HTMLElement, held = false) {
     setByFinger(held);
@@ -48,7 +53,7 @@ export function SendOptions({
   function openHeld() {
     hold.end();
     // Android tells of a held finger twice: with its own context menu, and by the time that passed.
-    if (latest.current.open || !latest.current.enabled || finger.current === null || !root.current) return;
+    if (latest.current.open || !latest.current.enabled || early.current || finger.current === null || !root.current) return;
     // Before the menu is there, as for a bubble: lifting the finger must neither send nor close it.
     swallowReleaseClick(window, finger.current);
     openMenu(root.current, true);
@@ -78,6 +83,7 @@ export function SendOptions({
         onPointerDown={(e) => {
           if (!e.isPrimary) return;
           finger.current = e.pointerType === 'mouse' ? null : e.pointerId;
+          early.current = tooSoon;
           if (enabled && finger.current !== null) hold.down(e.clientX, e.clientY);
         }}
         onPointerMove={(e) => hold.move(e.clientX, e.clientY)}
@@ -86,6 +92,12 @@ export function SendOptions({
           finger.current = null;
         }}
         onPointerCancel={hold.end}
+        // Before the button hears of it: its click would send. A key's click (no `detail`) is no part of that press.
+        onClickCapture={(e) => {
+          if (!early.current || e.detail === 0) return;
+          early.current = false;
+          e.preventDefault();
+        }}
       >
         {children}
         {enabled && <More ref={more} open={open} onOpen={(anchor) => openMenu(anchor)} />}

@@ -48,6 +48,13 @@ interface Props {
 /** A touch that moves farther than this (px) between down and up is a drag, not a tap. */
 const TAP_SLOP = 10;
 
+/**
+ * How long (ms) nothing is sent after an edit is over, unless its writer left it or types. The same button is "ส่ง"
+ * again then, with the draft back in the field, and the second press of a double one on "บันทึก" would send the
+ * friend a half-written message. Half a second is the usual limit of a double click.
+ */
+const AFTER_EDIT_MS = 500;
+
 /** The field holds these words, by what a send would make of it. */
 const holds = (words: string) => (text: string) => dropEmptyItem(text).trim() === words.trim();
 
@@ -92,6 +99,21 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     setError(null);
     area.current?.focus({ preventScroll: true });
   }, [editingId, editingText]);
+  /** ✕ or Escape ended the edit: whoever pressed it knows what the button does now. */
+  const left = useRef(false);
+  /** An edit is over just now, by being saved or because its message is gone. */
+  const [tooSoon, setTooSoon] = useState(false);
+  useLayoutEffect(() => {
+    if (editingId === undefined) return;
+    left.current = false;
+    setTooSoon(false);
+    return () => setTooSoon(!left.current);
+  }, [editingId]);
+  useEffect(() => {
+    if (!tooSoon) return;
+    const timer = setTimeout(() => setTooSoon(false), AFTER_EDIT_MS);
+    return () => clearTimeout(timer);
+  }, [tooSoon]);
   // A new reply takes the focus; new words in the same one do not.
   const replyId = replyTo?.id;
   useEffect(() => {
@@ -194,7 +216,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
 
   function submit(e?: FormEvent, ...opts: [{ silent: true }] | []) {
     e?.preventDefault();
-    if (!sendable || editing?.saving) return;
+    if (!sendable || editing?.saving || tooSoon) return;
     setError(null);
     if (files > 0) {
       // A caption over the limit never gets here (the button is off and the counter is red), so no file is dropped by it.
@@ -222,12 +244,14 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
     }
     if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, finePointer())) {
       e.preventDefault();
-      submit();
+      // A key that is held down goes on for longer than AFTER_EDIT_MS: it is one press.
+      if (!e.repeat) submit();
     }
   }
 
   function cancel() {
     setError(null);
+    left.current = true;
     onCancel();
     // ✕ goes away under a keyboard or mouse user's focus: the field takes it. A tap on a phone
     // that left nothing focused doesn't bring the keyboard up.
@@ -259,6 +283,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           placeholder="พิมพ์ข้อความ"
           onChange={(e) => {
             setText(e.target.value);
+            setTooSoon(false);
             if (!editing && text.trim() && !e.target.value.trim()) onEmptied();
             if (e.target.value.trim() && !editing) onTyping();
           }}
@@ -267,7 +292,8 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           className={`block min-h-[48px] min-w-0 flex-1 resize-none rounded-[24px] border border-field-stroke bg-field-fill px-[18px] py-[11px] text-[length:max(16px,1rem)] leading-[1.412] text-ink placeholder:truncate placeholder:text-placeholder disabled:cursor-not-allowed disabled:bg-surface ${FOCUS_RING}`}
         />
         <SendOptions
-          enabled={sendable && !editing}
+          enabled={sendable && !editing && !tooSoon}
+          tooSoon={tooSoon || editing?.saving === true}
           hasFiles={files > 0}
           onSilent={() => submit(undefined, { silent: true })}
           onSchedule={() => onSchedule(words, () => clearDraftIf(holds(words)))}
