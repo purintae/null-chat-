@@ -109,8 +109,13 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-23 | `95d023ce` | PR #44 continues a typed list on a new line in the room's message field (`- ` or the next number), and leaves an empty last item out of what is sent; messages stay plain text | none |
 | 2026-12-28 | `129b0659` | PR #46 gives the app its own icon (home screen, Android, notifications, install guide) and browser tabs an icon; people who installed before keep the old one until they add the app again | none |
 | 2026-12-29 | `576b1506` | PR #48 adds message search in a room (text, document names and link titles; online only). A result, an old pin or a Reply opens the messages around its target, and quotes show originals that are not loaded | No D1 changes. A search reads the ChatRoom and writes nothing. |
+| 2026-12-29 | `f8135d0a` | PR #51 lets a pin be taken away from the pinned bar itself (hold it, right-click it, or its "…"); PR #50 stops a text recovered after a restart from leaving a gap in the room | none |
 
-The current deploy (`576b1506`, main `5f5c8c5`) passed health, sign-in shell, asset and signed-out API checks, the
+The current deploy (`f8135d0a`, main `ed45ade`) changes client files only and passed health, sign-in shell, asset and
+signed-out API checks. It can roll back to `576b1506` with `npx wrangler rollback 576b1506 --env production`; no
+migrations ran. The D1 recovery reference before it is 2026-12-29T04:27:45Z.
+
+The PR #48 deploy (`576b1506`, main `5f5c8c5`) passed health, sign-in shell, asset and signed-out API checks, the
 search and lookup routes included. It can roll back to `129b0659` with
 `npx wrangler rollback 129b0659 --env production`; no migrations ran and nothing stored changes shape. The D1 recovery
 reference before it is 2026-12-29T03:51:45Z.
