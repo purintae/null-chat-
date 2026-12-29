@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiMock, connect, drop, event, FakeWS, held, leave, msg, openRoom, receive, settle, toasts } from './roomHarness';
+import { apiMock, connect, drop, event, FakeWS, held, leave, msg, nav, openRoom, receive, settle, summary, toasts } from './roomHarness';
 import { ApiError } from '@/client/api';
 import { noteServerTime, resetClock, serverNow } from '@/client/clock';
 import type { PreparedFile } from '@/client/files/resize';
@@ -234,13 +234,102 @@ describe('a normal send after an unknown answer', () => {
     expect(sends().map((f) => f.id)).not.toContain(id);
     expect(cancelled()).toEqual([id]);
   });
+});
 
-  it('nothing is taken back when the message of that id is in the room already', async () => {
+describe('pressing again after the scheduled copy has gone out', () => {
+  /** A schedule of unknown fate whose message then arrives. */
+  async function goneOut(): Promise<string> {
     await open();
     const id = await scheduleUnknown();
-    await event({ cursor: 2, kind: 'message.created', message: msg(2, { id, senderId: 'me' }) });
+    await event({ cursor: 2, kind: 'message.created', message: msg(2, { id, senderId: 'me', text: 'ถึงบ้านแล้ว' }) });
+    return id;
+  }
+  const bubbles = () => document.querySelectorAll('[data-msg-id]').length;
+
+  it('send: the same id, so there is no second message', async () => {
+    const id = await goneOut();
+    const before = bubbles();
+    await sendText('ถึงบ้านแล้ว');
+    expect(sends().map((f) => f.id)).toEqual([id]);
+    expect(bubbles()).toBe(before);
+    expect(cancelled()).toEqual([]);
+    expect(waiting()).toEqual([]);
+  });
+
+  it('schedule: the same id, and the server says that it was sent', async () => {
+    const id = await goneOut();
+    apiMock.schedule.mockRejectedValueOnce(new ApiError(409, 'sent'));
+    expect(await schedule()).toBe('sent');
+    expect(idOf(1)).toBe(id);
+    expect(waiting()).toEqual([]);
+    await schedule();
+    expect(idOf(2)).not.toBe(id);
+  });
+
+  it('other words are another message', async () => {
+    const id = await goneOut();
+    await sendText('คำอื่น');
+    expect(sends()[0]!.id).not.toBe(id);
+    expect(cancelled()).toEqual([]);
+  });
+
+  it('one that was unsent since does not count: the new send would not show', async () => {
+    const id = await goneOut();
+    await event({ cursor: 3, kind: 'message.deleted', id, deletedAt: 3 });
     await sendText('ถึงบ้านแล้ว');
     expect(sends()[0]!.id).not.toBe(id);
+  });
+});
+
+describe('a scheduled message its sender has seen waiting', () => {
+  /** A schedule of unknown fate, then the list shows it, as after a reconnect. */
+  async function seen(over: Partial<ScheduledMessage> = {}): Promise<string> {
+    await open();
+    const id = await scheduleUnknown();
+    await reload(row({ id, ...over }));
+    return id;
+  }
+
+  it('is left alone by a send of other words', async () => {
+    const id = await seen();
+    await sendText('คำอื่น');
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.id).not.toBe(id);
+    expect(cancelled()).toEqual([]);
+    expect(waiting()).toEqual([row({ id })]);
+    // The id was let go: what is scheduled next is another message.
+    await schedule('คำอื่น');
+    expect(idOf(1)).not.toBe(id);
+  });
+
+  it('is left alone by files, with the same words or not', async () => {
+    const id = await seen();
+    await act(async () => void actions().sendFiles('r1', [file], 'ถึงบ้านแล้ว'));
+    await settle(100);
+    expect(sends().map((f) => f.id)).not.toContain(id);
+    expect(cancelled()).toEqual([]);
+    expect(waiting()).toEqual([row({ id })]);
+  });
+
+  it('is taken back by a send of the very same words, under its id', async () => {
+    const id = await seen();
+    await sendText('ถึงบ้านแล้ว');
+    expect(sends().map((f) => f.id)).toEqual([id]);
+    expect(cancelled()).toEqual([id]);
+  });
+
+  it('a row with another time is not the one that was asked for', async () => {
+    const id = await seen({ sendAt: LATER + 60_000 });
+    await sendText('คำอื่น');
+    expect(cancelled()).toEqual([id]);
+  });
+
+  it('stays seen when the same words are tried again at another time', async () => {
+    const id = await seen();
+    apiMock.schedule.mockRejectedValueOnce(offline());
+    apiMock.scheduled.mockRejectedValueOnce(offline());
+    expect(await schedule('ถึงบ้านแล้ว', LATER + 60_000)).toBe('unknown');
+    await sendText('คำอื่น');
     expect(cancelled()).toEqual([]);
   });
 });
@@ -288,6 +377,32 @@ describe('taking a schedule back', () => {
     await act(async () => answer({ items: [] }));
     await reload(row({ id }));
     expect(cancelled()).toEqual([id, id]);
+  });
+
+  it('goes on after a reconnect for a room that is no longer on screen', async () => {
+    await openRoom(held([msg(1)]), { summaries: [summary('r1', 1), summary('r2', 1)], states: { r2: held([msg(1, {}, 'r2')]) } });
+    const id = await scheduleUnknown();
+    apiMock.cancelScheduled.mockRejectedValueOnce(offline());
+    await sendText('คำอื่น');
+    await act(async () => nav.back());
+    await settle();
+    await act(async () => nav.push({ name: 'room', roomId: 'r2' }));
+    await settle();
+    await drop();
+    await settle(5_000);
+    apiMock.scheduled.mockImplementation(async (roomId) => ({ items: roomId === 'r1' ? [row({ id })] : [] }));
+    await connect();
+    await settle();
+    expect(cancelled()).toEqual([id, id]);
+  });
+
+  it('is tried again when a command reads the list and finds the row', async () => {
+    const id = await leftOver();
+    apiMock.cancelScheduled.mockRejectedValueOnce(new ApiError(503, 'unavailable'));
+    apiMock.scheduled.mockResolvedValueOnce({ items: [row({ id }), row({ id: 's9' })] });
+    expect(await run(() => actions().cancelScheduled('r1', 's9'))).toBe('unavailable');
+    await settle(100);
+    expect(cancelled()).toEqual([id, 's9', id]);
   });
 
   it('stops at sign-out', async () => {

@@ -518,7 +518,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
 
   const {
     scheduled, loadScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, takeBackHeld, dropHeldId,
-  } = useScheduled({ states, current: currentRoom, refreshRooms });
+  } = useScheduled({ states, current: currentRoom, refreshRooms, connected: status === 'open' });
 
   const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
   const confirmText = useCallback((id: string) => {
@@ -545,7 +545,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           submit();
         });
       } else submit();
-      takeBackHeld(roomId);
+      takeBackHeld(roomId, id);
       return true;
     },
     [db, heldId, meId, socket, takeBackHeld, unconfirmed, update],
