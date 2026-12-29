@@ -85,7 +85,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const { me, status } = useSession();
   const { rooms, roomsError, staleRooms, isOnline } = useRoomsList();
   const { states, meta, outboxStatus, typingUsers, changeFailures } = useRoomsData();
-  const { react, refreshRooms, currentRoom, loadPins, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
+  const { react, refreshRooms, currentRoom, loadPins, loadScheduled, openRoom, goTo, toLatest, keepQuote, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead } = useRoomActions();
   const { banner, notice: connection } = useConnectionNotice(OFFLINE_TEXT);
   const notice = connection ?? (staleRooms.includes(roomId) && <RefreshNotice onRetry={refreshRooms} />);
   const bottomChrome = useBarChrome('bottom');
@@ -165,6 +165,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   useEffect(() => {
     if (needsPins && status === 'open') void loadPins(roomId);
   }, [needsPins, pinsVersion, status, roomId, loadPins]);
+
+  // My messages that wait for their time: asked for when the room opens, and again after a reconnect.
+  useEffect(() => {
+    if (status === 'open') void loadScheduled(roomId);
+  }, [status, roomId, loadScheduled]);
 
   // Two lists: the latest messages (`live`), which say what is new, read and last, and the ones on screen
   // (`shown`), which are an older stretch of the room after going far back (`old`, oldRange.ts).

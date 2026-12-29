@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { ActivityPage } from '@/shared/activity';
 import type { ReactionState } from '@/shared/reactions';
-import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, SearchResult, ServerMsg } from '@/shared/protocol';
+import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, ScheduledMessage, SearchResult, ServerMsg } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import type { FriendLists, HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
@@ -32,6 +32,11 @@ const apiMock = vi.hoisted(() => ({
   activitySeen: vi.fn(async () => null),
   sessions: vi.fn(async () => []),
   sentTexts: vi.fn<(roomId: string, ids: string[]) => Promise<Message[]>>(async () => []),
+  scheduled: vi.fn<(roomId: string) => Promise<{ items: ScheduledMessage[] }>>(),
+  schedule: vi.fn<(roomId: string, id: string, m: { text: string; sendAt: number; replyToId?: string }) => Promise<{ items: ScheduledMessage[] }>>(),
+  reschedule: vi.fn<(roomId: string, id: string, change: { text?: string; sendAt?: number }) => Promise<{ items: ScheduledMessage[] }>>(),
+  cancelScheduled: vi.fn<(roomId: string, id: string) => Promise<{ items: ScheduledMessage[] }>>(),
+  sendScheduled: vi.fn<(roomId: string, id: string) => Promise<{ items: ScheduledMessage[] }>>(),
 }));
 export { apiMock };
 vi.mock('@/client/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/client/api')>()), api: apiMock }));
@@ -211,6 +216,9 @@ beforeEach(() => {
   apiMock.pin.mockReset();
   apiMock.unpin.mockReset();
   apiMock.reactions.mockReset();
+  for (const call of [apiMock.scheduled, apiMock.schedule, apiMock.reschedule, apiMock.cancelScheduled, apiMock.sendScheduled]) {
+    call.mockReset().mockResolvedValue({ items: [] });
+  }
   spies.push(
     vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
       if (!isScroller(this)) return 0;
@@ -268,6 +276,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+/** Takes the shell away, as a sign-out does, while the test goes on. */
+export const leave = () => act(async () => root.unmount());
 /** Lets `ms` pass, with what it starts. */
 export const settle = (ms = 1_500) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 /** Two animation frames and what they start. */

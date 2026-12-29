@@ -2,7 +2,7 @@ import type { StartForward, StartResult, ForwardResult } from '@/shared/forward'
 import type { ReactionState } from '@/shared/reactions';
 import type { ActivityPage } from '@/shared/activity';
 import type { AttachmentKind } from '@/shared/files';
-import type { Message, RoomPins, RoomSummary, SearchResult } from '@/shared/protocol';
+import type { Message, RoomPins, RoomSummary, ScheduledMessage, SearchResult } from '@/shared/protocol';
 import type { Me, Peer } from '@/shared/types';
 import { noteServerTime } from './clock';
 
@@ -58,6 +58,9 @@ const post = <T>(p: string, b?: unknown) => call<T>('POST', p, b ?? {});
 const patch = <T>(p: string, b: unknown) => call<T>('PATCH', p, b);
 const del = <T>(p: string) => call<T>('DELETE', p);
 const enc = encodeURIComponent;
+
+const scheduledCall = (method: string, roomId: string, path = '', body?: unknown) =>
+  call<{ items: ScheduledMessage[] }>(method, `/rooms/${enc(roomId)}/scheduled${path}`, body, AbortSignal.timeout(10_000));
 
 export interface SessionInfo {
   id: string;
@@ -155,6 +158,13 @@ export const api = {
   pin: (roomId: string, id: string, replace?: string) =>
     call<RoomPins>('PUT', `/rooms/${enc(roomId)}/pins/${enc(id)}`, { replace }, AbortSignal.timeout(10_000)),
   unpin: (roomId: string, id: string) => call<RoomPins>('DELETE', `/rooms/${enc(roomId)}/pins/${enc(id)}`, undefined, AbortSignal.timeout(10_000)),
+  /** My messages waiting in a room; every write answers with that list as it is after it. */
+  scheduled: (roomId: string) => scheduledCall('GET', roomId),
+  schedule: (roomId: string, id: string, body: { text: string; sendAt: number; replyToId?: string }) =>
+    scheduledCall('PUT', roomId, `/${enc(id)}`, body),
+  reschedule: (roomId: string, id: string, body: { text?: string; sendAt?: number }) => scheduledCall('PATCH', roomId, `/${enc(id)}`, body),
+  cancelScheduled: (roomId: string, id: string) => scheduledCall('DELETE', roomId, `/${enc(id)}`),
+  sendScheduled: (roomId: string, id: string) => scheduledCall('POST', roomId, `/${enc(id)}/send`, {}),
   sentTexts: (roomId: string, ids: string[]) => post<Message[]>(`/rooms/${enc(roomId)}/sent-texts`, { ids }),
   /** My notifications for one room (spec 6.4). 204 No Content: resolves with nothing. */
   setRoomNotify: (roomId: string, notify: RoomSummary['notify']) => patch<null>(`/rooms/${enc(roomId)}/notify`, { notify }),
