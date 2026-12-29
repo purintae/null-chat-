@@ -131,7 +131,7 @@ export function MessageItem(p: Props) {
     <>
       {!deleted && message.editedAt !== null && <span>แก้ไขแล้ว</span>}
       {/* Only the sender is told: to the friend it is a message like any other. */}
-      {mine && !!(message.flags & SILENT) && (
+      {!deleted && mine && !!(message.flags & SILENT) && (
         <span className="flex items-center">
           <BellOff aria-hidden className="size-[12px] shrink-0" />
           <span className="sr-only">ส่งแบบเงียบ</span>

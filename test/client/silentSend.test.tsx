@@ -80,6 +80,16 @@ it('the friend sees nothing special', async () => {
   expect(srWords(bubble('r1-m2'))).not.toContain('ส่งแบบเงียบ');
 });
 
+it('an unsent silent message loses its mark', async () => {
+  await openRoom(held([msg(1, { senderId: 'me', flags: SILENT })]));
+  expect(marked(bubble('r1-m1'))).toBe(true);
+  await receive({ t: 'events', roomId: 'r1', events: [{ cursor: 2, kind: 'message.deleted', id: 'r1-m1', deletedAt: Date.now() }] });
+  await settle(100);
+  const row = document.getElementById('msg-r1-m1')!;
+  expect(marked(row)).toBe(false);
+  expect(srWords(row)).not.toContain('ส่งแบบเงียบ');
+});
+
 it('retry after a nack is silent again', async () => {
   await openRoom(held([msg(1)]));
   await act(async () => void actions().send('r1', 'ลองอีกที', undefined, { silent: true }));
