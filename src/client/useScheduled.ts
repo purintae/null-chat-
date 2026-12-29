@@ -13,16 +13,16 @@ export type ScheduleOutcome = 'done' | 'failed' | 'full' | 'sent' | 'gone' | 'un
 
 type Change = { text?: string; sendAt?: number };
 type Items = readonly ScheduledMessage[];
-/**
- * The latest try under a held id. `mixed`: the tries had different words, and either may be the one that waits.
- * `seen`: a list has shown it waiting, so its sender knows that it is scheduled.
- */
+/** A text whose schedule may or may not have got through: its id, and how many requests for it are on their way. */
 interface Held {
   id: string;
   text: string;
-  sendAt: number;
-  mixed: boolean;
-  seen: boolean;
+  busy: number;
+}
+/** A held id whose schedule turned out to have worked, by a list or the room: the field may still have its words. */
+export interface SettledSchedule {
+  id: string;
+  text: string;
 }
 
 const NONE: Items = [];
@@ -51,11 +51,15 @@ export function useScheduled(o: {
   /** How many lists each room has taken: one that was asked for before the newest is out of date. */
   const taken = useRef(new Map<string, number>());
   /**
-   * The id of a text being scheduled, until it is known what became of it. Trying again replaces it, and a normal
-   * send of the same words with it keeps the room from taking the scheduled copy too.
+   * The text being scheduled in a room, only while nobody knows whether it got through. Its id stands for these
+   * words alone: sent or scheduled again they keep it, so the room takes one of the two.
    */
   const held = useRef(new Map<string, Held>());
-  /** By room, schedules that a normal send replaced and whose cancel has had no definite answer. */
+  const [settled, setSettled] = useState<Record<string, SettledSchedule>>({});
+  /** The lists as they are shown, for a command that ends with no answer. */
+  const shown = useRef(lists);
+  shown.current = lists;
+  /** By room, schedules that other words or files replaced and whose cancel has had no definite answer. */
   const unwanted = useRef(new Map<string, Set<string>>());
   const alive = useRef(true);
   useEffect(() => {
@@ -63,18 +67,42 @@ export function useScheduled(o: {
     return () => void (alive.current = false);
   }, []);
 
-  const take = useCallback((roomId: string, items: Items): void => {
-    if (!alive.current) return;
+  /**
+   * Lets go of the held id when `items` has it or the room has its message: the schedule worked, so nothing is taken
+   * back and the screen is told. While a request for it is on its way, that request's own answer decides.
+   */
+  const settle = useCallback((roomId: string, items?: Items): void => {
     const h = held.current.get(roomId);
-    const row = h && items.find((m) => m.id === h.id);
-    if (h && row) {
-      // Seen, and now with other words: edited on purpose, here or elsewhere. It is not ours to take back any more.
-      if (h.seen && row.text !== h.text) held.current.delete(roomId);
-      else if (row.text === h.text && row.sendAt === h.sendAt) held.current.set(roomId, { ...h, mixed: false, seen: true });
-    }
-    taken.current.set(roomId, (taken.current.get(roomId) ?? 0) + 1);
-    setLists((all) => (sameList(all[roomId] ?? NONE, items) ? all : { ...all, [roomId]: items }));
+    if (!alive.current || !h || h.busy > 0) return;
+    const room = latest.current.current(roomId);
+    const inRoom = room && (room.messages.get(h.id)?.status === 'sent' || isUnsent(room, h.id));
+    if (!inRoom && !items?.some((m) => m.id === h.id)) return;
+    held.current.delete(roomId);
+    setSettled((all) => ({ ...all, [roomId]: { id: h.id, text: h.text } }));
   }, []);
+
+  const { states } = o;
+  useEffect(() => {
+    for (const roomId of held.current.keys()) settle(roomId);
+  }, [states, settle]);
+
+  const ackSettledSchedule = useCallback((roomId: string): void => {
+    setSettled((all) => {
+      if (!all[roomId]) return all;
+      const { [roomId]: _, ...rest } = all;
+      return rest;
+    });
+  }, []);
+
+  const take = useCallback(
+    (roomId: string, items: Items): void => {
+      if (!alive.current) return;
+      settle(roomId, items);
+      taken.current.set(roomId, (taken.current.get(roomId) ?? 0) + 1);
+      setLists((all) => (sameList(all[roomId] ?? NONE, items) ? all : { ...all, [roomId]: items }));
+    },
+    [settle],
+  );
 
   /** Takes back a schedule nobody wants; how it went is told to no one, and a row left over shows in the list. */
   const takeBack = useCallback(
@@ -174,51 +202,41 @@ export function useScheduled(o: {
 
   // ---- the held id ------------------------------------------------------------
 
-  /** Whether the room has this message: its fate is known. A send of mine that is still pending does not count. */
-  const settled = useCallback((roomId: string, id: string) => latest.current.current(roomId)?.messages.get(id)?.status === 'sent', []);
+  const letGo = useCallback((roomId: string, id: string) => {
+    if (held.current.get(roomId)?.id === id) held.current.delete(roomId);
+  }, []);
 
-  /**
-   * The held entry whose id these words may go under again: the room takes an id once, so there is no second copy.
-   * With other words not once the room has the message, and never with one unsent since: they would not show.
-   */
-  const reusable = useCallback(
-    (roomId: string, text: string): Held | undefined => {
+  /** Other words took its place, or a send used its id: the schedule is taken back. */
+  const giveUp = useCallback(
+    (roomId: string) => {
       const h = held.current.get(roomId);
-      const room = latest.current.current(roomId);
-      if (!h || (room && isUnsent(room, h.id))) return undefined;
-      return (h.text === text && !h.mixed) || !settled(roomId, h.id) ? h : undefined;
+      if (!h) return;
+      held.current.delete(roomId);
+      const ids = unwanted.current.get(roomId) ?? new Set<string>();
+      unwanted.current.set(roomId, ids.add(h.id));
+      void takeBack(roomId, h.id);
     },
-    [settled],
+    [takeBack],
   );
 
   /** The id a normal send of these words (no files) must use, so that only one of the two arrives. */
   const heldId = useCallback(
     (roomId: string, text: string): string | undefined => {
-      const h = reusable(roomId, text);
-      return h && h.text === text && !h.mixed ? h.id : undefined;
+      settle(roomId);
+      const h = held.current.get(roomId);
+      return h?.text === text ? h.id : undefined;
     },
-    [reusable],
+    [settle],
   );
 
-  const letGo = useCallback((roomId: string, id: string) => {
-    if (held.current.get(roomId)?.id === id) held.current.delete(roomId);
-  }, []);
-
-  /**
-   * A normal send has gone out in this room, under `sentId` (none for files). The schedule is taken back, unless
-   * its sender has seen it waiting and this is not that message.
-   */
-  const takeBackHeld = useCallback(
-    (roomId: string, sentId?: string) => {
-      const h = held.current.get(roomId);
-      if (!h) return;
-      held.current.delete(roomId);
-      if (settled(roomId, h.id) || (h.seen && h.id !== sentId)) return;
-      const ids = unwanted.current.get(roomId) ?? new Set<string>();
-      unwanted.current.set(roomId, ids.add(h.id));
-      void takeBack(roomId, h.id);
+  /** A normal send has gone out in this room, under the held id or another. */
+  const afterSend = useCallback(
+    (roomId: string) => {
+      settle(roomId);
+      giveUp(roomId);
+      ackSettledSchedule(roomId);
     },
-    [settled, takeBack],
+    [ackSettledSchedule, giveUp, settle],
   );
 
   const dropHeldId = useCallback((roomId: string) => void held.current.delete(roomId), []);
@@ -229,12 +247,13 @@ export function useScheduled(o: {
     async (roomId: string, text: string, sendAt: number, replyToId?: string): Promise<ScheduleOutcome> => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return 'failed';
-      // One its sender has seen waiting is replaced by the same words only: other words are another message.
-      const found = reusable(roomId, t);
-      const again = found && (!found.seen || found.text === t) ? found : undefined;
-      const id = again?.id ?? uuidv7();
-      const same = again?.text === t;
-      held.current.set(roomId, { id, text: t, sendAt, mixed: !!again && (again.mixed || !same), seen: same && again.seen });
+      settle(roomId);
+      if (held.current.get(roomId)?.text !== t) giveUp(roomId);
+      ackSettledSchedule(roomId);
+      const h = held.current.get(roomId) ?? { id: uuidv7(), text: t, busy: 0 };
+      held.current.set(roomId, h);
+      h.busy++;
+      const { id } = h;
       asked.current.add(roomId);
       try {
         take(roomId, (await api.schedule(roomId, id, { text: t, sendAt, ...(replyToId ? { replyToId } : {}) })).items);
@@ -249,14 +268,22 @@ export function useScheduled(o: {
         }
         if (!alive.current) return 'unknown';
         const items = await read(roomId);
-        if (!items) return 'unknown';
+        h.busy--;
+        if (!items) {
+          // A list that came meanwhile may have shown it.
+          settle(roomId, shown.current[roomId]);
+          return 'unknown';
+        }
         // Not there is not the end of it: the request may still arrive, so the id is kept.
-        if (!items.some((m) => m.id === id && m.text === t && m.sendAt === sendAt)) return 'failed';
+        if (!items.some((m) => m.id === id && m.text === t && m.sendAt === sendAt)) {
+          settle(roomId);
+          return 'failed';
+        }
         letGo(roomId, id);
         return 'done';
       }
     },
-    [letGo, noteRefusal, read, reusable, take],
+    [ackSettledSchedule, giveUp, letGo, noteRefusal, read, settle, take],
   );
 
   /** For a row that is gone: what became of the message, by whether the room has it. */
@@ -336,8 +363,9 @@ export function useScheduled(o: {
     [command, fate, keep],
   );
 
+  const settledSchedule = useCallback((roomId: string): SettledSchedule | undefined => settled[roomId], [settled]);
+
   /** What waits in a room, without those that are in the room already (the list can be a moment behind). */
-  const { states } = o;
   const scheduled = useCallback(
     (roomId: string): Items => {
       const items = lists[roomId] ?? NONE;
@@ -357,7 +385,9 @@ export function useScheduled(o: {
     cancelScheduled,
     sendScheduled,
     heldId,
-    takeBackHeld,
+    afterSend,
     dropHeldId,
+    settledSchedule,
+    ackSettledSchedule,
   };
 }

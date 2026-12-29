@@ -91,6 +91,8 @@ export interface RoomActions {
   sendScheduled(roomId: string, id: string): Promise<ScheduleOutcome>;
   /** The field was emptied: what is written next is another message. */
   dropHeldId(roomId: string): void;
+  /** The screen has dealt with `settledSchedule`. */
+  ackSettledSchedule(roomId: string): void;
   openRoom(roomId: string): Promise<void>;
   /**
    * Has a message on screen's list, however old: with the latest ones when it is loaded there (an older
@@ -162,6 +164,8 @@ export interface RoomsData {
   changeFailures: Record<string, number>;
   /** My messages that wait for their time in a room; empty until `loadScheduled`. */
   scheduled(roomId: string): readonly ScheduledMessage[];
+  /** A schedule that had no answer and turned out to have worked: its words may still be in the field. */
+  settledSchedule(roomId: string): { id: string; text: string } | undefined;
 }
 
 /**
@@ -517,7 +521,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   // ---- sending --------------------------------------------------------------
 
   const {
-    scheduled, loadScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, takeBackHeld, dropHeldId,
+    scheduled, loadScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, afterSend, dropHeldId, settledSchedule, ackSettledSchedule,
   } = useScheduled({ states, current: currentRoom, refreshRooms, connected: status === 'open' });
 
   const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
@@ -545,10 +549,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           submit();
         });
       } else submit();
-      takeBackHeld(roomId, id);
+      afterSend(roomId);
       return true;
     },
-    [db, heldId, meId, socket, takeBackHeld, unconfirmed, update],
+    [afterSend, db, heldId, meId, socket, unconfirmed, update],
   );
 
   // ---- messages with files: the outbox keeps the uploads, the store shows the pending message ----
@@ -581,10 +585,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, silent: m.silent, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
         );
       }
-      if (res.messages.length > 0) takeBackHeld(roomId);
+      if (res.messages.length > 0) afterSend(roomId);
       return { refused: res.refused };
     },
-    [meId, outbox, takeBackHeld, update],
+    [afterSend, meId, outbox, update],
   );
 
   const cancelSend = useCallback(
@@ -875,13 +879,13 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   const { react, display } = useReactionWrites(states, meId, status === 'open', update);
   const { loadPins, pin, unpin } = usePins({ current: currentRoom, online: status === 'open', update, refreshRooms });
   const actions = useMemo<RoomActions>(
-    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
-    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
+    () => ({ refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, ...travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react }),
+    [refreshRooms, currentRooms, currentRoom, loadPins, pin, unpin, loadScheduled, schedule, reschedule, cancelScheduled, sendScheduled, dropHeldId, ackSettledSchedule, openRoom, travel, send, sendFiles, cancelSend, retry, edit, unsend, typing, setViewing, markRead, setNotify, react],
   );
   const list = useMemo<RoomsList>(() => ({ rooms, roomsError, staleRooms, isOnline }), [rooms, roomsError, staleRooms, isOnline]);
   const data = useMemo<RoomsData>(
-    () => ({ states: display, meta, outboxStatus, typingUsers, changeFailures, scheduled }),
-    [display, meta, outboxStatus, typingUsers, changeFailures, scheduled],
+    () => ({ states: display, meta, outboxStatus, typingUsers, changeFailures, scheduled, settledSchedule }),
+    [display, meta, outboxStatus, typingUsers, changeFailures, scheduled, settledSchedule],
   );
   return (
     <ActionsContext.Provider value={actions}>
