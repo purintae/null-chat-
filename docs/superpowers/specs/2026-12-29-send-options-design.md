@@ -1,8 +1,8 @@
 # Null[Chat] — ส่งเงียบและตั้งเวลาส่ง
 
-**Design Spec V.0.1 · Jean อนุมัติแล้ว · แผน 4 รอบ 4.1 · Direct Chat · 29 ธันวาคม 2569**
+**Design Spec V.0.1 · ขึ้น Production แล้ว · แผน 4 รอบ 4.1 · Direct Chat · 29 ธันวาคม 2569**
 
-**สถานะ 29 ธ.ค. 2569** เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-29-send-options-plan.md) ดู[ผลทดสอบ](#ผลทดสอบ-local) และ[บันทึกการตัดสินใจระหว่างทำ](../plans/2026-12-29-send-options-plan-execution-ledger.md) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `d44a25e4` จาก [PR #53](https://github.com/purintae/null-chat-/pull/53) จุดย้อนกลับ `1865e9e6` ไม่มี migration Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ไม่ได้แยกผลรายข้อ จึงยังไม่ถือว่ามีผล VoiceOver ยังไม่ขึ้น Production
+**สถานะ 29 ธ.ค. 2569** เขียนและทดสอบใน Local แล้วตาม[แผน](../plans/2026-12-29-send-options-plan.md) ดู[ผลทดสอบ](#ผลทดสอบ-local) และ[บันทึกการตัดสินใจระหว่างทำ](../plans/2026-12-29-send-options-plan-execution-ledger.md) ขึ้น [Dev](https://null-chat-dev.purin-tae1997.workers.dev) แล้วในรุ่น `d44a25e4` จาก [PR #53](https://github.com/purintae/null-chat-/pull/53) จุดย้อนกลับ `1865e9e6` ไม่มี migration Jean ลองบน iPhone แล้วแจ้งว่าผ่าน ไม่ได้แยกผลรายข้อ จึงยังไม่ถือว่ามีผล VoiceOver ขึ้น [Production](https://chatbynull.site) แล้วในรุ่น `077ec922`
 
 กดค้างที่ปุ่มส่งแล้วเลือกได้ว่าจะส่งแบบเงียบหรือตั้งเวลาส่ง ข้อความที่ตั้งเวลาไว้ดู แก้ เปลี่ยนเวลา ส่งเลย หรือยกเลิกได้จากแถบ “รอส่ง” เหนือช่องพิมพ์
 

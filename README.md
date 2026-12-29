@@ -110,8 +110,15 @@ rows come from `npx wrangler deployments list --env production` and the merged P
 | 2026-12-28 | `129b0659` | PR #46 gives the app its own icon (home screen, Android, notifications, install guide) and browser tabs an icon; people who installed before keep the old one until they add the app again | none |
 | 2026-12-29 | `576b1506` | PR #48 adds message search in a room (text, document names and link titles; online only). A result, an old pin or a Reply opens the messages around its target, and quotes show originals that are not loaded | No D1 changes. A search reads the ChatRoom and writes nothing. |
 | 2026-12-29 | `f8135d0a` | PR #51 lets a pin be taken away from the pinned bar itself (hold it, right-click it, or its "…"); PR #50 stops a text recovered after a restart from leaving a gap in the room | none |
+| 2026-12-29 | `077ec922` | PR #53 adds two ways to send behind a hold on the send button: silently (no push, no banner) and at a set time (texts only; they wait in the sender's hub, with a bar and a list over the composer, and a notice when one can not be sent). For half a second after an edit is saved, the send button does nothing | No D1 changes. UserHub adds a `scheduled` table on initialization and uses its alarm. |
 
-The current deploy (`f8135d0a`, main `ed45ade`) changes client files only and passed health, sign-in shell, asset and
+The current deploy (`077ec922`, main `944573b`) passed health, sign-in shell, asset and signed-out API checks, the
+scheduled routes included. It can roll back to `f8135d0a` with `npx wrangler rollback f8135d0a --env production`; no
+migrations ran. The D1 recovery reference before it is 2026-12-29T10:53:59Z. **Prefer a corrective deploy:** scheduled
+messages do not go out while an older Worker runs. The hubs' `scheduled` tables stay, and after moving forward again a
+hub takes them up when it next wakes; a message more than an hour late by then is marked as not sent, and its sender is told.
+
+The PR #51 deploy (`f8135d0a`, main `ed45ade`) changes client files only and passed health, sign-in shell, asset and
 signed-out API checks. It can roll back to `576b1506` with `npx wrangler rollback 576b1506 --env production`; no
 migrations ran. The D1 recovery reference before it is 2026-12-29T04:27:45Z.
 
