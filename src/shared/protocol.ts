@@ -10,6 +10,9 @@ export type Entity = {
   userId?: string;
 };
 
+/** `Message.flags` bit: sent without a push or banner. Bits 1, 2 and 4 belong to forwarding (shared/forward.ts). */
+export const SILENT = 8;
+
 export interface Message {
   id: string;
   roomId: string;
@@ -70,7 +73,7 @@ export type RoomEvent =
 export type ClientMsg =
   | { t: 'activity.view'; visible: boolean }
   | { t: 'hello'; cursors: Record<string, number> }
-  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string; attachmentIds?: string[] }
+  | { t: 'send'; roomId: string; id: string; text: string; replyToId?: string; attachmentIds?: string[]; silent?: boolean }
   | { t: 'edit'; roomId: string; id: string; text: string }
   | { t: 'unsend'; roomId: string; id: string }
   | { t: 'read'; roomId: string; seq: number }

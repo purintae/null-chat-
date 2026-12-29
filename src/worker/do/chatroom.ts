@@ -6,7 +6,7 @@ import { ReactionOutbox, validEmoji, type ReactionResult } from './reactions';
 import { DurableObject } from 'cloudflare:workers';
 import type { Attachment, LinkPreview } from '../../shared/files';
 import { ATTACHMENTS_PER_MESSAGE, HISTORY_DEFAULT, HISTORY_MAX, MESSAGE_MAX, PINS_MAX, SEARCH_PAGE, SYNC_GAP_MAX } from '../../shared/limits';
-import type { Message, RoomEvent, RoomPins, SearchResult } from '../../shared/protocol';
+import { SILENT, type Message, type RoomEvent, type RoomPins, type SearchResult } from '../../shared/protocol';
 import type { Env } from '../env';
 import { deleteAttachments, deletePreviewImages, storageLimits, storePreviewImage, storageUsed } from '../files/service';
 import { fetchLinkPreview, fetchPreviewImage, firstUrl } from '../preview/fetch';
@@ -194,7 +194,7 @@ export class ChatRoom extends DurableObject<Env> {
    */
   async send(
     userId: string,
-    input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] },
+    input: { id: string; text: string; replyToId?: string; attachments?: Attachment[]; silent?: boolean },
   ): Promise<SendResult> {
     // A restore is armed: refused (the device shows the message as failed; the user sends it again), never acked and then rolled back.
     if (this.frozen) return { ok: false, reason: 'invalid' };
@@ -231,10 +231,11 @@ export class ChatRoom extends DurableObject<Env> {
 
       const cursor = this.nextCursor();
       const createdAt = Date.now();
+      const flags = input.silent ? SILENT : 0;
       sql.exec(
         `INSERT INTO messages (id, seq, sender_id, type, text, entities, attachment_ids, attachments, reply_to_id,
                                flags, link_preview, created_at)
-         VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, 0, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, NULL, ?)`,
         input.id,
         cursor,
         userId,
@@ -243,6 +244,7 @@ export class ChatRoom extends DurableObject<Env> {
         JSON.stringify(files.map((f) => f.id)),
         JSON.stringify(files),
         input.replyToId ?? null,
+        flags,
         createdAt,
       );
       const message: Message = {
@@ -258,7 +260,7 @@ export class ChatRoom extends DurableObject<Env> {
         replyToId: input.replyToId ?? null,
         forwardedFrom: null,
         threadId: null,
-        flags: 0,
+        flags,
         linkPreview: null,
         createdAt,
         editedAt: null,

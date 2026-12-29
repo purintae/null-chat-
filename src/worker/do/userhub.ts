@@ -13,6 +13,7 @@ import { PBKDF2_ITERATIONS, PRESENCE_CACHE_TTL_MS, SESSION_IDLE_REVOKE_MS } from
 import {
   CLOSE_POLICY,
   CLOSE_SESSION_REVOKED,
+  SILENT,
   type ClientMsg,
   type RoomEvent,
   type ServerMsg,
@@ -138,7 +139,8 @@ function parseClientMsg(data: string | ArrayBuffer): ClientMsg | null {
       return isStr(m.roomId) &&
         isStr(m.id) &&
         isStr(m.text) &&
-        (m.attachmentIds === undefined || (Array.isArray(m.attachmentIds) && m.attachmentIds.every(isStr)))
+        (m.attachmentIds === undefined || (Array.isArray(m.attachmentIds) && m.attachmentIds.every(isStr))) &&
+        (m.silent === undefined || typeof m.silent === 'boolean')
         ? (v as ClientMsg)
         : null;
     case 'edit':
@@ -601,8 +603,9 @@ export class UserHub extends DurableObject<Env> {
     try {
       if (!userId) throw new Error('no user');
       const room = this.env.CHAT_ROOM.get(this.env.CHAT_ROOM.idFromName(msg.roomId));
-      const input: { id: string; text: string; replyToId?: string; attachments?: Attachment[] } = { id: msg.id, text: msg.text };
+      const input: { id: string; text: string; replyToId?: string; attachments?: Attachment[]; silent?: boolean } = { id: msg.id, text: msg.text };
       if (typeof msg.replyToId === 'string') input.replyToId = msg.replyToId;
+      if (msg.silent) input.silent = true;
       const fileIds = msg.attachmentIds ?? [];
       let flipped: string[] = [];
       if (fileIds.length > 0) {
@@ -963,6 +966,8 @@ export class UserHub extends DurableObject<Env> {
         event.cursor,
       );
       if (event.kind !== 'message.created') return;
+      // Sent silently: it counts in the badge above, but no device is told.
+      if (event.message.flags & SILENT) return;
       const userId = this.ctx.storage.kv.get<string>('userId');
       if (!userId || event.message.senderId === userId) return;
       const subs = this.pushSubs();
