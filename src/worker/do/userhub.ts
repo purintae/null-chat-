@@ -16,6 +16,7 @@ import {
   SILENT,
   type ClientMsg,
   type RoomEvent,
+  type ScheduledMessage,
   type ServerMsg,
 } from '../../shared/protocol';
 import { hashPassword, verifyPassword } from '../auth/password';
@@ -25,6 +26,7 @@ import { activityPush, messagePush, testPush, type PushPayload } from '../push/p
 import { isPushEndpointAllowed, pushTargets, type DeviceState } from '../push/rules';
 import { buildPushRequest, type PushSubscriptionKeys } from '../push/webpush';
 import { ArmedRestore, errorDetail, storagePitr, type ArmResult, type Pitr } from './pitr';
+import { Schedule, type ScheduleInput, type ScheduleResult } from './schedule';
 
 /** Per-socket state, kept in the hibernation-safe attachment. */
 interface SocketState {
@@ -186,6 +188,8 @@ export class UserHub extends DurableObject<Env> {
   pitr: Pitr = storagePitr(this.ctx);
   /** The restore this session arms, if any. */
   private readonly restoreArm = new ArmedRestore<{ undo: string; instance: string }>();
+  /** This user's messages that wait for their time. It alone sets this object's alarm. */
+  readonly schedule: Schedule;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -203,6 +207,12 @@ export class UserHub extends DurableObject<Env> {
     );
     this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS room_badge (room_id TEXT PRIMARY KEY, unread INTEGER, cursor INTEGER NOT NULL DEFAULT 0)');
     this.migrateReactionActivity();
+    this.schedule = new Schedule(ctx, env, {
+      userId: () => this.ctx.storage.kv.get<string>('userId'),
+      revoked: () => this.ctx.storage.kv.get(REVOKED_ALL) !== undefined,
+      changed: (roomId) => this.deliver({ t: 'scheduled.changed', roomId }),
+      failed: async () => undefined,
+    });
   }
 
   /** At most ACTIVITY_KEEP rows. Newest group wins, then last addition in the group.
@@ -892,6 +902,38 @@ export class UserHub extends DurableObject<Env> {
       await this.pushDropSessions([...new Set(subs.map((s) => s.sessionId))].filter((id) => !live.has(id)));
     }
     return { ok: true };
+  }
+
+  // ---- Scheduled messages (the rules live in ./schedule.ts) ------------------------------------
+
+  override async alarm(): Promise<void> {
+    await this.schedule.run();
+  }
+
+  async scheduleList(roomId: string): Promise<ScheduledMessage[]> {
+    return this.schedule.list(roomId);
+  }
+
+  // Each change says whose hub this is: one that never had a socket does not know yet (like `pushSubscribe`).
+
+  async schedulePut(userId: string, i: ScheduleInput): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.put(i);
+  }
+
+  async schedulePatch(userId: string, roomId: string, id: string, change: { text?: string; sendAt?: number }): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.patch(roomId, id, change);
+  }
+
+  async scheduleCancel(userId: string, roomId: string, id: string): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.cancel(roomId, id);
+  }
+
+  async scheduleSendNow(userId: string, roomId: string, id: string): Promise<ScheduleResult> {
+    this.ctx.storage.kv.put('userId', userId);
+    return this.schedule.sendNow(roomId, id);
   }
 
   // ---- Web Push (spec 7.5) -------------------------------------------------------------------

@@ -22,7 +22,7 @@ export type EditResult =
 
 export type UnsendResult = { ok: true } | { ok: false; reason: 'not_allowed' | 'not_found' };
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface OwnMessageRow extends Record<string, SqlStorageValue> {
   flags: number;
@@ -542,6 +542,15 @@ export class ChatRoom extends DurableObject<Env> {
   async canSend(userId: string): Promise<boolean> {
     const m = this.ctx.storage.sql.exec('SELECT can_send FROM members WHERE user_id = ?', userId).toArray()[0];
     return m?.can_send === 1;
+  }
+
+  /**
+   * For a message `userId` scheduled: whether they may send here, and whether the room has it from them already
+   * (unsent since then or not). Read-only. An outsider, or anyone in a room without members, may not send; no throw.
+   */
+  async sendState(userId: string, id: string): Promise<{ canSend: boolean; sent: boolean }> {
+    const sent = this.ctx.storage.sql.exec('SELECT 1 FROM messages WHERE id = ? AND sender_id = ?', id, userId).toArray();
+    return { canSend: await this.canSend(userId), sent: sent.length > 0 };
   }
 
   /** Original seq and createdAt of a message, for acking an edit or unsend. */

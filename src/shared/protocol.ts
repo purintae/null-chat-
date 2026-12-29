@@ -36,6 +36,20 @@ export interface Message {
   deletedAt: number | null;
 }
 
+/**
+ * A message waiting to be sent at `sendAt`, seen by its sender only. `sending`: the room is being asked to take
+ * it; `unsure`: it was, and did not answer; `failed`: it is not tried again until the sender says so.
+ */
+export interface ScheduledMessage {
+  id: string;
+  roomId: string;
+  text: string;
+  replyToId: string | null;
+  sendAt: number;
+  createdAt: number;
+  state: 'waiting' | 'sending' | 'unsure' | 'failed';
+}
+
 /** One page of a room search, newest first. */
 export interface SearchResult {
   messages: Message[];
@@ -92,6 +106,8 @@ export type ServerMsg =
   | { t: 'login.request'; requestId: string; deviceLabel: string; expiresAt: number }
   | { t: 'rooms.changed' }
   | { t: 'friends.changed' }
+  /** The sender's own waiting messages in this room changed: load the list again. */
+  | { t: 'scheduled.changed'; roomId: string }
   | { t: 'activity.changed' }
   | { t: 'activity.seen'; seenAt: number }
   /** The first frame on every socket: the server's clock, for countdowns on this device. */
