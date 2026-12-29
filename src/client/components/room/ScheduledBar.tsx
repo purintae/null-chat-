@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { ScheduledMessage } from '@/shared/protocol';
 import { barText } from '../../lib/schedule';
 import { FOCUS_RING } from '../../ui/Button';
+import { Phrases } from '../../ui/Phrases';
 import { useShortScreen } from '../../ui/useShortScreen';
 import { useServerNow } from '../../useServerNow';
 
@@ -24,9 +25,9 @@ function subscribeFocus(onChange: () => void): () => void {
 }
 
 /**
- * My messages that wait for their time, over the composer (send options spec 4): one line and one button, which
- * opens their list. Solid `surface`, as the pins' bar is. On a short screen it makes way for the messages while
- * the field has the focus.
+ * My messages that wait for their time, over the composer (send options spec 4): one line (two when large text needs
+ * them, as the time must not be cut off) and one button, which opens their list. Solid `surface`, as the pins' bar
+ * is. On a short screen it makes way for the messages while the field has the focus.
  */
 export function ScheduledBar(props: Props) {
   const short = useShortScreen();
@@ -61,7 +62,9 @@ function Bar({ items, onOpen, onGoneFocused }: Props) {
       className={`flex min-h-[44px] w-full cursor-pointer items-center gap-[12px] rounded-[16px] bg-surface px-[14px] py-[6px] text-left select-none hover:bg-chip active:bg-chip ${failed ? 'text-danger' : 'text-ink'} ${FOCUS_RING}`}
     >
       <Icon aria-hidden className={`size-[18px] shrink-0 ${failed ? '' : 'text-sub'}`} />
-      <span className="min-w-0 flex-1 truncate text-secondary">{text}</span>
+      <span className="min-w-0 flex-1 text-secondary">
+        <Phrases text={text} />
+      </span>
       <ChevronRight aria-hidden className={`size-[18px] shrink-0 ${failed ? '' : 'text-sub'}`} />
     </button>
   );

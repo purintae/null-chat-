@@ -4,7 +4,7 @@ import { serverNow } from '../../clock';
 import { fromInput, quickTimes, timeAllowed, timeLabel, toInput } from '../../lib/schedule';
 import { useNav } from '../../nav/NavProvider';
 import { useServerNow } from '../../useServerNow';
-import { BottomSheet } from '../../ui/BottomSheet';
+import { BottomSheet, sheetOf } from '../../ui/BottomSheet';
 import { Button } from '../../ui/Button';
 import { ListGroup } from '../../ui/ListGroup';
 import { ListRow } from '../../ui/ListRow';
@@ -65,9 +65,9 @@ export default function ScheduleSheet({
 
   const body = useRef<HTMLDivElement>(null);
   return (
-    // The focus comes from the composer, so on ✕ it would show its ring to a finger as well: it starts before the rows.
-    <BottomSheet open={open} busy={busy} title="ตั้งเวลาส่ง" onClose={onClose} onClosed={onClosed} initialFocus={() => body.current}>
-      <div ref={body} tabIndex={-1} aria-busy={busy || undefined} className="flex flex-col gap-[24px] outline-none">
+    // The focus comes from the composer, so on ✕ it would show its ring to a finger as well: the sheet itself takes it.
+    <BottomSheet open={open} busy={busy} title="ตั้งเวลาส่ง" onClose={onClose} onClosed={onClosed} initialFocus={() => sheetOf(body.current)}>
+      <div ref={body} aria-busy={busy || undefined} className="flex flex-col gap-[24px]">
         <ListGroup className={`px-0! ${busy ? 'opacity-60' : ''}`}>
           {quickTimes(now).map((q) => (
             <li key={q.key}>

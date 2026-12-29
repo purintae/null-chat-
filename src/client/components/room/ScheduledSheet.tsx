@@ -5,7 +5,7 @@ import { copyText } from '../../lib/clipboard';
 import { rowState, timeLabel } from '../../lib/schedule';
 import { useNav } from '../../nav/NavProvider';
 import { AnchorMenu, type AnchorItem } from '../../ui/AnchorMenu';
-import { BottomSheet } from '../../ui/BottomSheet';
+import { BottomSheet, sheetOf } from '../../ui/BottomSheet';
 import { useConfirm } from '../../ui/confirm';
 import { ListGroup } from '../../ui/ListGroup';
 import { ROW_BOX, ROW_PRESSABLE } from '../../ui/ListRow';
@@ -103,9 +103,9 @@ export default function ScheduledSheet({
     if (openId !== undefined && !menuOpen) dispatch({ type: 'close', id: openId });
   }, [openId, menuOpen]);
 
-  // The row that had the focus is gone: the list takes it, or a key would go to nowhere.
+  // The row that had the focus is gone: the sheet takes it, or a key would go to nowhere.
   useEffect(() => {
-    if (open && document.activeElement === document.body) body.current?.focus({ preventScroll: true });
+    if (open && document.activeElement === document.body) sheetOf(body.current)?.focus({ preventScroll: true });
   }, [open, items]);
 
   const commands = (m: ScheduledMessage, row: HTMLElement): AnchorItem[] => [
@@ -126,10 +126,10 @@ export default function ScheduledSheet({
       title="รอส่ง"
       onClose={onClose}
       onClosed={onClosed}
-      // Before the rows, as in the sheet that picks a time: on ✕ a finger would see the ring as well.
-      initialFocus={() => body.current}
+      // As in the sheet that picks a time: on ✕ a finger would see the ring as well.
+      initialFocus={() => sheetOf(body.current)}
     >
-      <div ref={body} tabIndex={-1} data-scheduled-sheet className="outline-none">
+      <div ref={body} data-scheduled-sheet>
         <ListGroup className="px-0!">
           {inOrder(kept).map((m) => {
             const state = rowState(m, now);

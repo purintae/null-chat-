@@ -32,6 +32,7 @@ const field = () => document.querySelector<HTMLTextAreaElement>('#composer')!;
 const context = () => document.querySelector('#composer-context')?.textContent ?? null;
 const bar = () => document.querySelector<HTMLButtonElement>('[data-scheduled-bar]');
 const sheet = () => document.querySelector<HTMLElement>('[data-scheduled-sheet]');
+const inSheet = () => sheet()!.closest('[role="dialog"]')!.contains(document.activeElement);
 const rows = () => [...(sheet()?.querySelectorAll<HTMLButtonElement>('li button') ?? [])];
 const rowOf = (m: ScheduledMessage) => rows().find((el) => el.textContent!.includes(m.text))!;
 const items = () => byRole('menuitem').map((el) => el.textContent!.trim());
@@ -235,6 +236,10 @@ it('the list: failed first, then by time; three lines at most; a reply has its i
   expect(rows().map((el) => el.querySelector('[aria-label="ตอบกลับ"]') !== null)).toEqual([false, true, false]);
   expect(rowOf(LATE).querySelector('.text-danger')).not.toBeNull();
   expect(rowOf(HOME).querySelector('.text-danger')).toBeNull();
+  // The sheet itself has the focus and says its title: UI SDK scrolls to the end of what has it, and the list is long.
+  const { activeElement } = document;
+  expect(activeElement!.getAttribute('role')).toBe('dialog');
+  expect(document.getElementById(activeElement!.getAttribute('aria-labelledby')!)!.textContent).toBe('รอส่ง');
 });
 
 it('trying and checking say so', async () => {
@@ -291,7 +296,7 @@ it('a time that can not be changed: the sheet stays, unless the message is gone'
   expect(toasts()).toEqual(['ข้อความนี้ถูกยกเลิกไปแล้ว']);
   expect(timeField()).toBeNull();
   expect(rows()).toHaveLength(1);
-  expect(sheet()!.contains(document.activeElement)).toBe(true);
+  expect(inSheet()).toBe(true);
 
   await command(HOME, 'เปลี่ยนเวลา');
   await settle(700);
@@ -325,7 +330,7 @@ it('cancel asks first', async () => {
   expect(rows()).toHaveLength(1);
   expect(sheet()!.textContent).not.toContain(HOME.text);
   // The row had the focus: the list has it now, not the page under it.
-  expect(sheet()!.contains(document.activeElement)).toBe(true);
+  expect(inSheet()).toBe(true);
   expect(toasts()).toEqual([]);
 });
 

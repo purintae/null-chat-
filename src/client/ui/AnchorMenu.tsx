@@ -73,9 +73,11 @@ export function AnchorMenu({
         data-glass-skip=""
         // A press on an item takes no focus from the field either.
         onMouseDown={keepFocus ? (e) => e.preventDefault() : undefined}
-        render={<GlassCard {...SURFACE_CARD} className={`min-w-[232px] ${MENU_SURFACE}`} />}
+        // UI SDK's own variable is not handed down to what is inside.
+        render={<GlassCard {...SURFACE_CARD} className={`min-w-[232px] [--room:var(--available-height)] ${MENU_SURFACE}`} />}
       >
-        <div className="flex flex-col">
+        {/* A low window has less room than the menu needs: the items scroll. In here, as the glass must not be cut off. */}
+        <div className="flex max-h-[calc(var(--room)_-_14px)] flex-col overflow-y-auto overscroll-contain rounded-[18px]">
           {items.map(({ key, label: words, icon: Icon, sub, danger = false, disabled = false, onSelect }, i) => (
             <Fragment key={key}>
               {danger && i > 0 && <MenuSeparator className={MENU_SEPARATOR} />}

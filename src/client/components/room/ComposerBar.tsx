@@ -18,7 +18,8 @@ export function ComposerBar({ replyTo, editing, onCancel }: { replyTo: { name: s
     return (
       <div className="flex min-h-[40px] items-center gap-2 rounded-[16px] bg-surface py-1 pr-1 pl-[14px] text-ink">
         <Pencil aria-hidden className="size-5 shrink-0" />
-        <p id={COMPOSER_CONTEXT_ID} className="min-w-0 flex-1 truncate text-caption font-bold">
+        {/* On a second line when the text is large: the time must not be cut off. */}
+        <p id={COMPOSER_CONTEXT_ID} className="min-w-0 flex-1 text-caption font-bold">
           {editing.sendAt === undefined ? 'กำลังแก้ไขข้อความ' : `แก้ข้อความที่รอส่ง · ${timeLabel(editing.sendAt, serverNow())}`}
         </p>
         <Button kind="ghost" size="sm" iconOnly icon={X} label="ยกเลิกการแก้ไข" onClick={onCancel} />

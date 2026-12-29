@@ -8,6 +8,13 @@ import { InWayIn } from './inWayIn';
 type Focus = () => HTMLElement | null | undefined;
 
 /**
+ * The sheet around what it holds, to give the focus to when no control should have it: a screen reader says its
+ * title. Never something as tall as the content: UI SDK brings the end of what has the focus into view, and a long
+ * list would open at its end.
+ */
+export const sheetOf = (inside: HTMLElement | null): HTMLElement | null => inside?.closest<HTMLElement>('[role="dialog"]') ?? null;
+
+/**
  * A sheet from the bottom over the page (Figma แผน 3 · Sheet ตั้งรหัสผ่าน): a dim, a grabber, the title
  * with ✕, then `children`. UI SDK's Drawer owns the behaviour: the focus trap, Escape, a press on the
  * dim, the swipe down, the inert page and riding up on the on-screen keyboard. Controlled: `onClose`
