@@ -104,6 +104,23 @@ it('a held finger opens the menu; lifting it sends nothing and keeps the menu', 
   expect(field().value).toBe('ไว้ก่อน');
 });
 
+it('a press on the button right after the hold is still its end; one elsewhere closes the menu', async () => {
+  await openWith('ไว้ก่อน');
+  await hold();
+  await lift();
+  await finger('pointerdown', 0);
+  await finger('pointerup', 0);
+  await click(send());
+  await settle(700);
+  expect(items()).toEqual([SILENT_ROW, LATER_ROW]);
+  await finger('pointerdown', 0, field());
+  await finger('pointerup', 0, field());
+  await click(field());
+  await settle(700);
+  expect(items()).toEqual([]);
+  expect(sends()).toEqual([]);
+});
+
 it.each([
   ['before the hold is over', LONG_PRESS_MS - 20],
   ['after it', LONG_PRESS_MS + 20],

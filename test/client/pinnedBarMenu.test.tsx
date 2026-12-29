@@ -59,6 +59,21 @@ it('a finger held on the bar opens the menu, and lifting it neither closes that 
   expect(ringed()).toEqual([]);
 });
 
+it('a press on the bar right after the hold is still its end: the menu stays', async () => {
+  await openRoom(held(messages(), three()));
+  await finger('pointerdown');
+  await settle(700);
+  await finger('pointerup');
+  await settle(400);
+  await finger('pointerdown', 0);
+  await finger('pointerup', 0);
+  await click(bar());
+  await frames();
+  await settle(700);
+  expect(items()).toEqual(['เอาหมุดออก']);
+  expect(ringed()).toEqual([]);
+});
+
 it('a finger that moves or lifts first is no hold', async () => {
   await openRoom(held(messages(), three()));
   await finger('pointerdown');

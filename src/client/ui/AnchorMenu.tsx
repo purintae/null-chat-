@@ -1,10 +1,10 @@
-import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
+import { Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
 import type { LucideIcon } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
-import { isHoldRelease } from '../lib/messageActions';
 import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from './menu';
+import { useAnchoredMenu } from './useAnchoredMenu';
 
 export interface AnchorItem {
   key: string;
@@ -52,31 +52,11 @@ export function AnchorMenu({
   onClose(): void;
   onClosed(): void;
 }): ReactNode {
-  const [controller] = useState(() => createMenuController());
-  const openedAt = useRef(0);
-  useEffect(() => {
-    if (!open) controller.close();
-    else if (!controller.isOpen()) {
-      openedAt.current = performance.now();
-      // From the keyboard on its first item, from a pointer on the menu itself.
-      void controller.open({ anchor, focus: keepFocus ? 'none' : anchor.matches(':focus-visible') ? 'first' : 'popup' });
-    }
-  }, [open, anchor, keepFocus, controller]);
+  const menu = useAnchoredMenu({ anchor, open, keepFocus, onClose });
 
   return (
     <Menu
-      controller={controller}
-      onOpenChange={(next, details) => {
-        if (next) return;
-        // The finger that held the anchor lifting off it is not a press outside the menu.
-        const e = details.event;
-        const at = e && 'relatedTarget' in e && e.type.startsWith('focus') ? e.relatedTarget : e?.target;
-        if (isHoldRelease({ reason: details.reason, onAnchor: at instanceof Node && anchor.contains(at), sinceOpenMs: performance.now() - openedAt.current })) {
-          details.cancel();
-          return;
-        }
-        onClose();
-      }}
+      {...menu}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) onClosed();
       }}

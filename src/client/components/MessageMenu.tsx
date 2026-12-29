@@ -1,13 +1,13 @@
 import { QUICK_REACTIONS } from '../lib/reactions';
 import type { LocalMessage } from '../store';
 import { canReact, useReactions } from './reactions/ReactionContext';
-import { createMenuController, Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
+import { Menu, MenuContent, MenuItem, MenuSeparator } from '@ui-sdk/react/menu';
 import { Forward, Copy, Pencil, Pin, PinOff, Plus, Reply, Undo2, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { GlassCard } from '@/components/liquid-glass/glass-card';
 import { SURFACE_CARD } from '@/components/liquid-glass/glass-popup';
-import { isHoldRelease } from '../lib/messageActions';
 import { MENU_ROW, MENU_SEPARATOR, MENU_SURFACE } from '../ui/menu';
+import { useAnchoredMenu } from '../ui/useAnchoredMenu';
 
 // The full grid cell is tappable. Paint every state on the square inside it so
 // neither the seven-column layout nor iOS Dynamic Type stretches the circle.
@@ -72,33 +72,11 @@ export function MessageMenu(p: Props) {
     run();
   };
 
-  // Opened from code, as UI SDK's own triggers open it: from the keyboard (the bubble had a visible
-  // focus: Enter, the ContextMenu key) on its first item, from a pointer on the menu itself.
-  const [controller] = useState(() => createMenuController());
-  const openedAt = useRef(0);
-  const { open, anchor } = p;
-  useEffect(() => {
-    if (!open) controller.close();
-    else if (!controller.isOpen()) {
-      openedAt.current = performance.now();
-      void controller.open({ anchor, focus: anchor.matches(':focus-visible') ? 'first' : 'popup' });
-    }
-  }, [open, anchor, controller]);
+  const menu = useAnchoredMenu({ anchor: p.anchor, open: p.open, onClose: p.onClose });
 
   return (
     <Menu
-      controller={controller}
-      onOpenChange={(next, details) => {
-        if (next) return;
-        // The finger that held the bubble lifting off it is not a press outside the menu.
-        const e = details.event;
-        const at = e && 'relatedTarget' in e && e.type.startsWith('focus') ? e.relatedTarget : e?.target;
-        if (isHoldRelease({ reason: details.reason, onAnchor: at instanceof Node && anchor.contains(at), sinceOpenMs: performance.now() - openedAt.current })) {
-          details.cancel();
-          return;
-        }
-        p.onClose();
-      }}
+      {...menu}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) {
           if (nextPanel.current && c && message && quick) {
