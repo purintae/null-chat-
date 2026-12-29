@@ -41,6 +41,8 @@ export interface PendingText {
   text: string;
   createdAt: number;
   replyToId?: string;
+  /** So that "send again" after a reload is silent again. */
+  silent?: true;
 }
 
 export interface LocalSchema extends DBSchema {

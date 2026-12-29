@@ -7,7 +7,7 @@ import type { Message, PinRef, RoomEvent, RoomPins, RoomSummary, SearchResult, S
 import type { Me, Peer } from '@/shared/types';
 import type { FriendLists, HistoryQuery } from '@/client/api';
 import type { LocalAccount } from '@/client/local/context';
-import type { AccountDb } from '@/client/local/db';
+import type { AccountDb, PendingText } from '@/client/local/db';
 import type { Nav } from '@/client/nav/NavProvider';
 import type { RoomState } from '@/client/store';
 
@@ -31,6 +31,7 @@ const apiMock = vi.hoisted(() => ({
   activity: vi.fn<() => Promise<ActivityPage>>(async () => ({ items: [], seenAt: 0, unseen: 0, hasMore: false })),
   activitySeen: vi.fn(async () => null),
   sessions: vi.fn(async () => []),
+  sentTexts: vi.fn<(roomId: string, ids: string[]) => Promise<Message[]>>(async () => []),
 }));
 export { apiMock };
 vi.mock('@/client/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/client/api')>()), api: apiMock }));
@@ -284,12 +285,12 @@ const PHONE = window.innerWidth;
 const resizeWindow = (width: number) => (window as unknown as { happyDOM: { setInnerWidth(width: number): void } }).happyDOM.setInnerWidth(width);
 
 /** Opens r1 on the phone, or in a window `width` px wide, from what this device holds, the socket connected (unless `offline`). */
-export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; width?: number; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb } = {}): Promise<FakeWS> {
+export async function openRoom(state: RoomState, opts: { offline?: boolean; connecting?: boolean; width?: number; summaries?: RoomSummary[]; states?: Record<string, RoomState>; db?: AccountDb; pendingTexts?: PendingText[] } = {}): Promise<FakeWS> {
   if (opts.width) resizeWindow(opts.width);
   const summaries = opts.summaries ?? [summary('r1', state.cursor)];
   if (opts.offline) apiMock.rooms.mockRejectedValue(new TypeError('offline'));
   else apiMock.rooms.mockResolvedValue(summaries);
-  const local: LocalAccount = { userId: 'me', db: opts.db ?? null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, close: () => {} };
+  const local: LocalAccount = { userId: 'me', db: opts.db ?? null, drafts: new DraftStore(null), hydrated: { states: { r1: state, ...opts.states }, rooms: summaries }, pendingTexts: opts.pendingTexts, close: () => {} };
   await act(async () =>
     root.render(
       <LocalContext.Provider value={local}>

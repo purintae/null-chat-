@@ -3,7 +3,7 @@ import { useReactionWrites } from './useReactionWrites';
 import { PAGE, useRoomTravel } from './useRoomTravel';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MESSAGE_MAX } from '@/shared/limits';
-import type { RoomEvent, RoomSummary, ServerMsg } from '@/shared/protocol';
+import { SILENT, type RoomEvent, type RoomSummary, type ServerMsg } from '@/shared/protocol';
 import type { Peer } from '@/shared/types';
 import { v7 as uuidv7 } from 'uuid';
 import { api } from './api';
@@ -110,12 +110,13 @@ export interface RoomActions {
   loadQuotes(roomId: string, ids: string[], beforeMerge?: () => void): Promise<void>;
   /** Keeps a message of the older stretch for a reply to it, which outlives the stretch. */
   keepQuote(roomId: string, id: string): void;
-  send(roomId: string, text: string, replyToId?: string): boolean;
+  /** `silent`: the friend gets no push and no banner for it. It stays so through every retry. */
+  send(roomId: string, text: string, replyToId?: string, opts?: { silent?: boolean }): boolean;
   /**
    * A message with files (already prepared). Shows the pending message(s) at once and queues the uploads; more
    * than 10 files become several messages. Returns the files that were not attached (too big / empty).
    */
-  sendFiles(roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] };
+  sendFiles(roomId: string, files: PreparedFile[], text: string, replyToId?: string, opts?: { silent?: boolean }): { refused: Refusal[] };
   /** Stop a message with files that is not confirmed yet and drop it. */
   cancelSend(roomId: string, id: string): void;
   retry(roomId: string, id: string): void;
@@ -509,11 +510,11 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   useTextRecovery(pendingTexts, rooms, status === 'open', update, confirmText, loadedRef);
 
   const send = useCallback(
-    (roomId: string, text: string, replyToId?: string): boolean => {
+    (roomId: string, text: string, replyToId?: string, opts?: { silent?: boolean }): boolean => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return false;
       const id = uuidv7(); // time-ordered ids (spec 6.1)
-      const message = { id, roomId, text: t, ...(replyToId ? { replyToId } : {}) };
+      const message = { id, roomId, text: t, ...(replyToId ? { replyToId } : {}), ...(opts?.silent ? { silent: true as const } : {}) };
       const item = { ...message, createdAt: Date.now() };
       const staged = localRef.current?.drafts.stage(item);
       update(roomId, s => addPending(s, { ...item, senderId: meId }));
@@ -551,14 +552,14 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   }, [outbox, update]);
 
   const sendFiles = useCallback(
-    (roomId: string, files: PreparedFile[], text: string, replyToId?: string): { refused: Refusal[] } => {
+    (roomId: string, files: PreparedFile[], text: string, replyToId?: string, opts?: { silent?: boolean }): { refused: Refusal[] } => {
       const t = text.trim();
       if (t.length > MESSAGE_MAX) return { refused: [] };
-      const res = outbox.enqueue(roomId, uuidv7(), files, t, replyToId ? { replyToId } : {});
+      const res = outbox.enqueue(roomId, uuidv7(), files, t, { ...(replyToId ? { replyToId } : {}), silent: opts?.silent });
       for (const m of res.messages) {
         const attachments = toLocalAttachments(m.files, () => uuidv7());
         update(roomId, (s) =>
-          addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
+          addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, silent: m.silent, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
         );
       }
       return { refused: res.refused };
@@ -588,7 +589,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
         return;
       }
       update(roomId, (s) => markSending(s, id));
-      socket.sendChat({ t: 'send', roomId, id, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}) });
+      socket.sendChat({ t: 'send', roomId, id, text: m.text, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(m.flags & SILENT ? { silent: true } : {}) });
     },
     [outbox, socket, update],
   );

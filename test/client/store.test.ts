@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LinkPreview } from '@/shared/files';
-import type { Message, RoomEvent } from '@/shared/protocol';
+import { SILENT, type Message, type RoomEvent } from '@/shared/protocol';
 import {
   addPending,
   applyEvents,
@@ -60,6 +60,13 @@ describe('store', () => {
     expect(s.messages.size).toBe(1);
     expect(s.messages.get('p1')?.status).toBe('sent');
     expect(s.messages.get('p1')?.seq).toBe(1);
+  });
+
+  it('a silent pending message carries the SILENT bit, an ordinary one none', () => {
+    let s = addPending(emptyRoom(), { id: 'p1', roomId: 'r1', senderId: 'u1', text: 'hi', silent: true });
+    s = addPending(s, { id: 'p2', roomId: 'r1', senderId: 'u1', text: 'yo' });
+    expect(s.messages.get('p1')?.flags).toBe(SILENT);
+    expect(s.messages.get('p2')?.flags).toBe(0);
   });
 
   it('edit then delete leaves a tombstone with no text', () => {
