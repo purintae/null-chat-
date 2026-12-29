@@ -211,7 +211,9 @@ show as initials, and unsending no longer removes link-preview cards or their pi
   - **Keys:** a new VAPID pair invalidates every subscription.
 - **Scheduled messages:** they wait in the sender's UserHub (`src/worker/do/schedule.ts`), whose alarm sends
   them at their time with the app closed. One that is over an hour late is not sent; its sender decides. Only
-  the sender's own devices can list them, and they are never kept on a device.
+  the sender's own devices can list them, and the list is never kept on a device. When a schedule gets no answer,
+  its id and words stay beside the room's draft in IndexedDB until its fate is known, so that a restart does not
+  send them twice.
 - **`/sw.js`:** built separately (`vite.sw.config.ts`) and served `no-cache`. It handles `push` and
   `notificationclick`, and since round 2 it is also the offline app shell.
   - **Precache:** `/` and `/assets` of this build, plus the fonts, icons and manifest, in one cache per
