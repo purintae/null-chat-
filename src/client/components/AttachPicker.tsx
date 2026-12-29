@@ -182,7 +182,7 @@ function Item({ label, sub, icon: Icon, onSelect, style }: { label: string; sub?
  * GlassDropdownMenu: the list grows up out of the "+" as one body of glass; behaviour (focus, arrows,
  * Escape, a press outside, a second press on "+") is UI SDK's.
  */
-export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick(files: File[], asFile: boolean): void }) {
+export function AttachButton({ disabled, onPick, onMenu }: { disabled: boolean; onPick(files: File[], asFile: boolean): void; onMenu?(open: boolean): void }) {
   const media = useRef<HTMLInputElement>(null);
   const any = useRef<HTMLInputElement>(null);
   const original = useRef<HTMLInputElement>(null);
@@ -197,7 +197,7 @@ export function AttachButton({ disabled, onPick }: { disabled: boolean; onPick(f
 
   return (
     <>
-      <GlassDropdownMenu>
+      <GlassDropdownMenu onOpenChange={onMenu}>
         <GlassDropdownMenuTrigger
           aria-label="แนบไฟล์"
           disabled={disabled}

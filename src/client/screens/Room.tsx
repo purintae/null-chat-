@@ -54,6 +54,8 @@ const OFFLINE_TEXT = 'ออฟไลน์อยู่ อ่านข้อค
 /** Messages already toasted for a full storage (once each, even if the room is left and opened again). */
 const toldFull = new Set<string>();
 const SEARCH_LABEL = 'ค้นหาในแชท';
+/** How long a list of waiting messages may take to come up by itself: later the reader is at something else. */
+const LIST_WAIT_MS = 10_000;
 const NO_MESSAGES: ReadonlyMap<string, LocalMessage> = new Map();
 /**
  * Where the list has to stand after a change of its rows: a row where it was, a message in the middle, or at its
@@ -581,11 +583,14 @@ export function Room({ roomId, messageId, arrival }: {
 
   /** The waiting messages are to be shown, once their list is in: the activity row or its push led here (spec 6). */
   const [listDue, setListDue] = useState<'loading' | 'loaded' | null>(null);
+  const listTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   function askForList(to: Route) {
     if (arrived.has(to)) return;
     arrived.add(to);
     search.close();
     setListDue('loading');
+    clearTimeout(listTimer.current);
+    listTimer.current = setTimeout(() => setListDue(null), LIST_WAIT_MS);
     void nextScheduled(roomId).then(() => setListDue((due) => due && 'loaded'));
     // A room that was on screen already has its list from before.
     void loadScheduled(roomId);
@@ -674,8 +679,14 @@ export function Room({ roomId, messageId, arrival }: {
     if (elsewhere) forgetTrips();
   }, [elsewhere]);
 
+  // Password set from the banner (F12): the banner and its button go, so focus moves on (see focusAfterPasswordSet).
+  const nudge = usePasswordNudge(!me.hasPassword && live.some((m) => m.senderId !== me.id), (viaKeyboard) =>
+    focusAfterPasswordSet(viaKeyboard, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current }),
+  );
+  const [composerMenu, setComposerMenu] = useState(false);
+
   // Not over a picture, a menu or a sheet the reader has opened meanwhile: it comes once they are closed.
-  const busy = !placed || (!scheduled.covering && (covered || elsewhere));
+  const busy = !placed || (!scheduled.covering && (covered || elsewhere || nudge.covering || composerMenu));
   useEffect(() => {
     if (listDue !== 'loaded' || busy) return;
     setListDue(null);
@@ -686,10 +697,6 @@ export function Room({ roomId, messageId, arrival }: {
   const timeline = useMemo(() => buildTimeline(rows, { now: Date.now(), firstUnreadSeq: anchor ?? null }), [rows, anchor]);
   const cursors = state ? peerCursors(state.members, me.id) : { lastReadSeq: 0, lastDeliveredSeq: 0 };
   const unseen = unseenCount(live, sinceId, me.id);
-  // Password set from the banner (F12): the banner and its button go, so focus moves on (see focusAfterPasswordSet).
-  const { banner: nudge, sheet: passwordSheet } = usePasswordNudge(!me.hasPassword && live.some((m) => m.senderId !== me.id), (viaKeyboard) =>
-    focusAfterPasswordSet(viaKeyboard, { topBar: topBar.current, list: scroller.current, bottomBar: bottomBar.current }),
-  );
   // A picture or video was tapped: the viewer opens over this room, which stays mounted under it.
   const { push } = nav;
   const onOpenMedia = useCallback((_messageId: string, attachmentId: string) => push({ name: 'viewer', roomId, attachmentId }), [push, roomId]);
@@ -759,7 +766,7 @@ export function Room({ roomId, messageId, arrival }: {
 
   // While the room is searched only the connection notice stays under the bar.
   const pinnedBar = !searching && pinned.bar;
-  const hint = !searching && nudge;
+  const hint = !searching && nudge.banner;
   const below =
     notice || hint || pinnedBar ? (
       <div className="flex flex-col gap-[8px]">
@@ -821,6 +828,8 @@ export function Room({ roomId, messageId, arrival }: {
     <div
       ref={root}
       data-scroll-top={atTop ? '' : undefined}
+      // Who types has gone on to something else: the waiting list does not come up over it any more.
+      onInputCapture={() => setListDue(null)}
       className={`relative h-full overflow-clip${desktop ? ' min-w-0 flex-1' : ''}`}
       // Desktop, 800–1279 px: a click on the room closes the floating panel (not the click that opened it).
       onClickCapture={desktop ? () => void (toggledNow.current = false) : undefined}
@@ -979,6 +988,7 @@ export function Room({ roomId, messageId, arrival }: {
               }}
               onCancel={target.clear}
               onTyping={() => typing(roomId)}
+              onMenu={setComposerMenu}
               addFiles={addFiles}
             />
           )}
@@ -1006,7 +1016,7 @@ export function Room({ roomId, messageId, arrival }: {
       {time.sheet}
       {forward.dialog}
       {drop.over && <DropOverlay name={peerName} />}
-      {passwordSheet}
+      {nudge.sheet}
     </div>
   );
 

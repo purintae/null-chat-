@@ -59,6 +59,10 @@ it('bar text', () => {
   const two = [item({ id: 'b', sendAt: at(30, 8) }), item()];
   expect(barText(two, now)).toEqual({ text: 'รอส่ง 2 ข้อความ · ถัดไปวันนี้ 20:00', failed: false });
   expect(barText([item({ id: 'f', state: 'failed' }), ...two], now)).toEqual({ text: 'ส่งไม่ได้ 1 ข้อความ', failed: true });
+  // Being tried, or checked: the time it was set for has passed.
+  const late = [item({ id: 'u', state: 'unsure', sendAt: at(29, 11) }), item({ id: 's', state: 'sending', sendAt: at(29, 9) })];
+  expect(barText([...late, ...two], now)).toEqual({ text: 'กำลังลองส่ง 2 ข้อความ', failed: false });
+  expect(barText([item({ id: 'f', state: 'failed' }), ...late], now)).toEqual({ text: 'ส่งไม่ได้ 1 ข้อความ', failed: true });
 });
 
 it('row state', () => {

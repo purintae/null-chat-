@@ -16,6 +16,7 @@ const TOLD: Record<Exclude<ScheduleOutcome, 'done'>, string> = {
   full: `ห้องนี้มีข้อความรอส่งครบ ${SCHEDULED_MAX} แล้ว`,
   sent: WAS_SENT,
   gone: IS_GONE,
+  trying: FAILED,
   unknown: 'ยังไม่รู้ว่าตั้งเวลาสำเร็จไหม ลองอีกครั้งได้',
 };
 /** One toast for all that is said of messages that wait: the last answer is the one that counts. */

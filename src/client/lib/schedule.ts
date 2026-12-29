@@ -69,10 +69,12 @@ export function fromInput(value: string): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-/** The bar over the composer: what can not be sent comes before what waits. `items` is not empty. */
+/** The bar over the composer: what can not be sent, then what is being tried after its time, then what waits. `items` is not empty. */
 export function barText(items: readonly ScheduledMessage[], now: number): { text: string; failed: boolean } {
   const failed = items.filter((m) => m.state === 'failed').length;
   if (failed > 0) return { text: `ส่งไม่ได้ ${failed} ข้อความ`, failed: true };
+  const late = items.filter((m) => m.state !== 'waiting').length;
+  if (late > 0) return { text: `กำลังลองส่ง ${late} ข้อความ`, failed: false };
   const next = Math.min(...items.map((m) => m.sendAt));
   return { text: `รอส่ง ${items.length} ข้อความ · ถัดไป${timeLabel(next, now)}`, failed: false };
 }

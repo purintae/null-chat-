@@ -41,6 +41,8 @@ interface Props {
   /** Ends the reply or the edit (✕ on the bar, or Escape in the field). */
   onCancel(): void;
   onTyping(): void;
+  /** One of the composer's menus is open. */
+  onMenu?(open: boolean): void;
   /** Filled with the tray's add while the composer is mounted, so a file dropped on the room joins the tray shown here. */
   addFiles?: MutableRefObject<((files: File[]) => void) | null>;
 }
@@ -72,8 +74,16 @@ const isNewLine = (e: InputEvent) => !e.isComposing && (e.inputType === 'insertL
  * The + button picks files into a tray over the field (Figma P1); what is typed goes with them as their caption.
  * The send button also sends silently, or at a later time (SendOptions).
  */
-export function Composer({ roomId, disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onSchedule, onEmptied, settled, onSettled, onEdit, onCancel, onTyping, addFiles }: Props) {
+export function Composer({ roomId, disabledReason, waiting, replyTo, editing, onSend, onSendFiles, onSchedule, onEmptied, settled, onSettled, onEdit, onCancel, onTyping, onMenu, addFiles }: Props) {
   const [draft, setDraft, clearDraft, clearDraftIf] = useDraft(roomId);
+  const [picking, setPicking] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const menuOpen = (picking && !editing) || asking;
+  useEffect(() => {
+    if (!menuOpen) return;
+    onMenu?.(true);
+    return () => onMenu?.(false);
+  }, [menuOpen]);
   // While editing, the field holds the message's text instead of the draft.
   const [editText, setEditText] = useState('');
   const text = editing ? editText : draft;
@@ -269,7 +279,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
         </p>
       )}
       <div className="flex items-end gap-[8px]">
-        {!editing && <AttachButton disabled={waiting} onPick={(picked, asFile) => void tray.add(picked, asFile)} />}
+        {!editing && <AttachButton disabled={waiting} onPick={(picked, asFile) => void tray.add(picked, asFile)} onMenu={setPicking} />}
         <label htmlFor="composer" className="sr-only">
           ข้อความ
         </label>
@@ -298,6 +308,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           hasFiles={files > 0}
           onSilent={() => submit(undefined, { silent: true })}
           onSchedule={() => onSchedule(words, () => clearDraftIf(holds(words)))}
+          onMenu={setAsking}
         >
           <Button
             type="submit"

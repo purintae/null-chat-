@@ -52,7 +52,12 @@ function dismissed(): boolean {
 export function usePasswordNudge(
   wanted: boolean,
   focusAfterSet: (viaKeyboard: boolean) => HTMLElement | null | undefined,
-): { banner: ReactNode; sheet: ReactNode } {
+): {
+  banner: ReactNode;
+  sheet: ReactNode;
+  /** The sheet is over the room. */
+  covering: boolean;
+} {
   const [hidden, setHidden] = useState(dismissed);
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false);
@@ -113,5 +118,5 @@ export function usePasswordNudge(
     />
   ) : null;
 
-  return { banner, sheet };
+  return { banner, sheet, covering: open };
 }

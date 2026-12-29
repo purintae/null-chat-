@@ -104,7 +104,21 @@ it('a list asked for before a command answered does not undo it', async () => {
   apiMock.scheduled.mockReturnValueOnce(new Promise((r) => (answer = r)));
   await receive({ t: 'scheduled.changed', roomId: 'r1' });
   expect(await run(() => actions().cancelScheduled('r1', 's1'))).toBe('done');
+  apiMock.scheduled.mockResolvedValue({ items: [] });
   await act(async () => answer({ items: [row()] }));
+  expect(waiting()).toEqual([]);
+});
+
+it('a list that was out of date when it came is asked for again', async () => {
+  await openWith(row(), row({ id: 's2' }));
+  let old!: (v: { items: ScheduledMessage[] }) => void;
+  apiMock.scheduled.mockReturnValueOnce(new Promise((r) => (old = r)));
+  // Another device cancels s2 while this one cancels s1: the answer to that was made before.
+  await receive({ t: 'scheduled.changed', roomId: 'r1' });
+  apiMock.cancelScheduled.mockResolvedValueOnce({ items: [row({ id: 's2' })] });
+  expect(await run(() => actions().cancelScheduled('r1', 's1'))).toBe('done');
+  apiMock.scheduled.mockResolvedValue({ items: [] });
+  await act(async () => old({ items: [] }));
   expect(waiting()).toEqual([]);
 });
 

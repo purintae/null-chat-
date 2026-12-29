@@ -20,6 +20,7 @@ export function SendOptions({
   hasFiles,
   onSilent,
   onSchedule,
+  onMenu,
   children,
 }: {
   /** The button can be pressed, and it sends (not saves an edit). No menu otherwise. */
@@ -30,6 +31,8 @@ export function SendOptions({
   hasFiles: boolean;
   onSilent(): void;
   onSchedule(): void;
+  /** The menu opened or closed. */
+  onMenu(open: boolean): void;
   /** The send button. */
   children: ReactNode;
 }): ReactNode {
@@ -40,6 +43,8 @@ export function SendOptions({
   useEffect(() => {
     if (menu?.open && !enabled) dispatch({ type: 'close', id: MENU_ID });
   }, [menu, enabled]);
+
+  useEffect(() => onMenu(open), [open]);
 
   /** The finger on the button. A press the browser takes over keeps it: Android's own context menu can come after that. */
   const finger = useRef<number | null>(null);

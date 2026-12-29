@@ -1,8 +1,9 @@
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiMock, byRole, choose, click, contentHeight, event, FakeWS, frames, held, list, mint, msg, nav, openMenu, openRoom, range, reads, receive, resized, scroller, settle, summary, toasts, topOf, VIEW } from './roomHarness';
+import { apiMock, byRole, choose, click, contentHeight, event, FakeWS, frames, held, list, ME, mint, msg, nav, openMenu, openRoom, range, reads, receive, resized, scroller, settle, summary, toasts, topOf, VIEW } from './roomHarness';
 import { ApiError } from '@/client/api';
 import { resetClock } from '@/client/clock';
+import { parsePath } from '@/client/nav/routes';
 import type { ClientMsg, Message, ScheduledMessage } from '@/shared/protocol';
 
 /** The messages that wait for their time: the bar over the composer, their list, and editing one. */
@@ -370,6 +371,18 @@ it.each([
   expect(rows()).toHaveLength(1);
 });
 
+it.each(['sending', 'unsure'] as const)('ส่งเลย that the system goes on trying (%s) says that, and not to send it again', async (state) => {
+  await openWith([HOME, PAPERS]);
+  await openList();
+  apiMock.sendScheduled.mockImplementationOnce(async () => {
+    server.waiting = [{ ...HOME, sendAt: clock.now, state }, PAPERS];
+    throw new ApiError(503, 'unavailable');
+  });
+  await command(HOME, 'ส่งเลย');
+  expect(toasts()).toEqual(['ยังส่งไม่ได้ ระบบกำลังลองให้ต่อ']);
+  expect(rows()).toHaveLength(2);
+});
+
 it('while a command waits for its answer its row takes no other', async () => {
   await openWith([HOME, PAPERS]);
   await openList();
@@ -522,10 +535,13 @@ it('back closes the question, then the list, and then leaves the room', async ()
   await openList();
 });
 
-const openTime = async () => {
-  await type('ไว้ก่อน');
+const openOptions = async () => {
   await act(async () => void byRole('button', 'ส่ง')[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
   await settle(300);
+};
+const openTime = async () => {
+  await type('ไว้ก่อน');
+  await openOptions();
   await choose('ตั้งเวลาส่ง…');
 };
 it.each([
@@ -1013,11 +1029,6 @@ it('switching rooms while waiting for an answer', async () => {
 // ---- opened from the activity row or its push ----
 
 const listRoute = () => ({ name: 'room', roomId: 'r1', scheduled: true }) as const;
-/** What a tap on a row does. */
-const fromRow = async () => {
-  await act(async () => nav.push(listRoute()));
-  await settle(1_000);
-};
 let worker: EventTarget;
 /** A push is tapped while the app is open: the worker asks the window to go there. */
 const pushed = async (url = '/r/r1/scheduled') => {
@@ -1053,8 +1064,6 @@ describe('opening from the row or a push', () => {
     await closeSheet();
     await changed([LATE]);
     expect(sheet()).toBeNull();
-    await fromRow();
-    expect(sheet()).toBeNull();
   });
 
   it('waits for the list to load, and opens when it does', async () => {
@@ -1086,17 +1095,98 @@ describe('opening from the row or a push', () => {
 
   it('waits for a sheet the reader has opened meanwhile to close', async () => {
     await openWith([LATE]);
+    await type('ไว้ก่อน');
     apiMock.scheduled.mockImplementation(async () => {
       throw offline();
     });
     await pushed();
-    await openTime();
+    await openOptions();
+    await choose('ตั้งเวลาส่ง…');
     apiMock.scheduled.mockImplementation(async () => answer());
     await changed([LATE]);
     expect(sheet()).toBeNull();
     await click(byRole('button', 'ปิด')[0]!);
     await settle(1_000);
     expect(rows()).toHaveLength(1);
+  });
+
+  /** The notice is tapped and its list does not come; `meanwhile`, and then it does. */
+  async function late(meanwhile: () => Promise<unknown>) {
+    apiMock.scheduled.mockImplementation(async () => {
+      throw offline();
+    });
+    await pushed();
+    await meanwhile();
+    apiMock.scheduled.mockImplementation(async () => answer());
+    await changed([LATE]);
+  }
+
+  it('not once ten seconds have gone by', async () => {
+    await openWith([LATE]);
+    await late(() => settle(8_000));
+    expect(rows()).toHaveLength(1);
+    await closeSheet();
+    await late(() => settle(9_500));
+    expect(sheet()).toBeNull();
+    await settle(20_000);
+    expect(sheet()).toBeNull();
+  });
+
+  it('not once the reader types', async () => {
+    await openWith([LATE]);
+    await late(() => type('กำลังพิมพ์'));
+    expect(sheet()).toBeNull();
+    // The next notice asks anew.
+    await pushed();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it.each([
+    ['the options of the send button', openOptions],
+    ['the menu of files', () => click(byRole('button', 'แนบไฟล์')[0]!)],
+  ])("waits for the composer's menus: %s", async (_, open) => {
+    await openWith([LATE]);
+    await type('ไว้ก่อน');
+    await late(async () => {
+      await open();
+      await settle(300);
+      expect(items()).not.toEqual([]);
+    });
+    expect(sheet()).toBeNull();
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    await settle(1_000);
+    expect(items()).toEqual([]);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('waits for the sheet that sets a password', async () => {
+    ME.hasPassword = false;
+    try {
+      await openWith([LATE]);
+      await late(async () => {
+        await click(byRole('button', 'ตั้งเลย')[0]!);
+        await settle(700);
+      });
+      expect(byRole('dialog').map((d) => d.textContent)).toEqual([expect.stringContaining('ตั้งรหัสผ่าน')]);
+      expect(sheet()).toBeNull();
+      await click(byRole('button', 'ปิด')[0]!);
+      await settle(1_000);
+      expect(rows()).toHaveLength(1);
+    } finally {
+      ME.hasPassword = true;
+    }
+  });
+
+  it('shows the list when the app starts at the address of the notice', async () => {
+    await openWith([LATE, HOME], { route: parsePath('/r/r1/scheduled')! });
+    expect(rows()).toHaveLength(2);
+    await closeSheet();
+    await changed([LATE]);
+    expect(sheet()).toBeNull();
+    // The room is under it, as from anywhere else.
+    await act(async () => nav.back());
+    await settle(700);
+    expect(nav.route).not.toMatchObject({ name: 'room' });
   });
 
   it('nothing, and nothing said, when nothing waits any more', async () => {

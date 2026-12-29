@@ -17,6 +17,8 @@ const FAILED = {
   edit: 'ทำไม่สำเร็จ ลองอีกครั้ง',
   cancel: 'ยังยกเลิกไม่ได้ ลองอีกครั้ง',
 };
+/** "ส่งเลย" that will still go out: who sends the words again would send them twice. */
+const TRYING = 'ยังส่งไม่ได้ ระบบกำลังลองให้ต่อ';
 
 /** A command on a message: on its way, or answered and not dealt with yet. */
 interface Working {
@@ -150,7 +152,7 @@ export function useScheduledBar(o: {
       } else if (outcome === 'gone') {
         if (mine) wasCancelled();
         else say(IS_GONE);
-      } else say(FAILED[kind]);
+      } else say(outcome === 'trying' ? TRYING : FAILED[kind]);
     }
   }, [working]);
 

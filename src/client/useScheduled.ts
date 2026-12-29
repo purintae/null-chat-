@@ -8,9 +8,10 @@ import { isUnsent, type RoomState } from './store';
 
 /**
  * `full`: the room has its 20 already; `sent`: the message has gone out, so there is nothing to change;
- * `gone`: it was cancelled elsewhere; `unavailable`: it still waits as it was; `unknown`: nobody could say.
+ * `gone`: it was cancelled elsewhere; `unavailable`: it still waits as it was; `trying`: it could not be sent yet, and
+ * the server goes on trying by itself; `unknown`: nobody could say.
  */
-export type ScheduleOutcome = 'done' | 'failed' | 'full' | 'sent' | 'gone' | 'unavailable' | 'unknown';
+export type ScheduleOutcome = 'done' | 'failed' | 'full' | 'sent' | 'gone' | 'unavailable' | 'trying' | 'unknown';
 
 type Change = { text?: string; sendAt?: number };
 type Items = readonly ScheduledMessage[];
@@ -179,11 +180,13 @@ export function useScheduled(o: {
         return;
       }
       try {
+        let old = false;
         do {
           loading.current.set(roomId, false);
           const before = taken.current.get(roomId);
-          await fetchList(roomId, () => taken.current.get(roomId) !== before);
-        } while (alive.current && loading.current.get(roomId));
+          // Out of date, it is asked for again: the newer one can be from before the change this was about.
+          await fetchList(roomId, () => (old = taken.current.get(roomId) !== before));
+        } while (alive.current && (old || loading.current.get(roomId)));
       } catch {
         // What was loaded before stays; asked again on reconnecting and on opening the room.
       } finally {
@@ -410,7 +413,7 @@ export function useScheduled(o: {
     (roomId: string, id: string) => {
       keep(roomId, id);
       return command(roomId, id, 'done', () => api.sendScheduled(roomId, id), async (row) =>
-        row ? 'unavailable' : fate(roomId, id, 'done', 'gone'),
+        !row ? fate(roomId, id, 'done', 'gone') : row.state === 'sending' || row.state === 'unsure' ? 'trying' : 'unavailable',
       );
     },
     [command, fate, keep],
