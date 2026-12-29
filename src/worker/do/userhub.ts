@@ -51,7 +51,13 @@ const ACTIVITY_KEEP = 200;
 /** Kinds that get resolved, so an unresolved duplicate means "already shown". */
 const DEDUPED_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'login.request']);
 /** Kinds that also go out as a Web Push; `login.new` is only a log line. */
-const PUSH_KINDS: ReadonlySet<ActivityKind> = new Set(['friend.request', 'friend.accepted', 'login.request', 'admin.storage']);
+const PUSH_KINDS: ReadonlySet<ActivityKind> = new Set([
+  'friend.request',
+  'friend.accepted',
+  'login.request',
+  'admin.storage',
+  'schedule.failed',
+]);
 /** A subscription is dropped after this many failed deliveries (429 or 5xx) in a row. */
 const PUSH_MAX_FAILS = 10;
 
@@ -211,7 +217,10 @@ export class UserHub extends DurableObject<Env> {
       userId: () => this.ctx.storage.kv.get<string>('userId'),
       revoked: () => this.ctx.storage.kv.get(REVOKED_ALL) !== undefined,
       changed: (roomId) => this.deliver({ t: 'scheduled.changed', roomId }),
-      failed: async () => undefined,
+      // `activityAdd` inserts before it first waits, so the notice is stored with the failure it tells of.
+      failed: async ({ id, roomId, peerId }) => {
+        await this.activityAdd({ kind: 'schedule.failed', actorUserId: peerId, refId: id, data: { roomId } });
+      },
     });
   }
 
