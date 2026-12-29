@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**สถานะ:** Jean เลือกทำแบบ Subagent ทีละ task 29 ธ.ค. 2569
+**สถานะ:** Jean เลือกทำแบบ Subagent ทีละ task 29 ธ.ค. 2569 ทำครบทั้ง 10 task และผ่านการตรวจทั้ง branch แล้ว ดู[บันทึก](2026-12-29-send-options-plan-execution-ledger.md)
 
 **Goal:** กดค้างที่ปุ่มส่งแล้วเลือกส่งแบบเงียบหรือตั้งเวลาส่งได้ และจัดการข้อความที่รอส่งจากแถบเหนือช่องพิมพ์
 
