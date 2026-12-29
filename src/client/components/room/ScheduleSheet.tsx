@@ -3,6 +3,7 @@ import { SCHEDULE_MAX_MS, SCHEDULE_MIN_MS } from '@/shared/limits';
 import { serverNow } from '../../clock';
 import { fromInput, quickTimes, timeAllowed, timeLabel, toInput } from '../../lib/schedule';
 import { useNav } from '../../nav/NavProvider';
+import { useServerNow } from '../../useServerNow';
 import { BottomSheet } from '../../ui/BottomSheet';
 import { Button } from '../../ui/Button';
 import { ListGroup } from '../../ui/ListGroup';
@@ -48,17 +49,8 @@ export default function ScheduleSheet({
   // Back closes the sheet, never the room under it.
   useEffect(() => nav.interceptBack?.(() => void (!latest.current.busy && latest.current.onClose())), []);
 
-  // What a row shows is what a press on it takes, so the rows keep up with the clock; at once after the page slept.
-  const [now, setNow] = useState(serverNow);
-  useEffect(() => {
-    const tick = () => setNow(serverNow());
-    const timer = setInterval(tick, 1000);
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, []);
+  // What a row shows is what a press on it takes, so the rows keep up with the clock.
+  const now = useServerNow(1_000);
 
   const [openedAt] = useState(now);
   const [own, setOwn] = useState(() => toInput(initial ?? firstChoice(openedAt)));

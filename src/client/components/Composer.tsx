@@ -24,8 +24,8 @@ interface Props {
   waiting: boolean;
   /** Set while replying: the original's id, and its name and short text (which can come later, or change). */
   replyTo: { id: string; name: string; text: string } | null;
-  /** Set while editing one of my messages. */
-  editing: { id: string; text: string } | null;
+  /** Set while editing one of my messages; with `sendAt`, one that still waits for its time. `saving`: the edit waits for its answer. */
+  editing: { id: string; text: string; sendAt?: number; saving?: boolean } | null;
   onSend(text: string, opts?: { silent: true }): boolean;
   /** Sends the tray's files with the text; says which files the outbox refused. */
   onSendFiles(files: PreparedFile[], text: string, opts?: { silent: true }): { refused: Refused[] };
@@ -194,7 +194,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
 
   function submit(e?: FormEvent, ...opts: [{ silent: true }] | []) {
     e?.preventDefault();
-    if (!sendable) return;
+    if (!sendable || editing?.saving) return;
     setError(null);
     if (files > 0) {
       // A caption over the limit never gets here (the button is off and the counter is red), so no file is dropped by it.
@@ -236,7 +236,7 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
 
   return (
     <form ref={form} onSubmit={submit} className="flex flex-col gap-[8px]">
-      <ComposerBar replyTo={replyTo} editing={editing !== null} onCancel={cancel} />
+      <ComposerBar replyTo={replyTo} editing={editing} onCancel={cancel} />
       {!editing && (tray.items.length > 0 || tray.preparing > 0) && <AttachTray items={tray.items} preparing={tray.preparing} onRemove={tray.remove} />}
       {counterVisible(text.length) && (
         <p className={`self-end px-[8px] text-meta ${tooLong ? 'text-danger' : 'text-sub'}`}>
@@ -254,6 +254,8 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
           value={text}
           rows={1}
           disabled={waiting}
+          // What would be typed during the save would go with the mode.
+          readOnly={editing?.saving}
           placeholder="พิมพ์ข้อความ"
           onChange={(e) => {
             setText(e.target.value);
@@ -278,6 +280,9 @@ export function Composer({ roomId, disabledReason, waiting, replyTo, editing, on
             icon={editing ? Check : ArrowUp}
             label={editing ? 'บันทึก' : 'ส่ง'}
             disabled={!sendable}
+            // Not `disabled` while an edit is saved: it would lose the focus, and an answer can ask for another press.
+            aria-disabled={editing?.saving || undefined}
+            className="aria-disabled:opacity-60"
             // Grows with the text size up to 56 px, so the field keeps its width (F16).
             capped
             // Keep the focus (and so the phone's keyboard) in the field when the button is pressed.

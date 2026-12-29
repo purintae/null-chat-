@@ -23,6 +23,7 @@ import { useMessageMenu } from '../components/room/useMessageMenu';
 import { usePages } from '../components/room/usePages';
 import { usePinActions } from '../components/room/usePinActions';
 import { usePinnedBar } from '../components/room/usePinnedBar';
+import { useScheduledBar } from '../components/room/useScheduledBar';
 import { useScheduleSheet } from '../components/room/useScheduleSheet';
 import { usePanel } from '../components/room/usePanel';
 import { useQuotes } from '../components/room/useQuotes';
@@ -213,6 +214,12 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     focusTitle,
     onMenu: forgetTrips,
   });
+  // Unsent as this device was told, or as the message says itself when it is asked for only now.
+  const target = useComposerTarget((id) => state !== undefined && (isUnsent(state, id) || !!findMessage(state, id)?.deletedAt), roomOpen);
+  const { replyId } = target;
+  const time = useScheduleSheet({ roomId });
+  const scheduled = useScheduledBar({ roomId, state, roomOpen, online, target, pick: time.pick, onOpen: forgetTrips, focusTitle });
+  const { editing } = scheduled;
   const searchField = useRef<HTMLInputElement>(null);
   const results = useSearchTrips({
     search: useRoomSearch({ roomId, state: ready ? state : undefined, online, gonePeer: deletedPeer(summary) }),
@@ -231,7 +238,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const shows = useMemo(() => [...live, state?.range, state?.quotes, state?.pendingOps, anchor, found], [live, state, anchor, found]);
   /** The results are over the messages and the composer, which stay as they are under them. */
   const listOpen = search.mode === 'list';
-  const covered = nav.route.name === 'viewer' || forward.active || pinned.covering || listOpen;
+  const covered = nav.route.name === 'viewer' || forward.active || pinned.covering || time.covering || scheduled.covering || listOpen;
 
   /** After any scroll or size change: pinned or not, the top edge, the jump button and its mark. */
   const syncScroll = useCallback(
@@ -270,10 +277,11 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       const first = firstUnreadSeq(sent, me.id, Math.max(paused.current.seq, read));
       if (first !== null) setAnchor(first);
     } else if (paused.current) {
-      const { top, atEnd, lastId } = paused.current;
+      const { top, atEnd, seq, lastId } = paused.current;
       paused.current = null;
-      // Who was at the end is at the end again, wherever it is by now: the search's keyboard may still be up.
-      el.scrollTop = atEnd && !old && lastId === (last?.id ?? null) ? el.scrollHeight : top;
+      // Who was at the end is at the end again, wherever it is by now: the search's keyboard may still be up. Past
+      // what I sent meanwhile too, as a scheduled message that goes out under its list; not past the friend's.
+      el.scrollTop = atEnd && !old && firstUnreadSeq(sent, me.id, seq) === null ? el.scrollHeight : top;
       syncScroll(lastId);
       // Do not snap back to the bottom on a resize if even one row is below the fold.
       if (el.scrollHeight > el.scrollTop + el.clientHeight + 1) nearBottom.current = false;
@@ -303,7 +311,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       if (nearBottom.current) pinToBottom();
       else if (delta !== 0) el.scrollTop = top + delta;
     }
-    // Covered (a picture, forwarding, a pinned message's sheet): the place to come back to moves as well.
+    // Covered (a picture, forwarding, a sheet of the room): the place to come back to moves as well.
     if (paused.current) paused.current.top += delta;
     markSeen();
   });
@@ -404,12 +412,13 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       }
     } else if (to) {
       const added = putBack(el, to.row);
-      // Covered (a pinned message's sheet): the place to come back to has moved with it.
+      // Covered (a sheet of the room): the place to come back to has moved with it.
       if (paused.current) paused.current.top += added;
     }
     if (covered) return;
     if (last && !old && lastId !== before) {
-      if (nearBottom.current || last.senderId === me.id) el.scrollTop = el.scrollHeight;
+      // One that waited for its time goes out by itself: a reader further up is left alone.
+      if (nearBottom.current || (last.senderId === me.id && !scheduled.waited(last.id))) el.scrollTop = el.scrollHeight;
       syncScroll(before);
     } else if (left !== stretch) syncScroll(lastId);
   }, [state, anchor, found, listShown, last, old, stretch, me.id, syncScroll, covered, centre]);
@@ -588,10 +597,6 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     seenFailures.current = failures;
   }, [failures]);
 
-  // Unsent as this device was told, or as the message says itself when it is asked for only now.
-  const target = useComposerTarget((id) => state !== undefined && (isUnsent(state, id) || !!findMessage(state, id)?.deletedAt), roomOpen);
-  const { replyId, editing } = target;
-  const time = useScheduleSheet({ roomId });
   /** What the reply shows of its message is kept first: the reply outlives the older stretch it was begun in. */
   function reply(id: string) {
     keepQuote(roomId, id);
@@ -870,7 +875,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
           }}
         />
         {bottomChrome.backdrop}
-        <div className="relative">
+        <div className="relative flex flex-col gap-[8px]">
+          {scheduled.bar}
           {slot === 'closed' && summary ? (
             <ClosedRoomBar peer={peer} peerName={peerName} blockedByMe={summary.blockedByMe} />
           ) : slot === 'roomsError' ? (
@@ -912,6 +918,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
                 ackSettledSchedule(roomId);
               }}
               onEdit={(id, text) => {
+                if (scheduled.saveEdit(text)) return true;
                 // Saved unchanged: nothing to send, and no "แก้ไขแล้ว" on a message that wasn't.
                 const ok = text.trim() === editing?.text.trim() || edit(roomId, id, text);
                 if (ok) target.clear();
@@ -942,6 +949,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
 
       {menu.overlay}
       {pinned.sheet}
+      {scheduled.sheet}
       {time.sheet}
       {forward.dialog}
       {drop.over && <DropOverlay name={peerName} />}

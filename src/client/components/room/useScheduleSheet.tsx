@@ -5,17 +5,19 @@ import { toast } from '../../ui/toast';
 
 const ScheduleSheet = lazy(() => import('./ScheduleSheet'));
 
+export const WAS_SENT = 'ข้อความนี้ส่งไปแล้ว';
+export const IS_GONE = 'ข้อความนี้ถูกยกเลิกไปแล้ว';
 const FAILED = 'ตั้งเวลาไม่ได้ ลองอีกครั้ง';
 const TOLD: Record<Exclude<ScheduleOutcome, 'done'>, string> = {
   failed: FAILED,
   unavailable: FAILED,
   full: `ห้องนี้มีข้อความรอส่งครบ ${SCHEDULED_MAX} แล้ว`,
-  sent: 'ข้อความนี้ส่งไปแล้ว',
-  gone: 'ข้อความนี้ถูกยกเลิกไปแล้ว',
+  sent: WAS_SENT,
+  gone: IS_GONE,
   unknown: 'ยังไม่รู้ว่าตั้งเวลาสำเร็จไหม ลองอีกครั้งได้',
 };
-/** One toast for all of them: the last answer is the one that counts. */
-const TOAST_ID = 'schedule';
+/** One toast for all that is said of messages that wait: the last answer is the one that counts. */
+export const SCHEDULE_TOAST = 'schedule';
 
 export interface TimeRequest {
   /** The time set before. */
@@ -43,7 +45,12 @@ interface Shown extends TimeRequest {
  * left to pick, stays with everything as it was otherwise, and a toast says what went wrong. The answer to a room
  * that was left by then says nothing.
  */
-export function useScheduleSheet({ roomId }: { roomId: string }): { sheet: ReactNode; pick(o: TimeRequest): void } {
+export function useScheduleSheet({ roomId }: { roomId: string }): {
+  sheet: ReactNode;
+  /** The sheet is over the room. */
+  covering: boolean;
+  pick(o: TimeRequest): void;
+} {
   const settled = useRoomsData().settledSchedule(roomId);
   const [shown, setShown] = useState<Shown | null>(null);
   const keys = useRef(0);
@@ -73,11 +80,12 @@ export function useScheduleSheet({ roomId }: { roomId: string }): { sheet: React
     taken.current = over ? shown.key : null;
     setShown({ ...shown, open: !over, busy: false, outcome: undefined });
     if (known) shown.done();
-    if (outcome === 'done') toast.dismiss(TOAST_ID);
-    else toast(TOLD[outcome], { id: TOAST_ID });
+    if (outcome === 'done') toast.dismiss(SCHEDULE_TOAST);
+    else toast(TOLD[outcome], { id: SCHEDULE_TOAST });
   }, [shown, settled]);
 
   return {
+    covering: shown?.open === true,
     pick: (request) =>
       setShown({ ...request, key: ++keys.current, open: true, busy: false, hadFocus: document.activeElement !== document.body }),
     sheet: shown && (
