@@ -44,6 +44,8 @@ export function useScheduledBar(o: {
   pick(request: TimeRequest): void;
   /** The list comes up: nothing that is still on its way may come over it. */
   onOpen(): void;
+  /** "ส่งเลย" worked. The room may not have the message yet. */
+  onSent(): void;
   /** What had the focus is gone. */
   focusTitle(): void;
 }): {
@@ -139,8 +141,9 @@ export function useScheduledBar(o: {
       const mine = edited?.id === id;
       if (outcome === 'done' || (mine && inTime)) {
         toast.dismiss(SCHEDULE_TOAST);
+        if (kind === 'send') o.onSent();
         // Saved, or cancelled from the list while it was edited.
-        if (mine && kind !== 'send') target.clear();
+        else if (mine) target.clear();
       } else if (outcome === 'sent') {
         if (mine) wentOut();
         else say(WAS_SENT);
@@ -155,6 +158,7 @@ export function useScheduledBar(o: {
   useLayoutEffect(() => {
     if (!edited || !overtaken) return;
     // An answer that is still to come has nothing to add.
+    if (job?.kind === 'send') o.onSent();
     over(edited.id);
     wentOut();
   }, [overtaken]);

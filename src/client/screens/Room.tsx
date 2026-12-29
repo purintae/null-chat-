@@ -218,7 +218,7 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
   const target = useComposerTarget((id) => state !== undefined && (isUnsent(state, id) || !!findMessage(state, id)?.deletedAt), roomOpen);
   const { replyId } = target;
   const time = useScheduleSheet({ roomId });
-  const scheduled = useScheduledBar({ roomId, state, roomOpen, online, target, pick: time.pick, onOpen: forgetTrips, focusTitle });
+  const scheduled = useScheduledBar({ roomId, state, roomOpen, online, target, pick: time.pick, onOpen: forgetTrips, onSent: sentNow, focusTitle });
   const { editing } = scheduled;
   const searchField = useRef<HTMLInputElement>(null);
   const results = useSearchTrips({
@@ -266,7 +266,8 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     markSeen();
   }
 
-  const paused = useRef<{ top: number; atEnd: boolean; seq: number; lastId: string | null } | null>(null);
+  /** `toEnd`: the reader sent a waiting message from under what covers the room, and comes back to its end. */
+  const paused = useRef<{ top: number; atEnd: boolean; toEnd?: true; seq: number; lastId: string | null } | null>(null);
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !didInitialScroll.current) return;
@@ -277,16 +278,18 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
       const first = firstUnreadSeq(sent, me.id, Math.max(paused.current.seq, read));
       if (first !== null) setAnchor(first);
     } else if (paused.current) {
-      const { top, atEnd, seq, lastId } = paused.current;
+      const { top, atEnd, toEnd, lastId } = paused.current;
       paused.current = null;
-      // Who was at the end is at the end again, wherever it is by now: the search's keyboard may still be up. Past
-      // what I sent meanwhile too, as a scheduled message that goes out under its list; not past the friend's.
-      el.scrollTop = atEnd && !old && firstUnreadSeq(sent, me.id, seq) === null ? el.scrollHeight : top;
+      // Who was at the end is at the end again, wherever it is by now: the search's keyboard may still be up. Not
+      // past what came meanwhile, but for messages of mine that waited and went out.
+      const since = live.slice(live.findIndex((m) => m.id === lastId) + 1);
+      const stays = atEnd && since.every((m) => scheduled.waited(m.id));
+      el.scrollTop = !old && (toEnd || stays) ? el.scrollHeight : top;
       syncScroll(lastId);
       // Do not snap back to the bottom on a resize if even one row is below the fold.
       if (el.scrollHeight > el.scrollTop + el.clientHeight + 1) nearBottom.current = false;
     }
-  }, [covered, old, sent, last, state, me.id, syncScroll]);
+  }, [covered, old, live, sent, last, state, me.id, syncScroll]);
 
   // Read is what has scrolled into view above the composer (spec 7.2), from the first scroll on: a
   // reader scrolled up to older messages leaves the new ones unread. A scroll asks again, and so does
@@ -462,6 +465,18 @@ export function Room({ roomId, messageId }: { roomId: string; messageId?: string
     target.clear();
     search.close();
     backToLatest();
+  }
+
+  /**
+   * "ส่งเลย" worked: the room is at its end, as after any send. The message can come a moment later, and what the
+   * composer is in the middle of goes on.
+   */
+  function sentNow() {
+    search.close();
+    backToLatest();
+    const el = scroller.current;
+    if (paused.current) paused.current.toEnd = true;
+    else if (el && !old) el.scrollTop = el.scrollHeight;
   }
 
   /** The latest messages, at their end, when an older stretch shows. */

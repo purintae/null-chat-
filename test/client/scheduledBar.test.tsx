@@ -537,21 +537,187 @@ it.each([
   expect(reads()).toEqual([3]);
 });
 
-it('a message that goes out is on screen for who reads the end, behind the list too; a reader further up stays there', async () => {
+// ---- where the room scrolls ----
+
+const scrollTo = (top: number) =>
+  act(async () => {
+    scroller()!.scrollTop = top;
+    scroller()!.dispatchEvent(new Event('scroll'));
+  });
+const atEnd = () => list.scrollTop === contentHeight() - VIEW;
+/** The message is on screen. */
+const inView = (m: ScheduledMessage) => topOf(m.id) >= 0 && topOf(m.id) + 50 <= VIEW;
+const closeList = async () => {
+  await click(byRole('button', 'ปิด')[0]!);
+  await settle(700);
+  expect(sheet()).toBeNull();
+};
+/** The room with 60 messages, `items` waiting, read further up. */
+async function readingUp(items: ScheduledMessage[], opts?: Parameters<typeof openRoom>[1]) {
+  server.waiting = items;
+  await openRoom(held(range(1, 60).map((s) => msg(s))), opts);
+  cursor = 60;
+  await scrollTo(500);
+}
+
+it.each([
+  ['the answer first', 'the last one'],
+  ['the answer first', 'others still wait'],
+  ['the message first', 'the last one'],
+  ['the message first', 'others still wait'],
+])('ส่งเลย while reading further up: the room is at its end with the message (%s, %s)', async (order, left) => {
+  await readingUp(left === 'the last one' ? [HOME] : [HOME, PAPERS]);
+  await openList();
+  const reply = hang('sendScheduled');
+  await command(HOME, 'ส่งเลย');
+  const answers = async () => {
+    server.waiting = server.waiting.filter((m) => m !== HOME);
+    await reply.ok();
+    await settle(100);
+  };
+  if (order === 'the answer first') {
+    await answers();
+    await goesOut(HOME);
+  } else {
+    await goesOut(HOME);
+    await answers();
+  }
+  if (left !== 'the last one') {
+    // The friend writes as well: an ordinary send would have gone past that too.
+    await event({ cursor: ++cursor, kind: 'message.created', message: msg(cursor) });
+    await closeList();
+  }
+  expect(atEnd()).toBe(true);
+  expect(inView(HOME)).toBe(true);
+  // Only that once: the reader goes up again, and nothing brings them down.
+  await scrollTo(700);
+  await event({ cursor: ++cursor, kind: 'message.created', message: msg(cursor) });
+  await settle(700);
+  expect(list.scrollTop).toBe(700);
+});
+
+it('ส่งเลย, and the list is closed before the answer: at the end once it worked, and the message is followed', async () => {
+  await readingUp([HOME, PAPERS]);
+  await openList();
+  const reply = hang('sendScheduled');
+  await command(HOME, 'ส่งเลย');
+  await closeList();
+  expect(list.scrollTop).toBe(500);
+  server.waiting = [PAPERS];
+  await reply.ok();
+  expect(atEnd()).toBe(true);
+  await goesOut(HOME);
+  expect(atEnd()).toBe(true);
+  expect(inView(HOME)).toBe(true);
+});
+
+it('ส่งเลย that did not work leaves a reader further up', async () => {
+  await readingUp([HOME, PAPERS]);
+  await openList();
+  apiMock.sendScheduled.mockRejectedValueOnce(new ApiError(503, 'unavailable'));
+  await command(HOME, 'ส่งเลย');
+  await closeList();
+  expect(list.scrollTop).toBe(500);
+});
+
+it('ส่งเลย from an older stretch of the room: the latest messages are back, at their end', async () => {
+  const early = range(1, 40).map((s) => msg(s));
+  apiMock.history.mockImplementation(async (_, q) => (q.aroundId ? early : []));
+  server.waiting = [HOME, PAPERS];
+  await openRoom(held(range(4_941, 5_000).map((s) => msg(s, s === 5_000 ? { replyToId: 'r1-m20' } : {}))));
+  cursor = 5_000;
+  await click(document.querySelector('[data-msg-id="r1-m5000"] button')!);
+  await settle(700);
+  await frames();
+  expect(document.getElementById('msg-r1-m20')).not.toBeNull();
+  expect(document.getElementById('msg-r1-m5000')).toBeNull();
+  await openList();
+  await command(HOME, 'ส่งเลย');
+  await goesOut(HOME);
+  await closeList();
+  expect(document.getElementById('msg-r1-m20')).toBeNull();
+  expect(atEnd()).toBe(true);
+  expect(inView(HOME)).toBe(true);
+});
+
+it('ส่งเลย while a result of the search is shown: the search is over, as after any send', async () => {
+  apiMock.search.mockResolvedValue({ messages: [msg(20)], more: false });
+  await readingUp([HOME, PAPERS]);
+  await click(byRole('button', 'ค้นหาในแชท')[0]!);
+  const words = document.querySelector<HTMLInputElement>('input[aria-label="ค้นหาในแชท"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(words, 'ข้อความ');
+    words.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
+  await settle(700);
+  await click(document.querySelector('[data-search-results] li button')!);
+  await settle(700);
+  await frames();
+  expect(document.querySelector('[data-search-results]')).toBeNull();
+  expect(byRole('button', 'ปิดค้นหา')).toHaveLength(1);
+  await openList();
+  await command(HOME, 'ส่งเลย');
+  await goesOut(HOME);
+  await closeList();
+  expect(byRole('button', 'ปิดค้นหา')).toEqual([]);
+  expect(atEnd()).toBe(true);
+  expect(inView(HOME)).toBe(true);
+});
+
+it('ส่งเลย leaves the reply or the edit in the composer alone', async () => {
+  await readingUp([HOME, PAPERS, LATE]);
+  await openMenu('r1-m20');
+  await choose('ตอบกลับ');
+  await type('ตอบอยู่');
+  await openList();
+  await command(HOME, 'ส่งเลย');
+  await goesOut(HOME);
+  await closeList();
+  expect(context()).toContain('ตอบกลับ');
+  expect(field().value).toBe('ตอบอยู่');
+  expect(atEnd()).toBe(true);
+
+  await edit(PAPERS);
+  await type('กำลังแก้');
+  await scrollTo(500);
+  await openList();
+  await command(LATE, 'ส่งเลย');
+  await goesOut(LATE);
+  await closeList();
+  expect(context()).toBe('แก้ข้อความที่รอส่ง · พ. 30 ธ.ค. 08:00');
+  expect(field().value).toBe('กำลังแก้');
+  expect(atEnd()).toBe(true);
+});
+
+it('ส่งเลย on the message that is being edited, and the room has it before the answer: at the end all the same', async () => {
+  await readingUp([HOME, PAPERS]);
+  await edit(HOME);
+  await type('ของใหม่');
+  await scrollTo(500);
+  await openList();
+  const reply = hang('sendScheduled');
+  await command(HOME, 'ส่งเลย');
+  await goesOut(HOME);
+  await reply.ok();
+  await closeList();
+  expect(context()).toBe('กำลังแก้ไขข้อความ');
+  expect(field().value).toBe('ของใหม่');
+  expect(atEnd()).toBe(true);
+  expect(inView(HOME)).toBe(true);
+});
+
+it('a message that goes out by itself is on screen for who reads the end, behind the list too; a reader further up stays there', async () => {
   server.waiting = [HOME, PAPERS, LATE];
   await openRoom(held(range(1, 60).map((s) => msg(s))));
   cursor = 60;
-  expect(list.scrollTop).toBe(contentHeight() - VIEW);
+  expect(atEnd()).toBe(true);
   await openList();
   await goesOut(HOME);
   await click(byRole('button', 'ปิด')[0]!);
   await settle(700);
-  expect(list.scrollTop).toBe(contentHeight() - VIEW);
+  expect(atEnd()).toBe(true);
 
-  await act(async () => {
-    scroller()!.scrollTop = 500;
-    scroller()!.dispatchEvent(new Event('scroll'));
-  });
+  await scrollTo(500);
   await openList();
   await goesOut(PAPERS);
   await click(byRole('button', 'ปิด')[0]!);
