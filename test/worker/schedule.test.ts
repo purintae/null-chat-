@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MESSAGE_MAX, SCHEDULE_LATE_MS, SCHEDULE_MAX_MS, SCHEDULED_MAX } from '../../src/shared/limits';
 import type { ServerMsg } from '../../src/shared/protocol';
 import type { ChatRoom, SendResult } from '../../src/worker/do/chatroom';
-import { Schedule, type ScheduleInput } from '../../src/worker/do/schedule';
+import { restoringKey, Schedule, type ScheduleInput } from '../../src/worker/do/schedule';
 import type { UserHub } from '../../src/worker/do/userhub';
 import { unfriend } from '../../src/worker/friends/service';
 import { befriend } from './files-helpers';
@@ -897,4 +897,166 @@ it('nothing logged names the words, the room or the message', async () => {
   await t.ring();
   expect(logged.join('\n')).toContain('schedule-');
   for (const secret of ['secret words', t.roomId, id]) expect(logged.join('\n')).not.toContain(secret);
+});
+
+// ---- closed accounts and restored hubs -------------------------------------------------------------
+
+const told = async (t: Awaited<ReturnType<typeof setup>>) =>
+  (await t.hub.activityPage(null, 30)).rows.filter((r) => r.kind === 'schedule.failed');
+/** What the restore route leaves in D1 while it restores this person's hub. */
+const mark = (userId: string) =>
+  env.DB.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').bind(restoringKey(userId), '1').run();
+const unmark = (userId: string) => env.DB.prepare('DELETE FROM app_state WHERE key = ?').bind(restoringKey(userId)).run();
+/** The restore route's call, on a hub that is not the session that armed. */
+const OLD = 'the-session-that-armed';
+
+it.each([
+  ['disabled', (id: string) => [env.DB.prepare('UPDATE users SET disabled_at = 1 WHERE id = ?').bind(id)]],
+  [
+    'deleted',
+    (id: string) => ['DELETE FROM sessions WHERE user_id = ?', 'DELETE FROM users WHERE id = ?'].map((q) => env.DB.prepare(q).bind(id)),
+  ],
+])('a disabled or deleted account sends nothing, even when kickAll never reached the hub: %s', async (_name, close) => {
+  const t = await setup();
+  const [due, , failed] = [await t.add(), await t.add(), await t.add()];
+  await t.overdue(due);
+  await t.sql("UPDATE scheduled SET state = 'failed' WHERE id = ?", failed);
+  // Only D1 knows: the room is still open to this person.
+  await env.DB.batch(close(t.me));
+  expect(await roomStub(t.roomId).canSend(t.me)).toBe(true);
+  const calls = await t.reach();
+  await t.ring();
+  expect(calls).toEqual({ send: [], state: [] });
+  expect(await t.messages()).toEqual([]);
+  expect(await t.rows()).toEqual([]);
+  expect(await t.alarm()).toBeNull();
+  expect(await told(t)).toEqual([]);
+});
+
+it('kickAll during a round: what has not gone out yet never does', async () => {
+  const t = await setup();
+  const [first, second] = [await t.add(), await t.add()];
+  await t.overdue(first, 2000);
+  await t.overdue(second, 1000);
+  const g = gate();
+  const calls = await t.reach({ send: async () => (await g.opened, lost()) });
+  const round = t.ring();
+  await vi.waitFor(() => expect(calls.send).toEqual([first]));
+  await t.hub.kickAll();
+  g.open();
+  await round;
+  expect(calls.send).toEqual([first]);
+  expect(await t.rows()).toEqual([]);
+  expect(await t.alarm()).toBeNull();
+});
+
+it('a put that waited for its room while kickAll came schedules nothing', async () => {
+  const t = await setup();
+  const slow = await slowFirstAnswer(t);
+  const put = t.put();
+  await slow.asked();
+  await t.hub.kickAll();
+  slow.open();
+  expect(await put).toEqual({ ok: false, reason: 'not_allowed' });
+  expect(await t.rows()).toEqual([]);
+  expect(await t.alarm()).toBeNull();
+});
+
+it('D1 out of reach: nothing is sent, and it is tried again', async () => {
+  const t = await setup();
+  const id = await t.add();
+  await t.overdue(id);
+  const before = await t.rows();
+  const calls = await t.reach();
+  const useDb = (DB: unknown) =>
+    runInDurableObject(t.hub, (inst: UserHub) => void ((inst.schedule as unknown as { env: unknown }).env = { ...env, DB }));
+  await useDb({ prepare: () => ({ bind: () => ({ first: lost }) }) });
+  await t.ring();
+  expect(calls).toEqual({ send: [], state: [] });
+  expect(await t.rows()).toEqual(before);
+  expect(await t.alarm()).toBeGreaterThan(Date.now());
+  expect(await t.alarm()).toBeLessThanOrEqual(Date.now() + MINUTE);
+  await useDb(env.DB);
+  await t.ring();
+  expect((await t.messages()).map((m) => m.id)).toEqual([id]);
+});
+
+it('while a hub is being restored nothing goes out, however late afterRestore is', async () => {
+  const t = await setup();
+  const id = await t.add();
+  await t.overdue(id);
+  const before = await t.rows();
+  await mark(t.me);
+  const calls = await t.reach();
+  for (let i = 0; i < 3; i++) {
+    await t.ring();
+    expect(await t.alarm()).toBeGreaterThan(Date.now() + 50_000);
+    expect(await t.alarm()).toBeLessThanOrEqual(Date.now() + MINUTE);
+  }
+  expect(calls).toEqual({ send: [], state: [] });
+  // The restored hub starts without an alarm, or with an old one: it asks D1 all the same.
+  await runInDurableObject(t.hub, (_i, s) => s.storage.deleteAlarm());
+  await evictDurableObject(t.hub);
+  expect(await t.ring()).toBe(true);
+  expect(await t.messages()).toEqual([]);
+  expect(await t.rows()).toEqual(before);
+  // Nothing was restored after all: it goes on where it was.
+  await unmark(t.me);
+  await t.ring();
+  expect((await t.messages()).map((m) => m.id)).toEqual([id]);
+});
+
+it('afterRestore drops what was sent and holds the rest for the sender', async () => {
+  const t = await setup();
+  const [sent, sentLater, waiting, tried, unknown] = [await t.add(), await t.add(), await t.add(), await t.add(), await t.add()];
+  for (const id of [sent, sentLater]) await roomStub(t.roomId).send(t.me, { id, text: 'secret words' });
+  // Failed at the time of the bookmark, and sent by its person after that.
+  await t.sql("UPDATE scheduled SET state = 'failed' WHERE id = ?", sentLater);
+  await t.sql("UPDATE scheduled SET state = 'unsure' WHERE id = ?", tried);
+  await t.overdue(waiting);
+  const mine = await openSocket(t.alice.cookie);
+  const calls = await t.reach({ state: (real, id) => (id === unknown ? lost() : real()) });
+
+  expect(await t.hub.afterRestore(OLD)).toEqual({ ok: true });
+  const left = await t.hub.scheduleList(t.roomId);
+  expect(left.map((m) => [m.id, m.state]).sort()).toEqual([waiting, tried, unknown].map((id) => [id, 'failed']).sort());
+  expect(await t.alarm()).toBeNull();
+  expect(await told(t)).toEqual([]);
+  expect(await mine.next()).toEqual({ t: 'scheduled.changed', roomId: t.roomId });
+  await t.again();
+  expect(calls.send).toEqual([]);
+  expect(await t.messages()).toHaveLength(2);
+
+  // Its sender says so: now it goes.
+  expect((await t.sendNow(waiting)).ok).toBe(true);
+  expect((await t.messages()).map((m) => m.id)).toEqual([sent, sentLater, waiting]);
+  mine.ws.close();
+});
+
+it('after a restore, a message its room could not be asked about is not reported as cancelled or changed when it was sent', async () => {
+  const t = await setup();
+  const [one, two, three] = [await t.add(), await t.add(), await t.add()];
+  for (const id of [one, two]) await roomStub(t.roomId).send(t.me, { id, text: 'secret words' });
+  await t.reach({ state: lost });
+  await t.hub.afterRestore(OLD);
+  expect(await t.cancel(one)).toEqual({ ok: false, reason: 'unavailable' });
+  await t.reach();
+  expect(await t.cancel(one)).toEqual({ ok: false, reason: 'not_found' });
+  expect(await t.patch(two, { text: 'edited', sendAt: Date.now() + HOUR })).toEqual({ ok: false, reason: 'not_found' });
+  expect(await t.cancel(three)).toEqual({ ok: true, items: [] });
+  expect(await t.messages()).toHaveLength(2);
+});
+
+it('afterRestore asked again leaves alone what its person has confirmed since', async () => {
+  const t = await setup();
+  const [again, held] = [await t.add(), await t.add()];
+  await t.hub.afterRestore(OLD);
+  const sendAt = Date.now() + 2 * HOUR;
+  expect((await t.patch(again, { sendAt })).ok).toBe(true);
+  const fresh = await t.add({ sendAt: sendAt + HOUR });
+  expect(await t.hub.afterRestore(OLD)).toEqual({ ok: true });
+  expect(await t.row(again)).toMatchObject({ state: 'waiting', next_at: sendAt });
+  expect(await t.row(fresh)).toMatchObject({ state: 'waiting' });
+  expect(await t.row(held)).toMatchObject({ state: 'failed' });
+  expect(await t.alarm()).toBe(sendAt);
 });

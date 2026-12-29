@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { ServerMsg } from '../../shared/protocol';
 import { errorDetail, type ArmResult } from '../do/pitr';
+import { restoringKey } from '../do/schedule';
 import type { Env } from '../env';
 
 /**
@@ -156,6 +157,22 @@ async function requireTarget(c: Ctx, obj: RestoreTarget): Promise<Response | nul
   }
 }
 
+/**
+ * Marks a hub as being restored: while the mark is there its scheduled messages wait (`Schedule.run`). The restored
+ * hub is awake before `afterRestore`, with messages that may have been sent or cancelled since. False when it was
+ * marked already, by a restore that is not finished.
+ */
+async function markRestoring(env: Env, userId: string): Promise<boolean> {
+  const r = await env.DB.prepare('INSERT OR IGNORE INTO app_state (key, value) VALUES (?, ?)')
+    .bind(restoringKey(userId), String(Date.now()))
+    .run();
+  return r.meta.changes > 0;
+}
+
+async function unmarkRestoring(env: Env, userId: string): Promise<void> {
+  await env.DB.prepare('DELETE FROM app_state WHERE key = ?').bind(restoringKey(userId)).run();
+}
+
 /** Calls `attempt` until it answers non-null (the restarted object), within `restoreRetry`. */
 async function untilRestarted<T>(attempt: () => Promise<T | null>): Promise<{ ok: true; value: T } | { ok: false; detail: string }> {
   let detail = 'the armed session still answers';
@@ -194,8 +211,8 @@ async function armOnce(obj: RestoreTarget, bookmark: string, instance: string): 
 }
 
 /**
- * The end of a restore: waits for the restarted object's `afterRestore`, then (room) tells every
- * member device to reload. Shared by `apply` and `finish`.
+ * The end of a restore: waits for the restarted object's `afterRestore`, then takes the mark away (hub) or
+ * tells every member device to reload (room). Shared by `apply` and `finish`.
  */
 async function finishRestore(
   env: Env,
@@ -206,7 +223,14 @@ async function finishRestore(
 ): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; detail: string }> {
   const after = await untilRestarted(() => obj.after(instance, lastCursor));
   if (!after.ok) return after;
-  if (t.cls === 'hub') return { ok: true, body: {} };
+  if (t.cls === 'hub') {
+    try {
+      await unmarkRestoring(env, t.name);
+    } catch (err) {
+      return { ok: false, detail: errorDetail(err) }; // not finished: a mark left behind holds the messages for good
+    }
+    return { ok: true, body: {} };
+  }
   // A device that misses this still reloads: its cursor is at or below the floor on its next hello.
   let announced: number | null;
   try {
@@ -253,12 +277,13 @@ restoreRoutes.post('/bookmark', async (c) => {
 
 /**
  * `{ cls, name, bookmark }` → restores the object to `bookmark`: records `before` (a bookmark of now,
- * the fallback undo), arms (the object freezes and restarts right after replying), waits for the
- * restarted object (`afterRestore`: a room sets its reset floor) and tells a room's member devices
- * to reload. Every answer after `before` was taken carries `before`; every answer after arming also
+ * the fallback undo), marks a hub in D1 (`markRestoring`), arms (the object freezes and restarts right
+ * after replying), waits for the restarted object (`afterRestore`: a room sets its reset floor) and
+ * tells a room's member devices to reload. Every answer after `before` was taken carries `before`; every answer after arming also
  * carries what `finish` needs (`instance`, and `lastCursor` for a room). When the arming answer is
  * lost the route finishes with safe values itself and answers `restored: 'unknown'` (or a 502 when
- * even that fails). See the runbook for each answer.
+ * even that fails). `marked: true` in an answer that armed nothing: the hub still has a mark, and needs `finish`.
+ * See the runbook for each answer.
  */
 restoreRoutes.post('/apply', async (c) => {
   const b = await readBody(c.req);
@@ -286,6 +311,26 @@ restoreRoutes.post('/apply', async (c) => {
   const safeCursor = room ? (pre.lastCursor ?? 0) + UNKNOWN_CURSOR_SLACK : 0;
   const safe = room ? { lastCursor: safeCursor } : {};
 
+  let ownMark = false;
+  if (!room) {
+    try {
+      ownMark = await markRestoring(c.env, t.name);
+    } catch (err) {
+      return c.json({ error: 'before_failed', before, detail: errorDetail(err) }, 500);
+    }
+  }
+  // Nothing was armed: this call takes its own mark back, never that of an earlier restore still to be finished.
+  const release = async (): Promise<{ marked?: true }> => {
+    if (room) return {};
+    if (!ownMark) return { marked: true };
+    try {
+      await unmarkRestoring(c.env, t.name);
+      return {};
+    } catch {
+      return { marked: true };
+    }
+  };
+
   const arming = await armOnce(obj, bookmark, pre.instance);
   if ('unknown' in arming) {
     const done = await finishRestore(c.env, t, obj, pre.instance, safeCursor);
@@ -305,9 +350,9 @@ restoreRoutes.post('/apply', async (c) => {
     // Armed for sure, but the session's own answer is missing: finish with the safe values.
     armed = { undo: r.undo, instance: pre.instance, ...safe };
   } else if (r.reason === 'arm_failed') {
-    return c.json({ error: 'restore_failed', before, detail: r.detail }, 500);
+    return c.json({ error: 'restore_failed', before, detail: r.detail, ...(await release()) }, 500);
   } else if (r.reason === 'restarted') {
-    return c.json({ error: 'restarted_before_arming', before }, 409);
+    return c.json({ error: 'restarted_before_arming', before, ...(await release()) }, 409);
   } else {
     const a = r.armed;
     return c.json({ error: 'already_armed', before, undo: a.undo, instance: a.instance, ...finishCursor(a) }, 409);
@@ -328,7 +373,7 @@ const finishCursor = (a: Armed): { lastCursor?: number } => (a.lastCursor === un
 /**
  * `{ cls, name, instance, lastCursor }` (`lastCursor` for a room) → only the end of a restore, with
  * what an `apply` error answered: waits for the restarted object's `afterRestore` and (room) tells
- * the member devices to reload. Room → `{ lastCursor, announced }`, hub → `{}`.
+ * the member devices to reload. Room → `{ lastCursor, announced }`, hub → `{}` (its mark is gone).
  */
 restoreRoutes.post('/finish', async (c) => {
   const b = await readBody(c.req);
@@ -346,7 +391,17 @@ restoreRoutes.post('/finish', async (c) => {
   // The object may be restarting: a check that throws is asked again, like afterRestore.
   const check = await untilRestarted(async () => ((await obj.isTarget()) ? 'yes' : 'no'));
   if (!check.ok) return failed(check.detail);
-  if (check.value === 'no') return c.json({ error: 'not_found' }, 404);
+  if (check.value === 'no') {
+    if (t.cls === 'hub') {
+      // Restored to before it knew its user, so it holds no message and there is nothing to settle.
+      try {
+        await unmarkRestoring(c.env, t.name);
+      } catch (err) {
+        return failed(errorDetail(err));
+      }
+    }
+    return c.json({ error: 'not_found' }, 404);
+  }
   const done = await finishRestore(c.env, t, obj, instance, cursor);
   if (!done.ok) return failed(done.detail);
   return c.json(done.body);

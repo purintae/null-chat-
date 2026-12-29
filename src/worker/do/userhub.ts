@@ -838,12 +838,14 @@ export class UserHub extends DurableObject<Env> {
 
   /**
    * Revokes every session of this user, now and later (disabled or deleted
-   * account), and closes every socket with 4001. Nothing re-enables an account
-   * today; a future "enable" must delete the REVOKED_ALL marker.
+   * account), forgets the messages that wait for their time, and closes every
+   * socket with 4001. Nothing re-enables an account today; a future "enable"
+   * must delete the REVOKED_ALL marker.
    */
   async kickAll(): Promise<void> {
     this.ctx.storage.kv.put(REVOKED_ALL, Date.now());
     this.ctx.storage.sql.exec('DELETE FROM push_subs');
+    await this.schedule.clear();
     await this.closeRevoked(() => true);
   }
 
@@ -882,7 +884,8 @@ export class UserHub extends DurableObject<Env> {
   /**
    * Run by the restore route on the restarted hub; `same_instance` while this is still the session
    * that armed the restore, `armed` while this session has a restore armed itself (the next session
-   * must take the call). Session revocation follows D1: the restore may bring back the push
+   * must take the call). Scheduled messages come first, whatever happens to the rest: none that the restore
+   * brought back may go out by itself. Session revocation follows D1: the restore may bring back the push
    * subscription of a session revoked since the bookmark, and a revoked device must not get pushes.
    * A failed D1 read is answered (`failed`), not thrown, so the route can report it and try again.
    */
@@ -893,6 +896,7 @@ export class UserHub extends DurableObject<Env> {
   > {
     if (oldInstance === this.instance) return { ok: false, reason: 'same_instance' };
     if (this.restoreArm.active) return { ok: false, reason: 'armed' };
+    await this.schedule.settleRestore();
     const userId = this.ctx.storage.kv.get<string>('userId');
     const subs = this.pushSubs();
     if (userId && subs.length > 0) {

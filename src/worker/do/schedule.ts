@@ -37,8 +37,14 @@ type Outcome = 'sent' | 'failed' | 'unsure';
 const ROUND_MAX = 20;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** How long a round that may not send waits to ask D1 again: while D1 fails, and while this hub is being restored. */
+const D1_RETRY_MS = 30_000;
+const RESTORING_RETRY_MS = 60_000;
 /** The furthest time is chosen by the device's clock, and the request takes a moment. */
 const CLOCK_SLACK_MS = 60_000;
+
+/** The `app_state` row in D1 that says this person's hub is being restored (written by http/restore.ts). */
+export const restoringKey = (userId: string) => `restoring:hub:${userId}`;
 
 const refused = (reason: ScheduleReason): ScheduleResult => ({ ok: false, reason });
 const validText = (text: string): boolean => text.trim() !== '' && text.length <= MESSAGE_MAX;
@@ -57,6 +63,9 @@ const logFailure = (event: string): void => console.error(JSON.stringify({ event
  * was reported as cancelled or changed is so: a room can store a message and lose its answer, so a row that was
  * tried is changed only after the room has said that it does not have it (`known`).
  *
+ * D1 decides whether anything goes out by itself, asked at the start of every round: this hub can miss that its
+ * account was closed, and after a restore it is awake, with rows from the past, before it hears of the restore.
+ *
  * The table and the alarm always change in the same step (no `await` in between), so they are stored together.
  */
 export class Schedule {
@@ -74,6 +83,8 @@ export class Schedule {
   /** The newest command answered about an id. An older one, only now ready to act, would undo what was reported. */
   private readonly answered = new Map<string, number>();
   private round?: Promise<void>;
+  /** Whether this session has held what a restore brought back. */
+  private held = false;
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -114,6 +125,7 @@ export class Schedule {
   /** Schedules a message. The id of one that still waits replaces it, text and time, so a retry is safe. */
   async put(i: ScheduleInput): Promise<ScheduleResult> {
     if (!UUID_RE.test(i.id) || !validText(i.text) || !validTime(i.sendAt, Date.now())) return refused('invalid');
+    if (this.on.revoked()) return refused('not_allowed');
     const command = ++this.commands;
     let healed = false;
     for (;;) {
@@ -158,7 +170,8 @@ export class Schedule {
       if (this.row(i.id) || this.triesOf(i.id) !== since) continue;
       if (this.outdated(i.id, command)) return refused('unavailable');
       this.answered.set(i.id, command);
-      if (!room.canSend) return refused('not_allowed');
+      // Checked again: the account may have been closed while the room was asked.
+      if (!room.canSend || this.on.revoked()) return refused('not_allowed');
       const { n } = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM scheduled WHERE room_id = ?', i.roomId).one();
       if (n >= SCHEDULED_MAX) return refused('full');
       this.sql.exec(
@@ -211,6 +224,37 @@ export class Schedule {
     });
   }
 
+  /** Forgets every message, and the alarm with them: the account is closed. */
+  async clear(): Promise<void> {
+    this.sql.exec('DELETE FROM scheduled');
+    await this.rearm();
+  }
+
+  /**
+   * After a restore of this hub. What came back may have been sent, changed or cancelled since, so none of it goes
+   * out by itself: first all of it is held as `failed`, in one step, for its sender to confirm; then the rooms are
+   * asked, and what they have is dropped. One that can not be asked about stays held. The activity list is not told.
+   *
+   * Safe to run again. A room never makes it throw; its own storage could, and then the restore is not finished.
+   */
+  async settleRestore(): Promise<void> {
+    // Once a session, since a restore always starts a new one: what waits after this, its person asked for since.
+    if (!this.held) this.sql.exec("UPDATE scheduled SET state = 'failed'");
+    this.held = true;
+    await this.rearm();
+    const rows = this.sql.exec<Row>("SELECT * FROM scheduled WHERE state = 'failed'").toArray();
+    for (const roomId of new Set(rows.map((r) => r.room_id))) await this.on.changed(roomId);
+    await Promise.all(
+      rows.map(async (row) => {
+        try {
+          if ((await this.ask(row.room_id, row.id)).sent) await this.drop(row);
+        } catch {
+          logFailure('schedule-restored-not-asked');
+        }
+      }),
+    );
+  }
+
   /** Sends what is due, one by one, in the order of their times. Never throws: Cloudflare gives up on an alarm that does. */
   run(): Promise<void> {
     return (this.round ??= this.sendDue()
@@ -228,7 +272,14 @@ export class Schedule {
   }
 
   private async sendDue(): Promise<void> {
+    let notBefore = 0;
     try {
+      const account = await this.account();
+      if (account === 'closed') return await this.clear();
+      if (account !== 'open') {
+        notBefore = Date.now() + (account === 'restoring' ? RESTORING_RETRY_MS : D1_RETRY_MS);
+        return;
+      }
       // Those that have waited longest for a try, so 20 in trouble do not keep out the rest; then in sending order.
       const due = this.sql
         .exec<{ id: string }>(
@@ -247,7 +298,26 @@ export class Schedule {
         else await this.attempt(row, true);
       }
     } finally {
-      await this.rearm();
+      await this.rearm(notBefore);
+    }
+  }
+
+  /** What D1 says of this person: only `open` may send. `unknown`: it did not answer. */
+  private async account(): Promise<'open' | 'closed' | 'restoring' | 'unknown'> {
+    try {
+      const userId = this.on.userId()!;
+      const row = await this.env.DB.prepare(
+        `SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1) AS known,
+                EXISTS (SELECT 1 FROM users WHERE id = ?1 AND disabled_at IS NOT NULL) AS disabled,
+                EXISTS (SELECT 1 FROM app_state WHERE key = ?2) AS restoring`,
+      )
+        .bind(userId, restoringKey(userId))
+        .first<{ known: number; disabled: number; restoring: number }>();
+      if (!row!.known || row!.disabled) return 'closed';
+      return row!.restoring ? 'restoring' : 'open';
+    } catch {
+      logFailure('schedule-account-unknown');
+      return 'unknown';
     }
   }
 
@@ -343,8 +413,9 @@ export class Schedule {
         continue;
       }
       const row = this.row(id);
-      // `sending` with no try running: the hub died during it, so it is as unsure as `unsure`.
-      if (!row || row.state === 'waiting' || row.state === 'failed') return act(row);
+      // `sending` with no try running: the hub died during it, so it is as unsure as `unsure`. `failed` is asked
+      // about too: it may be held after a restore because its room could not say whether it had been sent.
+      if (!row || row.state === 'waiting') return act(row);
       const since = this.triesOf(id);
       let sent: boolean;
       try {
