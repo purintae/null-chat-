@@ -171,44 +171,136 @@ it('trying again uses the same id, a sure answer lets go of it', async () => {
   }
 });
 
-describe('a normal send after an unknown answer uses that id, and takes the schedule back', () => {
-  it('a text', async () => {
+const file: PreparedFile = {
+  kind: 'file', blob: new Blob([new Uint8Array(4)]), thumb: null, placeholder: null, width: null, height: null, durationMs: null, name: 'a.pdf', mime: 'application/pdf',
+};
+const sendText = async (text: string) => {
+  await act(async () => void actions().send('r1', text));
+  await settle(100);
+};
+/** The list loaded again, as the server's hint makes it. */
+const reload = async (...items: ScheduledMessage[]) => {
+  apiMock.scheduled.mockResolvedValueOnce({ items });
+  await receive({ t: 'scheduled.changed', roomId: 'r1' });
+  await settle(100);
+};
+const cancelled = () => apiMock.cancelScheduled.mock.calls.map(([, id]) => id);
+
+describe('a normal send after an unknown answer', () => {
+  it('the same words: that id, and the schedule is taken back', async () => {
     await open();
     const id = await scheduleUnknown();
-    apiMock.cancelScheduled.mockRejectedValueOnce(offline());
-    await act(async () => void actions().send('r1', 'ถึงบ้านแล้ว'));
-    await settle(100);
+    await sendText('  ถึงบ้านแล้ว ');
     expect(sends().map((f) => f.id)).toEqual([id]);
-    expect(apiMock.cancelScheduled).toHaveBeenCalledTimes(1);
-    expect(apiMock.cancelScheduled).toHaveBeenCalledWith('r1', id);
+    expect(cancelled()).toEqual([id]);
     expect(toasts()).toEqual([]);
     // Chat frames go one at a time: the next waits for this one's ack.
     await receive({ t: 'ack', id, seq: 2, createdAt: 2 });
-    await act(async () => void actions().send('r1', 'อีกข้อความ'));
+    await sendText('ถึงบ้านแล้ว');
     expect(sends()[1]!.id).not.toBe(id);
-    expect(apiMock.cancelScheduled).toHaveBeenCalledTimes(1);
+    expect(cancelled()).toEqual([id]);
   });
 
-  it('files: the first message has the id', async () => {
+  it('changed words: a new id, and the scheduled one is cancelled', async () => {
     await open();
     const id = await scheduleUnknown();
-    const file: PreparedFile = {
-      kind: 'file', blob: new Blob([new Uint8Array(4)]), thumb: null, placeholder: null, width: null, height: null, durationMs: null, name: 'a.pdf', mime: 'application/pdf',
-    };
-    await act(async () => void actions().sendFiles('r1', [file], ''));
-    await settle(100);
-    expect(sends().map((f) => f.id)).toEqual([id]);
-    expect(apiMock.cancelScheduled).toHaveBeenCalledTimes(1);
-    expect(apiMock.cancelScheduled).toHaveBeenCalledWith('r1', id);
+    await sendText('ถึงบ้านแล้วนะ');
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0]!.id).not.toBe(id);
+    expect(cancelled()).toEqual([id]);
   });
 
-  it('not when the message of that id is in the room already', async () => {
+  it('words that were changed between the tries: a new id, as either may be the one that waits', async () => {
+    await open();
+    const id = await scheduleUnknown();
+    apiMock.schedule.mockRejectedValueOnce(offline());
+    apiMock.scheduled.mockRejectedValueOnce(offline());
+    expect(await schedule('คำใหม่')).toBe('unknown');
+    expect(idOf(1)).toBe(id);
+    await sendText('คำใหม่');
+    expect(sends()[0]!.id).not.toBe(id);
+    expect(cancelled()).toEqual([id]);
+  });
+
+  it('files, even with the same words as caption: new ids, and the scheduled one is cancelled', async () => {
+    await open();
+    const id = await scheduleUnknown();
+    // More than one message's worth.
+    await act(async () => void actions().sendFiles('r1', Array.from({ length: 11 }, () => file), 'ถึงบ้านแล้ว'));
+    await settle(100);
+    await receive({ t: 'ack', id: sends()[0]!.id, seq: 2, createdAt: 2 });
+    await settle(100);
+    expect(sends()).toHaveLength(2);
+    expect(sends().map((f) => f.id)).not.toContain(id);
+    expect(cancelled()).toEqual([id]);
+  });
+
+  it('nothing is taken back when the message of that id is in the room already', async () => {
     await open();
     const id = await scheduleUnknown();
     await event({ cursor: 2, kind: 'message.created', message: msg(2, { id, senderId: 'me' }) });
-    await act(async () => void actions().send('r1', 'ข้อความใหม่'));
+    await sendText('ถึงบ้านแล้ว');
     expect(sends()[0]!.id).not.toBe(id);
-    expect(apiMock.cancelScheduled).not.toHaveBeenCalled();
+    expect(cancelled()).toEqual([]);
+  });
+});
+
+describe('taking a schedule back', () => {
+  /** A schedule of unknown fate, then other words sent, with a cancel that gets no answer. */
+  async function leftOver(): Promise<string> {
+    await open();
+    const id = await scheduleUnknown();
+    apiMock.cancelScheduled.mockRejectedValueOnce(offline());
+    await sendText('คำอื่น');
+    expect(cancelled()).toEqual([id]);
+    return id;
+  }
+
+  it('is tried again while a loaded list still has the row', async () => {
+    const id = await leftOver();
+    apiMock.cancelScheduled.mockRejectedValueOnce(new ApiError(503, 'unavailable'));
+    await reload(row({ id }));
+    expect(cancelled()).toEqual([id, id]);
+    // The leftover row shows meanwhile, and nothing is told.
+    expect(waiting()).toEqual([row({ id })]);
+    expect(toasts()).toEqual([]);
+    await reload();
+    await reload(row({ id }));
+    expect(cancelled()).toEqual([id, id]);
+  });
+
+  it('ends with a definite answer', async () => {
+    const id = await leftOver();
+    apiMock.cancelScheduled.mockRejectedValueOnce(new ApiError(404, 'not_found'));
+    await reload(row({ id }));
+    await reload(row({ id }));
+    expect(cancelled()).toEqual([id, id]);
+  });
+
+  it('a list asked for before the send does not end it', async () => {
+    await open();
+    const id = await scheduleUnknown();
+    let answer!: (v: { items: ScheduledMessage[] }) => void;
+    apiMock.scheduled.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    await receive({ t: 'scheduled.changed', roomId: 'r1' });
+    apiMock.cancelScheduled.mockRejectedValueOnce(offline());
+    await sendText('คำอื่น');
+    await act(async () => answer({ items: [] }));
+    await reload(row({ id }));
+    expect(cancelled()).toEqual([id, id]);
+  });
+
+  it('stops at sign-out', async () => {
+    await open();
+    const id = await scheduleUnknown();
+    apiMock.cancelScheduled.mockRejectedValueOnce(offline());
+    await sendText('คำอื่น');
+    let answer!: (v: { items: ScheduledMessage[] }) => void;
+    apiMock.scheduled.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    await receive({ t: 'scheduled.changed', roomId: 'r1' });
+    await leave();
+    await act(async () => answer({ items: [row({ id })] }));
+    expect(cancelled()).toEqual([id]);
   });
 });
 

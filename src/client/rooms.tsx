@@ -517,7 +517,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
   // ---- sending --------------------------------------------------------------
 
   const {
-    scheduled, loadScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, spendHeldId, dropHeldId,
+    scheduled, loadScheduled, scheduledChanged, schedule, reschedule, cancelScheduled, sendScheduled, heldId, takeBackHeld, dropHeldId,
   } = useScheduled({ states, current: currentRoom, refreshRooms });
 
   const [unconfirmed] = useState(() => new Set(pendingTexts.map(item => item.id)));
@@ -530,8 +530,8 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     (roomId: string, text: string, replyToId?: string, opts?: { silent?: boolean }): boolean => {
       const t = text.trim();
       if (!t || t.length > MESSAGE_MAX) return false;
-      // Time-ordered ids (spec 6.1); a text that may be scheduled already keeps the id it has.
-      const id = heldId(roomId) ?? uuidv7();
+      // Time-ordered ids (spec 6.1); the words that may be scheduled already keep the id they have.
+      const id = heldId(roomId, t) ?? uuidv7();
       const message = { id, roomId, text: t, ...(replyToId ? { replyToId } : {}), ...(opts?.silent ? { silent: true as const } : {}) };
       const item = { ...message, createdAt: Date.now() };
       const staged = localRef.current?.drafts.stage(item);
@@ -545,10 +545,10 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
           submit();
         });
       } else submit();
-      spendHeldId(roomId, id);
+      takeBackHeld(roomId);
       return true;
     },
-    [db, heldId, meId, socket, spendHeldId, unconfirmed, update],
+    [db, heldId, meId, socket, takeBackHeld, unconfirmed, update],
   );
 
   // ---- messages with files: the outbox keeps the uploads, the store shows the pending message ----
@@ -574,18 +574,17 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     (roomId: string, files: PreparedFile[], text: string, replyToId?: string, opts?: { silent?: boolean }): { refused: Refusal[] } => {
       const t = text.trim();
       if (t.length > MESSAGE_MAX) return { refused: [] };
-      const id = heldId(roomId) ?? uuidv7();
-      const res = outbox.enqueue(roomId, id, files, t, { ...(replyToId ? { replyToId } : {}), silent: opts?.silent });
+      const res = outbox.enqueue(roomId, uuidv7(), files, t, { ...(replyToId ? { replyToId } : {}), silent: opts?.silent });
       for (const m of res.messages) {
         const attachments = toLocalAttachments(m.files, () => uuidv7());
         update(roomId, (s) =>
           addPending(s, { id: m.id, roomId, senderId: meId, text: m.text, silent: m.silent, ...(m.replyToId ? { replyToId: m.replyToId } : {}), ...(attachments.length > 0 ? { attachments } : {}) }),
         );
       }
-      if (res.messages.length > 0) spendHeldId(roomId, id);
+      if (res.messages.length > 0) takeBackHeld(roomId);
       return { refused: res.refused };
     },
-    [heldId, meId, outbox, spendHeldId, update],
+    [meId, outbox, takeBackHeld, update],
   );
 
   const cancelSend = useCallback(
